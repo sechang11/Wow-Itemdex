@@ -231,6 +231,17 @@ button.primary:hover:not([disabled]) { background: #ffd56b; border-color: #ffd56
 .ppu .bid { color: var(--text-2); font-size: 12.5px; }
 .ppu .lbl { font-size: 11px; color: var(--text-2); margin-right: 6px; }
 .ppu .buyout .lbl { color: var(--gold); }
+/* addon page */
+.steps { padding: 6px 18px; margin: 0 0 8px; }
+.steps li { margin: 8px 0; }
+.steps a, .rules a { color: var(--accent); }
+.section-title { margin: 26px 0 10px; font-size: 17px; }
+.shop-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin: 12px 0 4px; color: var(--text-2); font-size: 13px; }
+#shop-error { text-align: right; color: var(--serious); }
+.grid.shop tr.off td, .grid.shop tr.over td { opacity: 0.55; }
+.grid.shop input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--series-1); }
+.rules { padding: 14px 18px; }
+.rules table { margin: 6px 0 12px; }
 a.name { font-weight: 600; text-decoration: none; }
 a.name:hover { text-decoration: underline; }
 table.compact th, table.compact td { padding: 5px 10px; font-size: 13px; }

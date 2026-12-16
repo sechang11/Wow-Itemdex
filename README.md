@@ -125,6 +125,8 @@ python dex.py serve --demo --open
   item: stack size, bid, buyout each, buyout total and time left.
 - **Deals / Price spikes:** listings far below or above their regular price, across all tracked houses.
 - **Itemdex:** search every known item.
+- **Addon:** pick deals for a shopping list, cap it to a budget, and download it for the
+  [in-game addon](#in-game-addon).
 - **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the
   long-term average price, the cheapest listings, and deal history.
 
@@ -148,6 +150,47 @@ python dex.py serve --demo --open
 | `demo` | Rebuilds the demo database (`data/demo.db`) |
 
 Add `--demo` to any command to point it at the demo database, or `--db path` for another file.
+
+## In-game addon
+
+The Itemdex addon (`itemdex/addon/Itemdex`) buys your shopping list and prices your bags at the
+auction house. Blizzard only lets an addon buy or post as the direct result of a click or key
+press, so it's one click per auction: it can't run on its own, and nothing should (that's
+botting, against the game's terms and Blizzard's API terms).
+
+Addons can't reach the internet. The website's **Addon** page makes a `Data.lua` file instead:
+1. Download the addon there (`/downloads/Itemdex.zip`) and extract it into your WoW: Forever
+   folder's `Interface\AddOns`.
+2. Pick deals for the shopping list: filter by name, category and discount, untick what you don't
+   want, and set a budget in gold. Items are taken in the list's order until the budget runs out.
+   Each is bought at most at its deal cutoff, the same "a deal is at or below…" price the site
+   shows. **Download Data.lua** and put it in `Interface\AddOns\Itemdex`.
+3. In game, type `/reload`. The window opens next to the auction house.
+
+**Buying:** *Scan list* searches the auction house for everything on the list, live. *Buy next*
+buys the cheapest auction still under its price and inside the budget. Commodities take two
+clicks: one to get the final price, one to confirm it. If the price went up meanwhile, the addon
+skips it.
+
+**Selling:** pick a bag; the addon searches the auction house for everything in it and decides,
+item by item. *Post next* posts the next one (24-hour auctions by default).
+
+| On the auction house now | The addon |
+|---|---|
+| Nobody else is selling it | posts at 150% of average |
+| Someone sells at average or cheaper (up to 10% above average counts as average) | doesn't post |
+| Everyone else is more than 10% above average | posts 1 copper under the cheapest |
+| No average price yet | doesn't post |
+
+The **average price** is the item's regular price on that auction house: the median of its
+hourly market price (the average of the cheapest 15% listed) over the last 14 days. Items without
+one yet use the long-term average. Each random suffix has its own. The addon never posts below
+what a vendor pays, and your own auctions don't count as others. Change the numbers with
+`/itemdex high 150`, `/itemdex band 10`, `/itemdex undercut 1` and `/itemdex duration 12|24|48`.
+`/itemdex reset` forgets what you bought from the current list.
+
+`Data.lua` holds Blizzard API data, so the addon refuses one older than 29 days. The prices are
+for the auction house you picked on the website: use them at that house.
 
 ## How deals are found
 
@@ -333,6 +376,8 @@ itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
 itemdex/retention.py the 30-day limit from Blizzard's API terms
 itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily
 itemdex/suffixes.py  random suffix names for WoW: Forever bonus IDs (suffixes.json)
+itemdex/addon.py     the in-game addon's Data.lua (prices + shopping list) and its zip download
+itemdex/addon/Itemdex/ the in-game addon (Lua): buying and selling at the auction house
 itemdex/items.py     itemdex: item details, icons, namespace fallback, full-game crawl
 itemdex/web.py       local web server + JSON API (auction house browser, deals, history)
 itemdex/static/      the website (plain HTML/CSS/JS, SVG charts)

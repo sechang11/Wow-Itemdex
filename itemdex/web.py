@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analyze, db, retention, stats, suffixes
+from . import addon, analyze, db, retention, stats, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -33,6 +33,7 @@ AH_SUBCLASS = f"CASE WHEN i.class_id = {ARMOR} AND i.inventory_type = 'CLOAK' TH
 TIME_LEFT = {"SHORT": "Short", "MEDIUM": "Medium", "LONG": "Long", "VERY_LONG": "Very long"}
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_POST = 1_000_000  # bytes: a shopping list of a couple of thousand items
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -618,6 +619,19 @@ class Api:
                 "qualities": QUALITIES[:6], "counts": {**dict(summary), "deals": deals, "below_vendor": below},
                 "ah_cut": analyze.ah_cut(src["faction"])}
 
+    def addon_data(self, body) -> str:
+        """Data.lua for the in-game addon: one house's prices plus the shopping list picked on the site.
+        body: {"source": id, "budget": copper, "items": [{"variant_id", "max": copper each, "units"}]}"""
+        if not isinstance(body, dict):
+            raise ValueError("send a JSON object")
+        items = body.get("items") or []
+        if not isinstance(items, list):
+            raise ValueError("items must be a list")
+        budget = int(body.get("budget") or 0)
+        with closing(db.connect(self.db_path, init=False)) as conn:
+            source = self._source_id(conn, {"source": str(body.get("source") or "")})
+            return addon.data_file(conn, source, items, budget)
+
     def get_ah_listings(self, conn, q):
         """Every auction for one item in one house, cheapest buyout first (bid-only last)."""
         s = self.settings
@@ -645,15 +659,36 @@ def make_handler(api: Api):
         def log_message(self, fmt, *args):  # keep the console quiet
             pass
 
-        def _send(self, code: int, body: bytes, content_type: str) -> None:
+        def _send(self, code: int, body: bytes, content_type: str, filename: str | None = None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
+
+        def do_POST(self):
+            """The one thing the site makes on request: the addon's data file for a shopping list."""
+            if urlsplit(self.path).path != "/api/addon/data":
+                return self._json(404, {"error": "not found"})
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= MAX_POST:
+                return self._json(413 if length else 400, {"error": "send the shopping list as JSON, at most 1 MB"})
+            try:
+                body = json.loads(self.rfile.read(length))
+                text = api.addon_data(body)
+            except (ValueError, TypeError, AttributeError) as e:
+                return self._json(400, {"error": str(e) or "bad request"})
+            except LookupError as e:
+                return self._json(404, {"error": str(e)})
+            except Exception:  # noqa: BLE001 - report, don't kill the server
+                traceback.print_exc()
+                return self._json(500, {"error": "internal error (details in the server console)"})
+            self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8", filename="Data.lua")
 
         def _json(self, code: int, data) -> None:
             self._send(code, json.dumps(data, separators=(",", ":")).encode(), "application/json; charset=utf-8")
@@ -679,6 +714,8 @@ def make_handler(api: Api):
                 target = STATIC_DIR / "index.html"
             elif url.path in ("/privacy", "/privacy.html"):
                 target = STATIC_DIR / "privacy.html"
+            elif url.path == "/downloads/Itemdex.zip":
+                return self._send(200, addon.zip_bytes(), "application/zip", filename="Itemdex.zip")
             elif url.path.startswith("/static/"):
                 target = (STATIC_DIR / url.path[len("/static/"):]).resolve()
                 if STATIC_DIR not in target.parents or not target.is_file():

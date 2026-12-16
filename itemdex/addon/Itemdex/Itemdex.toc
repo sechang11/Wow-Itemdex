@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Itemdex
+## Notes: Buys your Itemdex shopping list and prices your bags at the auction house, one click per auction. /itemdex
+## Version: 1.0.0
+## AllowLoadGameType: forever
+## SavedVariables: ItemdexSettings
+
+Data.lua
+Itemdex.lua

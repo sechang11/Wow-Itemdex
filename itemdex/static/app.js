@@ -128,6 +128,7 @@ async function render() {
     if (view === 'ah') await renderAH(params, seq);
     else if (view === 'deals' || view === 'spikes') await renderDeals(params, view === 'spikes' ? 'high' : 'low', seq);
     else if (view === 'dex') await renderDex(params, seq);
+    else if (view === 'addon') await renderAddon(params, seq);
     else if (view === 'item' && /^\d+$/.test(parts[1] || '')) await renderItem(Number(parts[1]), params, seq);
     else app.innerHTML = '<div class="panel empty">Nothing here. <a href="#/ah">Back to the auction house</a></div>';
   } catch (err) {
@@ -672,6 +673,186 @@ async function toggleListings(tr, row, forceOpen = false) {
     detail.querySelector('a[href^="#/item"]').addEventListener('click', (e) => e.stopPropagation());
   } catch (err) {
     detail.querySelector('.listings').innerHTML = `<div class="empty error small">${esc(err.message)}</div>`;
+  }
+}
+
+// ------------------------------------------------------------------------------ addon
+
+// The shopping list: deals picked here, cut to a budget, sent to the in-game addon in Data.lua.
+const shop = { deals: [], picked: new Set(), source: '' };
+
+async function renderAddon(params, seq) {
+  const status = await getStatus();
+  if (stale(seq)) return;
+  if (!status.sources.length) {
+    app.innerHTML = `<h1>In-game addon</h1><div class="panel empty">${emptyDeals(status)}</div>`;
+    return;
+  }
+  shop.source = status.sources.some((s) => String(s.id) === params.source) ? params.source : String(status.sources[0].id);
+  app.innerHTML = `
+    <h1>In-game addon</h1>
+    <p class="lede">The Itemdex addon buys your shopping list and prices your bags at the auction house. Blizzard only lets
+      an addon buy or post when you click, so it's one click per auction. Addons can't reach the internet: you pick the
+      list here and hand it to the addon as a file.</p>
+    <div class="panel steps"><ol>
+      <li><a href="/downloads/Itemdex.zip">Download the addon</a> and extract it into your WoW: Forever folder's
+        <code>Interface\\AddOns</code>, so you end up with <code>Interface\\AddOns\\Itemdex</code>.</li>
+      <li>Pick what to buy below, then <b>Download Data.lua</b>. It also carries the average prices the addon sells by.
+        Put it in <code>Interface\\AddOns\\Itemdex</code>, replacing the one there.</li>
+      <li>In game, type <code>/reload</code>. The Itemdex window opens next to the auction house. Download a fresh
+        Data.lua for new prices; the addon won't use one older than 29 days.</li>
+    </ol></div>
+    <h2 class="section-title">Shopping list</h2>
+    <form class="filters" id="shop-form" autocomplete="off">
+      <label class="field"><span>Auction house</span><select name="source">${houseOptions(status.sources, shop.source)}</select></label>
+      ${textField('q', 'Name', '')}
+      <label class="field"><span>Category</span><select name="cls"><option value="">All</option></select></label>
+      <label class="field"><span>At least % off</span><input type="number" name="off" min="0" max="99" step="1" placeholder="any"></label>
+      <label class="field"><span>Sort</span><select name="sort"><option value="profit">Est. profit</option>
+        <option value="discount">Discount</option><option value="cost">Cost</option></select></label>
+      <label class="field"><span>Budget (gold)</span><input type="number" name="budget" min="0" step="any" placeholder="no cap"></label>
+    </form>
+    <div class="panel" id="shop-list"><div class="empty">Loading deals…</div></div>
+    <div class="shop-foot"><span id="shop-total"></span>
+      <button type="button" class="primary" id="shop-download">Download Data.lua</button></div>
+    <div class="sub" id="shop-error"></div>
+    <h2 class="section-title">How the addon prices your bags</h2>
+    <div class="panel rules">
+      <p><b>Average price</b> is an item's regular price on that auction house: the median of its hourly market price
+        (the average of the cheapest 15% listed) over the last 14 days. Items without one yet use their long-term
+        average. Each random suffix has its own.</p>
+      <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
+        <tr><td>Nobody else is selling it</td><td>posts at 150% of average</td></tr>
+        <tr><td>Someone sells at average or cheaper (up to 10% above average counts as average)</td><td>doesn't post</td></tr>
+        <tr><td>Everyone else is more than 10% above average</td><td>posts 1 copper under the cheapest</td></tr>
+        <tr><td>No average price yet</td><td>doesn't post</td></tr>
+      </tbody></table>
+      <p class="sub">It never posts below what a vendor pays, and your own auctions don't count as others. Change the
+        numbers in game: <code>/itemdex high 150</code>, <code>/itemdex band 10</code>, <code>/itemdex undercut 1</code>,
+        <code>/itemdex duration 24</code>.</p>
+    </div>`;
+  const form = $('#shop-form');
+  form.source.addEventListener('change', () => loadShop());
+  form.addEventListener('input', debounce((e) => { if (e.target.name !== 'source') drawShop(); }, 150));
+  form.addEventListener('submit', (e) => e.preventDefault());
+  $('#shop-download').addEventListener('click', downloadData);
+  await loadShop();
+}
+
+async function loadShop() {
+  const form = $('#shop-form');
+  shop.source = form.source.value;
+  history.replaceState(null, '', hashFor('addon', { source: shop.source }));
+  const box = $('#shop-list');
+  box.classList.add('loading');
+  try {
+    const data = await api('deals', { source: shop.source, sort: 'profit', limit: 1000 });
+    if (!box.isConnected || form.source.value !== shop.source) return;
+    shop.deals = data.deals.filter((d) => d.cut && d.deal_qty);
+    shop.picked = new Set(shop.deals.map((d) => d.variant_id));
+    const classes = [...new Set(shop.deals.map((d) => d.class_name).filter(Boolean))].sort();
+    form.cls.innerHTML = [['', 'All'], ...classes.map((c) => [c, c])].map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    drawShop();
+  } catch (err) {
+    box.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
+  } finally {
+    box.classList.remove('loading');
+  }
+}
+
+const budgetCopper = () => Number(toCopper($('#shop-form').budget.value) || 0);
+
+// The deals shown, in order, each with how many units fit the budget (first come, first served).
+function shopPlan() {
+  const form = $('#shop-form');
+  const q = form.q.value.trim().toLowerCase();
+  const off = (Number(form.off.value) || 0) / 100;
+  const rows = shop.deals.filter((d) => (!q || d.name.toLowerCase().includes(q)) && (!form.cls.value || d.class_name === form.cls.value)
+    && (!off || (d.change !== null && -d.change >= off)));
+  const order = { discount: (a, b) => a.change - b.change, cost: (a, b) => a.deal_cost - b.deal_cost };
+  rows.sort(order[form.sort.value] || ((a, b) => (b.profit || 0) - (a.profit || 0)));
+  let left = budgetCopper() || Infinity;
+  for (const r of rows) {
+    r.units = 0;
+    r.spend = 0;
+    if (!shop.picked.has(r.variant_id)) continue;
+    const each = r.deal_cost / r.deal_qty;
+    r.units = Math.min(r.deal_qty, Math.floor(left / each));
+    r.spend = Math.round(r.units * each);
+    left -= r.spend;
+  }
+  return rows;
+}
+
+function drawShop() {
+  const rows = shopPlan();
+  const box = $('#shop-list');
+  const planned = rows.filter((r) => r.units > 0);
+  const units = planned.reduce((n, r) => n + r.units, 0);
+  const cost = planned.reduce((n, r) => n + r.spend, 0);
+  const profit = planned.reduce((n, r) => n + (r.profit || 0) * (r.units / r.deal_qty), 0);
+  const budget = budgetCopper();
+  $('#shop-total').innerHTML = planned.length
+    ? `${fmtInt(planned.length)} ${planned.length === 1 ? 'item' : 'items'} · ${fmtInt(units)} units · ${money(cost)}`
+      + `${budget ? ` of ${money(budget)}` : ''} · est. profit ${money(profit)}`
+    : 'Nothing picked: the file will only carry prices for selling.';
+  $('#shop-download').textContent = planned.length ? 'Download Data.lua' : 'Download Data.lua (prices only)';
+  if (!rows.length) {
+    box.innerHTML = `<div class="empty">${shop.deals.length ? 'No deals match these filters.' : 'No deals on this auction house right now.'}</div>`;
+    return;
+  }
+  const body = rows.map((r) => {
+    const picked = shop.picked.has(r.variant_id);
+    const unitsCell = !picked ? fmtInt(r.deal_qty)
+      : r.units === 0 ? '<span class="pill">over budget</span>'
+        : r.units < r.deal_qty ? `${fmtInt(r.units)} of ${fmtInt(r.deal_qty)}` : fmtInt(r.units);
+    return `<tr class="${picked ? (r.units ? '' : 'over') : 'off'}">
+      <td><input type="checkbox" data-pick="${r.variant_id}" aria-label="Buy ${esc(r.name)}"${picked ? ' checked' : ''}></td>
+      <td><div class="itemcell">${icon(r.icon, r.quality)}<div class="meta">
+        <a class="name ${qClass(r.quality)}" href="${esc(itemHref(r))}">${esc(r.name)}</a>
+        <div class="sub">${esc([r.subclass_name || r.class_name, r.signal === 'gap' ? 'far below other listings' : 'far below its regular price'].filter(Boolean).join(' · '))}</div></div></div></td>
+      <td class="num">${money(Math.floor(r.cut), false)}</td>
+      <td class="num">${unitsCell}</td>
+      <td class="num">${money(picked ? r.spend : r.deal_cost)}</td>
+      <td class="num">${money(r.profit)}</td>
+      <td class="num">${changeCell(r)}</td></tr>`;
+  }).join('');
+  box.innerHTML = `<div class="results-head ah-head"><span>${fmtInt(rows.length)} deals · ${fmtInt(rows.filter((r) => shop.picked.has(r.variant_id)).length)} picked</span>
+      <button type="button" class="ghost" data-all="1">Pick all</button><button type="button" class="ghost" data-all="0">Pick none</button></div>
+    <div class="table-scroll"><table class="grid shop"><thead><tr><th></th><th>Item</th><th class="num">Buy up to (each)</th>
+      <th class="num">Units</th><th class="num">Cost</th><th class="num">Est. profit</th><th class="num">vs regular</th></tr></thead>
+      <tbody>${body}</tbody></table></div>`;
+  $$('[data-pick]', box).forEach((c) => c.addEventListener('change', () => {
+    if (c.checked) shop.picked.add(Number(c.dataset.pick)); else shop.picked.delete(Number(c.dataset.pick));
+    drawShop();
+  }));
+  $$('[data-all]', box).forEach((b) => b.addEventListener('click', () => {
+    for (const r of rows) {
+      if (b.dataset.all === '1') shop.picked.add(r.variant_id); else shop.picked.delete(r.variant_id);
+    }
+    drawShop();
+  }));
+}
+
+async function downloadData() {
+  const items = shopPlan().filter((r) => r.units > 0).map((r) => ({ variant_id: r.variant_id, max: Math.floor(r.cut), units: r.units }));
+  const error = $('#shop-error');
+  error.textContent = '';
+  try {
+    const res = await fetch('/api/addon/data', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: shop.source, budget: budgetCopper(), items }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await res.blob());
+    link.download = 'Data.lua';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+  } catch (err) {
+    error.textContent = `Couldn't make the file: ${err.message}`;
   }
 }
 

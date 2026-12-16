@@ -39,6 +39,12 @@ def of_key(bonus_key: str | None) -> str | None:
     return next((table[part] for part in bonus_key.split(":") if part in table), None)
 
 
+def suffix_id(bonus_key: str | None) -> int | None:
+    """The bonus ID in a variant's key that is a random suffix (12727), or None."""
+    table = names()
+    return next((int(part) for part in (bonus_key or "").split(":") if part in table), None)
+
+
 def other_ids(bonus_key: str | None) -> list[str]:
     """The parts of a variant's bonus key that aren't suffixes."""
     table = names()

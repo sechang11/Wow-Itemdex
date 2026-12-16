@@ -149,22 +149,23 @@ def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_valu
         "change": (r["min_price"] / ref - 1) if ref else None,
         "z": r["z"], "gap": r["gap"], "samples": r["samples"], "quantity": r["quantity"],
         "auctions": r["auctions"], "signal": signal, "taken_at": r["taken_at"], "cut": cut,
-        "ah_cut": ah_cut(r["source_faction"]), "deal_qty": None, "profit": None,
+        "ah_cut": ah_cut(r["source_faction"]), "deal_qty": None, "deal_cost": None, "profit": None,
     }
 
 
 def _fill_ladder(conn, d: dict) -> None:
-    """How many units sit under the deal cutoff, and what flipping them could earn."""
+    """How many units sit under the deal cutoff, what they cost, and what flipping them could earn."""
     if d["cut"] is None:
         return
-    qty, profit = 0, 0.0
+    qty, cost, profit = 0, 0, 0.0
     resale = d["normal"] * (1 - d["ah_cut"])
     for price, q in conn.execute(
             "SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? AND price <= ? ORDER BY price",
             (d["source_id"], d["variant_id"], d["cut"])):
         qty += q
+        cost += price * q
         profit += max(0.0, resale - price) * q
-    d["deal_qty"], d["profit"] = qty, round(profit)
+    d["deal_qty"], d["deal_cost"], d["profit"] = qty, cost, round(profit)
 
 
 def _sort_key(sort: str, direction: str):
