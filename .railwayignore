@@ -1,0 +1,5 @@
+# `railway up` never uploads these: your API keys and local databases stay on your PC.
+.env
+data/
+__pycache__/
+*.pyc

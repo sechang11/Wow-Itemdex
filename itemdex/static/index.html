@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Itemdex · Auction house tracker</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#/ah"><span class="brand-mark" aria-hidden="true"></span>Itemdex</a>
+    <nav class="nav" aria-label="Main">
+      <a href="#/ah" data-nav="ah">Auction House</a>
+      <a href="#/deals" data-nav="deals">Deals</a>
+      <a href="#/spikes" data-nav="spikes">Price spikes</a>
+      <a href="#/dex" data-nav="dex">Itemdex</a>
+    </nav>
+    <form class="search" id="search" role="search">
+      <input id="search-input" type="search" placeholder="Search items" aria-label="Search items" autocomplete="off">
+    </form>
+    <div class="status" id="status" aria-live="polite"></div>
+  </div>
+</header>
+<main id="app" class="page" tabindex="-1"></main>
+<footer class="foot"><span id="data-note">Auction and item data from the Blizzard Developer API, provided as is and refreshed or deleted within 30 days.</span>
+  Itemdex is a fan project, not affiliated with or endorsed by Blizzard Entertainment.
+  World of Warcraft is a trademark of Blizzard Entertainment, Inc. <a href="/privacy">Privacy</a></footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,269 @@
+"""Fetch auction-house snapshots and turn them into per-item price stats.
+
+Forever: per house           GET /data/wow/ruleset/{id}/auctions/{house} (+ /commodities)  see forever.py
+Retail:  region commodities  GET /data/wow/auctions/commodities          (mats, consumables...)
+         per connected realm GET /data/wow/connected-realm/{id}/auctions  (gear, pets, mounts...)
+Classic: per faction house   GET /data/wow/connected-realm/{id}/auctions/{house}
+Blizzard refreshes these about once an hour.
+"""
+from __future__ import annotations
+
+import concurrent.futures as cf
+import email.utils
+import json
+import re
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+
+from . import analyze, db, forever, items, retention, stats
+from .api import ApiError, NotFound
+
+LADDER_LEVELS = 25  # cheapest price levels kept per item for the "current listings" view
+
+
+@dataclass
+class SourceSpec:
+    key: str
+    name: str
+    kind: str  # commodities | realm | house
+    path: str
+    realm_id: int | None = None
+    house_id: int | None = None
+    commodities_path: str | None = None  # Forever: each house also has a commodities endpoint
+    ruleset: str | None = None
+    faction: str | None = None
+
+
+def variant_key(item: dict) -> tuple[int, str, int]:
+    """(item id, bonus key, pet species). Bonus IDs change item level, sockets etc., so
+    an item with different bonuses is priced separately. Pets are told apart by species."""
+    item_id = int(item["id"])
+    species = int(item.get("pet_species_id") or 0)
+    if species:
+        return item_id, "", species
+    bonus = ":".join(str(b) for b in sorted(item.get("bonus_lists") or []))
+    rand = item.get("rand")  # Classic random enchants ("of the Bear")
+    if rand:
+        bonus = f"{bonus}|r{rand}" if bonus else f"r{rand}"
+    return item_id, bonus, 0
+
+
+def unit_price(auction: dict) -> int | None:
+    if auction.get("unit_price"):
+        return int(auction["unit_price"])
+    if auction.get("buyout"):
+        # Retail realm auctions are almost always quantity 1; Classic buyouts cover the whole stack.
+        qty = int(auction.get("quantity") or 1)
+        return max(1, int(auction["buyout"]) // max(qty, 1))
+    return None  # bid-only: can't be bought outright
+
+
+def group_auctions(auctions) -> dict[tuple, list[tuple[int, int]]]:
+    groups: dict[tuple, list[tuple[int, int]]] = defaultdict(list)
+    for auction in auctions:
+        item = auction.get("item") or {}
+        if not item.get("id"):
+            continue
+        qty = int(auction.get("quantity") or 1)
+        price = unit_price(auction)
+        if qty <= 0 or not price or price <= 0:
+            continue
+        groups[variant_key(item)].append((price, qty))
+    return groups
+
+
+def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
+           last_modified: str | None = None, fetched_at: int | None = None) -> tuple[int, int]:
+    """Store one snapshot. Returns (variants priced, deals flagged)."""
+    groups = group_auctions(auctions)
+    valid = [a for a in auctions if (a.get("item") or {}).get("id") and int(a.get("quantity") or 1) > 0]
+    vids = db.variant_ids(conn, {variant_key(a["item"]) for a in valid} | set(groups))
+    raw_rows = []
+    for n, a in enumerate(valid):
+        qty = int(a.get("quantity") or 1)
+        unit = unit_price(a)
+        buyout = int(a["buyout"]) if a.get("buyout") else (unit * qty if unit else None)
+        raw_rows.append((source_id, int(a.get("id") or -(n + 1)), vids[variant_key(a["item"])], int(a["item"]["id"]),
+                         qty, unit, buyout, int(a["bid"]) if a.get("bid") else None, a.get("time_left")))
+    summaries, stat_rows, ladder_rows = {}, [], []
+    for key, listings in groups.items():
+        vid = vids[key]
+        s = stats.summarize(listings)
+        summaries[vid] = (key[0], s)
+        stat_rows.append((source_id, vid, taken_at, s.min_price, s.market, s.median, s.quantity, s.auctions))
+        ladder_rows.extend((source_id, vid, price, qty, n) for price, qty, n in s.levels[:LADDER_LEVELS])
+    with conn:
+        conn.executemany("INSERT OR IGNORE INTO items (id) VALUES (?)", [(i,) for i in {r[3] for r in raw_rows}])
+        conn.executemany("INSERT OR IGNORE INTO pets (species_id) VALUES (?)",
+                         [(sp,) for sp in {k[2] for k in groups if k[2]}])
+        conn.execute("INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?, ?, ?)",
+                     (source_id, taken_at, fetched_at or int(time.time()), len(auctions), len(groups)))
+        conn.executemany("INSERT OR REPLACE INTO stats VALUES (?, ?, ?, ?, ?, ?, ?, ?)", stat_rows)
+        conn.execute("DELETE FROM ladder WHERE source_id = ?", (source_id,))
+        conn.executemany("INSERT INTO ladder VALUES (?, ?, ?, ?, ?)", ladder_rows)
+        conn.execute("DELETE FROM auctions WHERE source_id = ?", (source_id,))
+        conn.executemany("INSERT OR REPLACE INTO auctions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", raw_rows)
+        conn.execute("UPDATE sources SET last_modified = ?, last_taken_at = ?, last_auctions = ? WHERE id = ?",
+                     (last_modified, taken_at, len(auctions), source_id))
+    flagged = analyze.refresh_current(conn, source_id, taken_at, summaries, settings)
+    return len(groups), flagged
+
+
+# --- realms and sources ------------------------------------------------------------------
+
+def slugify(name: str) -> str:
+    return re.sub(r"[^a-z0-9-]", "", name.strip().lower().replace(" ", "-"))
+
+
+def _realm_names(d: dict, locale: str) -> list[str]:
+    return sorted(n for n in (items.localized(r.get("name"), locale) for r in d.get("realms") or []) if n)
+
+
+def realm_info(conn, api, settings, realm: str) -> dict:
+    """Resolve a connected-realm id or a realm name/slug to {"id", "name"} (cached)."""
+    cache_key = f"realm:{settings.namespace('dynamic')}:{realm.strip().lower()}"
+    cached = db.meta_get(conn, cache_key)
+    if cached:
+        return json.loads(cached)
+    if realm.strip().isdigit():
+        crid = int(realm)
+    else:
+        d = api.dynamic(f"/data/wow/realm/{slugify(realm)}").data
+        m = re.search(r"connected-realm/(\d+)", (d.get("connected_realm") or {}).get("href", ""))
+        if not m:
+            raise ApiError(f"couldn't find the connected realm for {realm!r}")
+        crid = int(m.group(1))
+    names = _realm_names(api.dynamic(f"/data/wow/connected-realm/{crid}").data, settings.locale)
+    info = {"id": crid, "name": " / ".join(names) or f"Connected realm {crid}"}
+    db.meta_set(conn, cache_key, json.dumps(info))
+    return info
+
+
+def classic_houses(conn, api, settings, crid: int) -> list[tuple[int, str]]:
+    cache_key = f"houses:{settings.namespace('dynamic')}:{crid}"
+    cached = db.meta_get(conn, cache_key)
+    if cached:
+        return [tuple(h) for h in json.loads(cached)]
+    d = api.dynamic(f"/data/wow/connected-realm/{crid}/auctions/index").data
+    houses = [(int(h["id"]), items.localized(h.get("name"), settings.locale) or f"House {h['id']}")
+              for h in d.get("auctions") or [] if "id" in h]
+    db.meta_set(conn, cache_key, json.dumps(houses))
+    return houses
+
+
+def _house_wanted(wanted: list[str], house_id: int, name: str) -> bool:
+    name = name.lower()
+    return any(w == str(house_id) or w.lower() in name for w in wanted)
+
+
+def resolve_sources(conn, api, settings) -> list[SourceSpec]:
+    if settings.is_forever:
+        return forever.resolve_sources(conn, api, settings, SourceSpec)
+    specs = []
+    if settings.is_retail and settings.commodities:
+        specs.append(SourceSpec("commodities", f"{settings.region.upper()} commodities (region-wide)",
+                                "commodities", "/data/wow/auctions/commodities"))
+    for realm in settings.realms:
+        info = realm_info(conn, api, settings, realm)
+        crid = info["id"]
+        if settings.is_retail:
+            specs.append(SourceSpec(f"realm:{crid}", info["name"], "realm",
+                                    f"/data/wow/connected-realm/{crid}/auctions", realm_id=crid))
+            continue
+        for house_id, house_name in classic_houses(conn, api, settings, crid):
+            if settings.houses and not _house_wanted(settings.houses, house_id, house_name):
+                continue
+            specs.append(SourceSpec(f"realm:{crid}:house:{house_id}", f"{info['name']} - {house_name}", "house",
+                                    f"/data/wow/connected-realm/{crid}/auctions/{house_id}",
+                                    realm_id=crid, house_id=house_id))
+    return specs
+
+
+def list_connected_realms(api, settings) -> list[tuple[int, list[str], str]]:
+    """[(connected realm id, realm names, population)] for the `realms` command."""
+    out = []
+    try:
+        resp = api.dynamic("/data/wow/search/connected-realm", localized=False,
+                           params={"orderby": "id", "_pageSize": 1000})
+        for result in (resp.data or {}).get("results") or []:
+            d = result.get("data") or {}
+            pop = items.localized((d.get("population") or {}).get("name"), settings.locale) or ""
+            out.append((int(d["id"]), _realm_names(d, settings.locale), pop))
+    except (ApiError, KeyError, ValueError):
+        out = []
+    if not out:  # fall back to the index plus one request per connected realm
+        index = api.dynamic("/data/wow/connected-realm/index", localized=False).data or {}
+        ids = []
+        for link in index.get("connected_realms") or []:
+            m = re.search(r"connected-realm/(\d+)", link.get("href", ""))
+            if m:
+                ids.append(int(m.group(1)))
+
+        def one(crid):
+            d = api.dynamic(f"/data/wow/connected-realm/{crid}").data
+            pop = items.localized((d.get("population") or {}).get("name"), settings.locale) or ""
+            return crid, _realm_names(d, settings.locale), pop
+
+        with cf.ThreadPoolExecutor(max_workers=8) as pool:
+            out = list(pool.map(one, ids))
+    return sorted(out, key=lambda r: (r[1][0].lower() if r[1] else "", r[0]))
+
+
+# --- collecting --------------------------------------------------------------------------
+
+def _http_time(value: str | None) -> int | None:
+    if not value:
+        return None
+    try:
+        return int(email.utils.parsedate_to_datetime(value).timestamp())
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def collect_source(conn, api, settings, spec: SourceSpec, *, force: bool = False) -> str:
+    src = db.upsert_source(conn, spec.key, spec.name, spec.kind, spec.realm_id, spec.house_id,
+                           spec.ruleset, spec.faction)
+    since = None if force else src["last_modified"]
+    started = time.monotonic()
+    resp = api.dynamic(spec.path, if_modified_since=since, timeout=300, localized=False)
+    if resp.status == 304:
+        return "no new snapshot yet"
+    last_modified = resp.last_modified
+    if not force and last_modified and last_modified == src["last_modified"]:
+        return "no new snapshot yet"
+    if not force and not last_modified and src["last_taken_at"] and time.time() - src["last_taken_at"] < 45 * 60:
+        # No Last-Modified header to tell snapshots apart: don't store the same one every poll.
+        return "no new snapshot yet (no Last-Modified header; waiting about an hour between snapshots)"
+    taken_at = _http_time(last_modified) or int(time.time())
+    if not force and src["last_taken_at"] and taken_at <= src["last_taken_at"]:
+        return "no new snapshot yet"
+    auctions = list((resp.data or {}).get("auctions") or [])  # empty houses have no "auctions" at all
+    if spec.commodities_path:
+        try:
+            auctions += (api.dynamic(spec.commodities_path, timeout=300, localized=False).data or {}).get("auctions") or []
+        except NotFound:
+            pass  # empty houses 404 here
+    priced, flagged = ingest(conn, src["id"], auctions, taken_at, settings, last_modified=last_modified)
+    return (f"{len(auctions):,} auctions, {priced:,} items priced, {flagged} flagged "
+            f"({time.monotonic() - started:.0f}s)")
+
+
+def collect_all(conn, api, settings, *, force: bool = False, item_budget: float = 120, log=print) -> dict:
+    specs = resolve_sources(conn, api, settings)
+    if not specs:
+        raise SystemExit("Nothing to collect: set WOW_REALMS in .env (and/or WOW_COMMODITIES=1 for retail).")
+    report = {}
+    for spec in specs:
+        try:
+            report[spec.key] = collect_source(conn, api, settings, spec, force=force)
+        except ApiError as e:
+            report[spec.key] = f"failed: {e}"
+        log(f"  {spec.name}: {report[spec.key]}")
+    items.sync_listed(conn, api, settings, budget=item_budget, log=log)
+    items.refresh_stale(conn, api, settings, budget=item_budget, log=log)
+    items.sync_pets(conn, api, settings, log=log)
+    removed = retention.enforce(conn, settings)
+    if removed:
+        log(f"  30-day limit: removed {retention.describe(removed)}")
+    return report

@@ -1,0 +1,1065 @@
+'use strict';
+/* Itemdex single-page app: deals, price spikes, the itemdex, and item pages with price history. */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const app = $('#app');
+const cache = { status: null, classes: null };
+let renderSeq = 0;
+
+// ------------------------------------------------------------------------------ helpers
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+async function api(path, params = {}) {
+  const url = new URL(`/api/${path}`, location.origin);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+  }
+  const res = await fetch(url);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
+  return body;
+}
+
+function debounce(fn, ms) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+const fmtInt = (n) => Number(n || 0).toLocaleString('en-US');
+
+function coinParts(copper, short) {
+  const c = Math.round(Math.abs(copper));
+  const g = Math.floor(c / 10000);
+  const s = Math.floor((c % 10000) / 100);
+  const cp = c % 100;
+  if (g >= 10000 || (short && g >= 100)) return [[g, 'g']];
+  const parts = [];
+  if (g) parts.push([g, 'g']);
+  if (s) parts.push([s, 's']);
+  if (cp && g < (short ? 1 : 100)) parts.push([cp, 'c']);
+  return parts.length ? parts : [[0, 'c']];
+}
+
+function money(copper, short = true) {
+  if (copper === null || copper === undefined) return '<span class="muted">–</span>';
+  const sign = copper < 0 ? '−' : '';
+  const parts = coinParts(copper, short).map(([n, u]) => `${fmtInt(n)}<span class="coin ${u}">${u}</span>`);
+  return `<span class="money">${sign}${parts.join(' ')}</span>`;
+}
+
+function moneyText(copper, short = true) {
+  if (copper === null || copper === undefined) return '–';
+  return (copper < 0 ? '−' : '') + coinParts(copper, short).map(([n, u]) => `${fmtInt(n)}${u}`).join(' ');
+}
+
+const signed = (x, text) => (x > 0 ? '+' : x < 0 ? '−' : '') + text;
+const pct = (x) => (x === null || x === undefined ? '–' : signed(x, `${Math.abs(x * 100).toFixed(0)}%`));
+const sigma = (z) => (z === null || z === undefined ? '–' : signed(z, `${Math.abs(z).toFixed(1)}σ`));
+
+function ago(ts) {
+  if (!ts) return 'never';
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 90) return 'just now';
+  if (s < 5400) return `${Math.round(s / 60)}m ago`;
+  if (s < 172800) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+
+function fmtTime(t, withTime = true) {
+  const opts = withTime ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric', year: 'numeric' };
+  return new Date(t * 1000).toLocaleString([], opts);
+}
+
+const QUALITY = { POOR: 'Poor', COMMON: 'Common', UNCOMMON: 'Uncommon', RARE: 'Rare', EPIC: 'Epic', LEGENDARY: 'Legendary', ARTIFACT: 'Artifact', HEIRLOOM: 'Heirloom', WOW_TOKEN: 'WoW Token' };
+const qClass = (q) => `q-${String(q || 'common').toLowerCase()}`;
+
+function icon(src, quality, size = 36) {
+  const img = src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+  return `<span class="icon ${qClass(quality)}" style="--s:${size}px">${img}</span>`;
+}
+
+const itemHref = (d) => `#/item/${d.item_id}?source=${d.source_id}&variant=${d.variant_id}`;
+
+function selectField(name, label, options, value) {
+  const opts = options.map(([v, text]) => `<option value="${esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${esc(text)}</option>`).join('');
+  return `<label class="field"><span>${esc(label)}</span><select name="${name}">${opts}</select></label>`;
+}
+
+function numberField(name, label, value, step, min) {
+  return `<label class="field"><span>${esc(label)}</span><input type="number" name="${name}" value="${esc(value)}" step="${step}" min="${min}"></label>`;
+}
+
+function textField(name, label, value, cls = '') {
+  return `<label class="field"><span>${esc(label)}</span><input type="search" name="${name}" value="${esc(value)}" class="${cls}" autocomplete="off"></label>`;
+}
+
+// ------------------------------------------------------------------------------ routing
+
+function currentRoute() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path, query = ''] = raw.split('?');
+  return { parts: path.split('/').filter(Boolean), params: Object.fromEntries(new URLSearchParams(query)) };
+}
+
+function hashFor(path, params = {}) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== '' && v !== null && v !== undefined) q.set(k, v);
+  }
+  const s = q.toString();
+  return `#/${path}${s ? `?${s}` : ''}`;
+}
+
+const stale = (seq) => seq !== renderSeq;
+
+async function render() {
+  const seq = ++renderSeq;
+  const { parts, params } = currentRoute();
+  const view = parts[0] || 'ah';
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === view || (view === 'item' && a.dataset.nav === 'dex')));
+  document.title = 'Itemdex · Auction house tracker';
+  window.scrollTo({ top: 0 });
+  try {
+    if (view === 'ah') await renderAH(params, seq);
+    else if (view === 'deals' || view === 'spikes') await renderDeals(params, view === 'spikes' ? 'high' : 'low', seq);
+    else if (view === 'dex') await renderDex(params, seq);
+    else if (view === 'item' && /^\d+$/.test(parts[1] || '')) await renderItem(Number(parts[1]), params, seq);
+    else app.innerHTML = '<div class="panel empty">Nothing here. <a href="#/ah">Back to the auction house</a></div>';
+  } catch (err) {
+    if (!stale(seq)) app.innerHTML = `<div class="panel empty error">Couldn't load this page: ${esc(err.message)}</div>`;
+  }
+}
+
+async function getStatus(force = false) {
+  if (!cache.status || force) cache.status = await api('status');
+  return cache.status;
+}
+
+async function getClasses() {
+  if (!cache.classes) cache.classes = await api('classes');
+  return cache.classes;
+}
+
+async function refreshStatus() {
+  try {
+    const s = await getStatus(true);
+    const newest = Math.max(0, ...s.sources.map((x) => x.last_taken_at || 0));
+    const houses = `${s.sources.length} auction ${s.sources.length === 1 ? 'house' : 'houses'}`;
+    $('#status').innerHTML = `${s.demo ? '<span class="badge" title="Made-up prices for trying out the UI">DEMO</span>' : ''}`
+      + `<span class="hide-md">${esc(s.region.toUpperCase())} · ${houses} · snapshot ${esc(ago(newest))}</span>`;
+    if (s.demo) $('#data-note').textContent = 'Demo: made-up prices for real Classic items (details from Wowhead, icons from Blizzard).';
+  } catch {
+    $('#status').textContent = 'server offline';
+  }
+}
+
+// ------------------------------------------------------------------------------ deals & spikes
+
+async function renderDeals(params, direction, seq) {
+  const [status, classes] = await Promise.all([getStatus(), getClasses()]);
+  if (stale(seq)) return;
+  const d = status.defaults;
+  const low = direction === 'low';
+  const f = {
+    source: params.source ?? '', signal: params.signal ?? 'any', sigma: params.sigma ?? d.sigma,
+    discount: params.discount ?? Math.round(d.discount * 100), gap: params.gap ?? Math.round(d.gap * 100),
+    min_gold: params.min_gold ?? d.min_value / 10000, class: params.class ?? '', q: params.q ?? '', sort: params.sort ?? 'sigma',
+  };
+  const sorts = low
+    ? [['sigma', 'Deviation'], ['discount', 'Biggest discount'], ['profit', 'Est. profit'], ['value', 'Item value']]
+    : [['sigma', 'Deviation'], ['discount', 'Biggest jump'], ['value', 'Item value']];
+  app.innerHTML = `
+    <h1>${low ? 'Deals' : 'Price spikes'}</h1>
+    <p class="lede">${low
+      ? 'Auctions listed far below their regular price in the latest snapshot. Click an item to see its price history.'
+      : 'Items whose cheapest listing is far above normal. Supply has dried up, so it may be a good moment to sell.'}</p>
+    <form class="filters" id="filters" autocomplete="off">
+      ${selectField('source', 'Auction house', [['', 'All'], ...status.sources.map((s) => [s.id, s.name])], f.source)}
+      ${low ? selectField('signal', 'Signal', [['any', 'History or gap'], ['history', 'Price history (σ)'], ['gap', 'Gap vs other listings']], f.signal) : ''}
+      ${numberField('sigma', 'Min deviation (σ)', f.sigma, 0.5, 0)}
+      ${numberField('discount', low ? 'Min % below' : 'Min % above', f.discount, 5, 0)}
+      ${low ? numberField('gap', 'Min gap %', f.gap, 5, 0) : ''}
+      ${numberField('min_gold', 'Worth at least (g)', f.min_gold, 1, 0)}
+      ${selectField('class', 'Category', [['', 'All'], ...classes.map((c) => [c.id, c.name])], f.class)}
+      ${textField('q', 'Name contains', f.q)}
+      ${selectField('sort', 'Sort by', sorts, f.sort)}
+    </form>
+    <div id="results" class="panel"></div>
+    ${low ? howItWorks(d) : ''}`;
+  const form = $('#filters');
+  const reload = debounce(() => loadDeals(form, direction, status), 250);
+  form.addEventListener('input', reload);
+  form.addEventListener('submit', (e) => { e.preventDefault(); reload(); });
+  await loadDeals(form, direction, status);
+}
+
+let dealsSeq = 0;
+async function loadDeals(form, direction, status) {
+  const seq = ++dealsSeq;
+  const fd = Object.fromEntries(new FormData(form));
+  history.replaceState(null, '', hashFor(direction === 'low' ? 'deals' : 'spikes', fd));
+  const results = $('#results');
+  results.classList.add('loading');
+  const minGold = parseFloat(fd.min_gold);
+  try {
+    const data = await api('deals', {
+      direction, source: fd.source, signal: fd.signal, sigma: fd.sigma, discount: fd.discount, gap: fd.gap,
+      min_value: Number.isFinite(minGold) ? Math.round(minGold * 10000) : '', class: fd.class, q: fd.q, sort: fd.sort, limit: 300,
+    });
+    if (seq !== dealsSeq || !results.isConnected) return;
+    results.innerHTML = dealsTable(data, direction, status);
+    $$('tr[data-href]', results).forEach((tr) => tr.addEventListener('click', (e) => {
+      if (!e.target.closest('a')) location.hash = tr.dataset.href;
+    }));
+  } catch (err) {
+    if (seq === dealsSeq && results.isConnected) results.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
+  } finally {
+    if (seq === dealsSeq) results.classList.remove('loading');
+  }
+}
+
+function dealsTable({ deals, total }, direction, status) {
+  const low = direction === 'low';
+  if (!deals.length) return `<div class="empty">${emptyDeals(status)}</div>`;
+  const rows = deals.map((d) => {
+    const href = itemHref(d);
+    const variant = d.variant && d.variant !== 'battle pet' ? ` · ${esc(d.variant)}` : '';
+    const dev = d.signal === 'gap'
+      ? '<span class="pill" title="No price history yet: compared with the other listings right now">gap</span>'
+      : sigma(d.z);
+    return `<tr class="link" data-href="${esc(href)}">
+      <td><div class="itemcell">${icon(d.icon, d.quality)}<div class="meta">
+        <a class="name ${qClass(d.quality)}" href="${esc(href)}">${esc(d.name)}</a>
+        <div class="sub">${esc(d.source)}${variant}</div></div></div></td>
+      <td class="num">${money(d.price)}</td>
+      <td class="num">${money(d.normal)}${d.ref_kind === 'listings' ? '<div class="sub">vs other listings</div>' : ''}</td>
+      <td class="num ${low ? 'down' : 'up'}">${pct(d.change)}</td>
+      <td class="num">${dev}</td>
+      ${low ? `<td class="num">${fmtInt(d.deal_qty)}</td><td class="num">${d.profit ? money(d.profit) : '–'}</td>` : `<td class="num">${fmtInt(d.quantity)}</td>`}
+      <td class="num sub">${esc(ago(d.taken_at))}</td></tr>`;
+  }).join('');
+  const noun = low ? (total === 1 ? 'deal' : 'deals') : (total === 1 ? 'spike' : 'spikes');
+  const tail = low
+    ? '<th class="num">Deal qty</th><th class="num" title="(regular price − 5% AH cut − deal price) × units under the deal cutoff">Est. profit</th>'
+    : '<th class="num">Listed</th>';
+  return `<div class="results-head">${fmtInt(total)} ${noun}${total > deals.length ? `, showing the top ${deals.length}` : ''}</div>
+    <div class="table-scroll"><table class="grid">
+      <thead><tr><th>Item</th><th class="num">Now</th><th class="num">Regular</th><th class="num">Change</th><th class="num">Deviation</th>${tail}<th class="num">Seen</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+}
+
+function emptyDeals(status) {
+  if (!status.sources.length) {
+    return 'No auction data yet. Run <code>python dex.py collect</code>, or try <code>python dex.py serve --demo</code>.';
+  }
+  const history = Math.max(0, ...status.sources.map((s) => s.max_samples || 0));
+  if (history < status.defaults.min_samples) {
+    return `Nothing yet. Price history is still building: an item needs ${status.defaults.min_samples} hourly snapshots `
+      + 'before it gets a regular price, so for now only gap deals can show up.';
+  }
+  return 'Nothing matches these filters right now. Try a lower deviation or discount.';
+}
+
+function howItWorks(d) {
+  return `<details class="panel howto"><summary>How deals are found</summary><div class="howto-body">
+    <p><b>Regular price</b> is the median of an item's hourly market price (the average of the cheapest 15% of units listed) over the last ${d.baseline_days} days.</p>
+    <p><b>Deviation (σ)</b> says how unusual the cheapest listing is compared with how much that item's price normally moves. It is measured on a log scale with the median absolute deviation, so a single troll listing can't skew it. To count as a deal a listing must be at least ${d.sigma}σ and ${Math.round(d.discount * 100)}% below regular.</p>
+    <p><b>Gap</b> needs no history: the cheapest listing is at least ${Math.round(d.gap * 100)}% below the rest of the current listings. An item needs ${d.min_samples} hourly snapshots before it gets a regular price.</p>
+    <p><b>Est. profit</b> is (regular price − 5% auction house cut − deal price) × units under the deal cutoff. Snapshots are about an hour old, so a deal may already be gone.</p>
+  </div></details>`;
+}
+
+// ------------------------------------------------------------------------------ auction house
+
+const RULESET_LABELS = { pvp: 'PvP', normal: 'Normal', rp: 'RP', 'rp-pvp': 'RP-PvP', hardcore: 'Hardcore' };
+const RARITY = [['', 'Any rarity'], ['POOR', 'Poor and up'], ['COMMON', 'Common and up'], ['UNCOMMON', 'Uncommon and up'],
+  ['RARE', 'Rare and up'], ['EPIC', 'Epic and up'], ['LEGENDARY', 'Legendary']];
+const AH_SORTS = [['name', 'Name'], ['price', 'Buyout'], ['qty', 'Available'], ['level', 'Level'], ['ilvl', 'Item level'],
+  ['quality', 'Rarity'], ['deal', 'Discount'], ['vendor', 'Vendor profit']];
+const AH_DIR = { name: 'asc', price: 'asc', qty: 'desc', level: 'desc', ilvl: 'desc', quality: 'desc', deal: 'asc', vendor: 'asc' };
+const AH_KEYS = ['source', 'q', 'class', 'subclass', 'slot', 'quality', 'lmin', 'lmax', 'imin', 'imax', 'pmin', 'pmax', 'deals', 'vendor', 'sort', 'dir', 'page'];
+const ARMORY_CLASSES = ['Weapon', 'Armor'];
+const ah = { st: null, facets: null, status: null, seq: 0, open: new Set() };
+
+function wowheadUrl(itemId) {
+  const flavor = cache.status ? cache.status.flavor : 'retail';
+  return flavor === 'retail' ? `https://www.wowhead.com/item=${itemId}` : `https://www.wowhead.com/classic/item=${itemId}`;
+}
+
+function houseOptions(sources, selected) {
+  const groups = new Map();
+  for (const s of sources) {
+    const label = s.ruleset ? `${RULESET_LABELS[s.ruleset] || s.ruleset} ruleset` : 'Auction houses';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(`<option value="${s.id}"${String(s.id) === String(selected) ? ' selected' : ''}>${esc(s.name)}</option>`);
+  }
+  return [...groups].map(([label, opts]) => (groups.size > 1 ? `<optgroup label="${esc(label)}">${opts.join('')}</optgroup>` : opts.join(''))).join('');
+}
+
+function rangeField(label, minName, maxName, minValue, maxValue, step = 1) {
+  const input = (name, value, hint) => `<input type="number" name="${name}" value="${esc(value)}" min="0" step="${step}" placeholder="${hint}" aria-label="${esc(label)} ${hint}">`;
+  return `<div class="field"><span>${esc(label)}</span><div class="range">${input(minName, minValue, 'min')}<span aria-hidden="true">–</span>${input(maxName, maxValue, 'max')}</div></div>`;
+}
+
+const toGold = (copper) => (copper === '' || copper === undefined ? '' : String(Number(copper) / 10000));
+const toCopper = (gold) => {
+  const g = parseFloat(gold);
+  return Number.isFinite(g) && g >= 0 ? String(Math.round(g * 10000)) : '';
+};
+
+async function renderAH(params, seq) {
+  const status = await getStatus();
+  if (stale(seq)) return;
+  if (!status.sources.length) {
+    app.innerHTML = `<h1>Auction House</h1><div class="panel empty">${emptyDeals(status)}</div>`;
+    return;
+  }
+  const st = Object.fromEntries(AH_KEYS.map((k) => [k, params[k] ?? '']));
+  if (!status.sources.some((s) => String(s.id) === st.source)) st.source = String(status.sources[0].id);
+  if (!AH_SORTS.some(([k]) => k === st.sort)) st.sort = 'name';
+  if (st.dir !== 'asc' && st.dir !== 'desc') st.dir = AH_DIR[st.sort];
+  st.page = Number(st.page) || 1;
+  Object.assign(ah, { st, status, facets: null, open: new Set() });
+
+  app.innerHTML = `
+    <h1>Auction House</h1>
+    <p class="lede">Everything listed in the latest snapshot, one row per item with its cheapest buyout. Prices are per unit. Click an item to see every auction for it.</p>
+    <div class="filters ah-top">
+      <label class="field"><span>Auction house</span><select id="ah-source">${houseOptions(status.sources, st.source)}</select></label>
+      <div class="ah-meta" id="ah-meta"></div>
+    </div>
+    <div class="ah">
+      <nav class="panel ah-side" id="ah-cats" aria-label="Categories"></nav>
+      <section class="ah-main">
+        <form class="filters" id="ah-form" autocomplete="off">
+          ${textField('q', 'Name or item ID', st.q)}
+          ${selectField('quality', 'Rarity', RARITY, st.quality)}
+          ${rangeField('Required level', 'lmin', 'lmax', st.lmin, st.lmax)}
+          ${rangeField('Item level', 'imin', 'imax', st.imin, st.imax)}
+          ${rangeField('Buyout each (gold)', 'pmin_g', 'pmax_g', toGold(st.pmin), toGold(st.pmax), 'any')}
+          <label class="field" id="slot-field" hidden><span>Slot</span><select name="slot"></select></label>
+          <label class="field check"><input type="checkbox" name="deals" value="1"${st.deals === '1' ? ' checked' : ''}><span>Deals only <span class="sub" id="n-deals"></span></span></label>
+          <label class="field check"><input type="checkbox" name="vendor" value="1"${st.vendor === '1' ? ' checked' : ''}><span>Below vendor price <span class="sub" id="n-vendor"></span></span></label>
+          <button type="button" class="ghost" id="ah-reset">Reset filters</button>
+        </form>
+        <div class="panel" id="ah-results"></div>
+      </section>
+    </div>`;
+
+  $('#ah-source').addEventListener('change', (e) => {
+    Object.assign(ah.st, { source: e.target.value, class: '', subclass: '', slot: '', page: 1 });
+    ah.open.clear();
+    loadFacets().then(() => loadAH());
+  });
+  const form = $('#ah-form');
+  const reload = debounce(() => {
+    const fd = Object.fromEntries(new FormData(form));
+    Object.assign(ah.st, {
+      q: fd.q.trim(), quality: fd.quality, lmin: fd.lmin, lmax: fd.lmax, imin: fd.imin, imax: fd.imax,
+      pmin: toCopper(fd.pmin_g), pmax: toCopper(fd.pmax_g), slot: fd.slot || '', deals: fd.deals || '', vendor: fd.vendor || '', page: 1,
+    });
+    loadAH();
+  }, 250);
+  form.addEventListener('input', reload);
+  form.addEventListener('submit', (e) => { e.preventDefault(); reload(); });
+  $('#ah-reset').addEventListener('click', () => {
+    Object.assign(ah.st, { q: '', class: '', subclass: '', slot: '', quality: '', lmin: '', lmax: '', imin: '', imax: '', pmin: '', pmax: '', deals: '', vendor: '', page: 1 });
+    for (const el of form.elements) {
+      if (el.type === 'checkbox') el.checked = false;
+      else if (el.name) el.value = '';
+    }
+    renderCategories();
+    loadAH();
+  });
+  await loadFacets();
+  await loadAH();
+}
+
+function syncAHHash() {
+  const st = { ...ah.st };
+  if (st.page === 1) st.page = '';
+  if (st.sort === 'name' && st.dir === 'asc') st.sort = st.dir = '';
+  history.replaceState(null, '', hashFor('ah', st));
+}
+
+async function loadFacets() {
+  const facets = await api('ah/facets', { source: ah.st.source });
+  ah.facets = facets;
+  const c = facets.counts;
+  $('#ah-meta').innerHTML = `${fmtInt(c.items)} items · ${fmtInt(c.auctions)} auctions · snapshot ${esc(ago(facets.source.last_taken_at))}`
+    + ` · ${Math.round(facets.ah_cut * 100)}% auction house cut`;
+  $('#n-deals').textContent = `(${fmtInt(c.deals)})`;
+  $('#n-vendor').textContent = `(${fmtInt(c.below_vendor)})`;
+  renderCategories();
+}
+
+function renderCategories() {
+  const { facets, st } = ah;
+  if (!facets) return;
+  const button = (cls, sub, name, n, current, extra = '') => `<button type="button" class="cat${extra}" data-class="${cls}" data-subclass="${sub}" aria-current="${current}">`
+    + `<span>${esc(name)}</span><span class="n">${fmtInt(n)}</span></button>`;
+  const rows = [button('', '', 'All categories', facets.counts.items, !st.class)];
+  for (const c of facets.classes) {
+    const open = String(c.id) === String(st.class);
+    rows.push(button(c.id, '', c.name, c.n, open && !st.subclass, c.id === -1 ? ' unknown' : ''));
+    if (open) for (const s of c.subclasses) rows.push(button(c.id, s.id, s.name, s.n, String(s.id) === String(st.subclass), ' sub'));
+  }
+  const nav = $('#ah-cats');
+  nav.innerHTML = rows.join('');
+  $$('.cat', nav).forEach((b) => b.addEventListener('click', () => {
+    Object.assign(ah.st, { class: b.dataset.class, subclass: b.dataset.subclass, page: 1 });
+    renderCategories();
+    loadAH();
+  }));
+  // the slot filter only makes sense for gear
+  const cls = facets.classes.find((x) => String(x.id) === String(st.class));
+  const gear = !st.class || (cls && ARMORY_CLASSES.includes(cls.name));
+  const field = $('#slot-field');
+  field.hidden = !gear || !facets.slots.length;
+  if (!gear) st.slot = '';
+  field.querySelector('select').innerHTML = [['', 'Any slot'], ...facets.slots.map((s) => [s.id, `${s.name} (${fmtInt(s.n)})`])]
+    .map(([v, t]) => `<option value="${esc(v)}"${v === st.slot ? ' selected' : ''}>${esc(t)}</option>`).join('');
+}
+
+async function loadAH() {
+  const seq = ++ah.seq;
+  syncAHHash();
+  const box = $('#ah-results');
+  box.classList.add('loading');
+  try {
+    const { st } = ah;
+    const data = await api('ah', { ...st, per: 50 });
+    if (seq !== ah.seq || !box.isConnected) return;
+    box.innerHTML = ahTable(data);
+    bindAHTable(box, data);
+  } catch (err) {
+    if (seq === ah.seq && box.isConnected) box.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
+  } finally {
+    if (seq === ah.seq) box.classList.remove('loading');
+  }
+}
+
+function ahSubline(r) {
+  if (!r.known) return 'Not in Blizzard\'s item data yet';
+  const variant = r.variant && r.variant !== 'battle pet' ? r.variant : '';
+  return [r.subclass_name || r.class_name, r.slot, variant].filter(Boolean).join(' · ');
+}
+
+function ahPager(data) {
+  const pages = Math.max(1, Math.ceil(data.total / data.per));
+  if (pages <= 1) return '';
+  return `<div class="pager small"><button type="button" data-page="${data.page - 1}"${data.page <= 1 ? ' disabled' : ''}>← Previous</button>`
+    + `<span>Page ${fmtInt(data.page)} of ${fmtInt(pages)}</span>`
+    + `<button type="button" data-page="${data.page + 1}"${data.page >= pages ? ' disabled' : ''}>Next →</button></div>`;
+}
+
+function ahTable(data) {
+  const { st } = ah;
+  if (!data.results.length) {
+    return '<div class="empty">Nothing on this auction house matches these filters.</div>';
+  }
+  const columns = [['name', 'Item', ''], ['level', 'Lvl', 'num'], ['ilvl', 'iLvl', 'num'], ['qty', 'Available', 'num'],
+    [null, 'Bid each', 'num'], ['price', 'Buyout each', 'num'], [null, 'Regular', 'num'], ['deal', 'vs regular', 'num']];
+  const head = columns.map(([key, label, cls]) => {
+    if (!key) return `<th class="${cls}">${label}</th>`;
+    const on = st.sort === key;
+    const arrow = on ? (st.dir === 'asc' ? ' ▲' : ' ▼') : '';
+    return `<th class="${cls}" aria-sort="${on ? (st.dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort" data-sort="${key}">${label}${arrow}</button></th>`;
+  }).join('');
+  const rows = data.results.map((r) => {
+    const badges = [
+      r.deal ? `<span class="pill deal" title="${r.deal === 'gap' ? 'Far below the other listings' : 'Far below its regular price'}">deal</span>` : '',
+      r.below_vendor ? `<span class="pill vendor" title="A vendor pays ${esc(moneyText(r.sell_price, false))} each">under vendor</span>` : '',
+    ].join('');
+    const change = r.change === null ? '<span class="muted">–</span>' : `<span class="${r.change < 0 ? 'down' : 'up'}">${pct(r.change)}</span>`;
+    return `<tr class="link ah-row" data-variant="${r.variant_id}" data-item="${r.item_id}">
+      <td><div class="itemcell">${icon(r.icon, r.quality)}<div class="meta">
+        <button type="button" class="linkbtn name ${qClass(r.quality)}" aria-expanded="${ah.open.has(r.variant_id)}">${esc(r.name)}</button>
+        <div class="sub">${esc(ahSubline(r))}</div></div></div></td>
+      <td class="num">${r.required_level > 1 ? r.required_level : ''}</td>
+      <td class="num">${r.item_level ?? ''}</td>
+      <td class="num">${fmtInt(r.quantity)}<div class="sub">${fmtInt(r.auctions)} ${r.auctions === 1 ? 'auction' : 'auctions'}</div></td>
+      <td class="num">${r.min_bid !== null ? money(r.min_bid) : '<span class="muted">–</span>'}</td>
+      <td class="num">${r.price !== null ? money(r.price) : '<span class="muted">bid only</span>'}</td>
+      <td class="num">${money(r.normal)}${r.ref_kind === 'listings' && r.normal ? '<div class="sub">vs other listings</div>' : ''}</td>
+      <td class="num">${change}${badges ? `<div class="badges">${badges}</div>` : ''}</td>
+    </tr>`;
+  }).join('');
+  const sortSelect = `<label class="inline">Sort <select id="ah-sort">${AH_SORTS.map(([k, label]) => `<option value="${k}"${k === st.sort ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`
+    + `<button type="button" class="ghost" id="ah-dir" aria-label="Sort direction">${st.dir === 'asc' ? '▲ Ascending' : '▼ Descending'}</button>`;
+  return `<div class="results-head ah-head"><span>${fmtInt(data.total)} ${data.total === 1 ? 'item' : 'items'}</span><span class="spacer"></span>${sortSelect}${ahPager(data)}</div>
+    <div class="table-scroll"><table class="grid ah-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+    ${ahPager(data) ? `<div class="results-foot">${ahPager(data)}</div>` : ''}`;
+}
+
+function bindAHTable(box, data) {
+  const setSort = (key, dir) => {
+    Object.assign(ah.st, { sort: key, dir: dir || AH_DIR[key], page: 1 });
+    loadAH();
+  };
+  $$('button.sort', box).forEach((b) => b.addEventListener('click', () => {
+    const key = b.dataset.sort;
+    setSort(key, ah.st.sort === key ? (ah.st.dir === 'asc' ? 'desc' : 'asc') : AH_DIR[key]);
+  }));
+  $('#ah-sort', box).addEventListener('change', (e) => setSort(e.target.value));
+  $('#ah-dir', box).addEventListener('click', () => setSort(ah.st.sort, ah.st.dir === 'asc' ? 'desc' : 'asc'));
+  $$('[data-page]', box).forEach((b) => b.addEventListener('click', () => {
+    ah.st.page = Number(b.dataset.page);
+    loadAH();
+    $('#ah-results').scrollIntoView({ block: 'start' });
+  }));
+  $$('tr.ah-row', box).forEach((tr) => {
+    const row = data.results.find((r) => String(r.variant_id) === tr.dataset.variant);
+    tr.addEventListener('click', () => toggleListings(tr, row));
+    if (ah.open.has(row.variant_id)) toggleListings(tr, row, true);
+  });
+}
+
+async function toggleListings(tr, row, forceOpen = false) {
+  const next = tr.nextElementSibling;
+  const button = tr.querySelector('.linkbtn');
+  if (next && next.classList.contains('detail') && !forceOpen) {
+    next.remove();
+    ah.open.delete(row.variant_id);
+    button.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  ah.open.add(row.variant_id);
+  button.setAttribute('aria-expanded', 'true');
+  const detail = document.createElement('tr');
+  detail.className = 'detail';
+  detail.innerHTML = `<td colspan="8"><div class="listings"><div class="sub">Loading auctions…</div></div></td>`;
+  tr.after(detail);
+  try {
+    const data = await api('ah/listings', { source: ah.st.source, variant: row.variant_id });
+    const history = `#/item/${row.item_id}?source=${ah.st.source}&variant=${row.variant_id}`;
+    const lines = data.listings.map((l) => {
+      const each = l.unit_price;
+      const hit = data.cutoff && each !== null && each <= data.cutoff;
+      const underVendor = row.sell_price && each !== null && each < row.sell_price;
+      return `<tr class="${hit ? 'hit' : ''}"><td class="num">${fmtInt(l.quantity)}</td>`
+        + `<td class="num">${l.bid ? money(Math.ceil(l.bid / l.quantity), false) : '<span class="muted">–</span>'}</td>`
+        + `<td class="num">${each !== null ? money(each, false) : '<span class="muted">no buyout</span>'}</td>`
+        + `<td class="num">${l.buyout ? money(l.buyout, false) : '<span class="muted">–</span>'}</td>`
+        + `<td>${esc(l.time_left_label || '')}</td>`
+        + `<td>${hit ? '<span class="pill deal">deal</span>' : ''}${underVendor ? '<span class="pill vendor">under vendor</span>' : ''}</td></tr>`;
+    }).join('');
+    detail.querySelector('.listings').innerHTML = `
+      <div class="listings-head"><b>${fmtInt(data.listings.length)} ${data.listings.length === 1 ? 'auction' : 'auctions'}</b>
+        ${data.cutoff ? `<span class="sub">a deal is at or below ${money(data.cutoff)} each</span>` : ''}
+        ${row.sell_price ? `<span class="sub">vendor pays ${money(row.sell_price, false)} each</span>` : ''}
+        <span class="spacer"></span><a href="${esc(history)}">Price history →</a>
+        ${row.known ? `<a href="${esc(wowheadUrl(row.item_id))}" target="_blank" rel="noopener noreferrer">Wowhead ↗</a>` : ''}</div>
+      <table class="grid compact"><thead><tr><th class="num">Stack</th><th class="num">Bid each</th><th class="num">Buyout each</th>
+        <th class="num">Buyout total</th><th>Time left</th><th></th></tr></thead><tbody>${lines}</tbody></table>`;
+    detail.querySelector('a[href^="#/item"]').addEventListener('click', (e) => e.stopPropagation());
+  } catch (err) {
+    detail.querySelector('.listings').innerHTML = `<div class="empty error small">${esc(err.message)}</div>`;
+  }
+}
+
+// ------------------------------------------------------------------------------ itemdex
+
+async function renderDex(params, seq) {
+  const classes = await getClasses();
+  if (stale(seq)) return;
+  app.innerHTML = `
+    <h1>Itemdex</h1>
+    <p class="lede" id="dex-lede">Every item we know about, with its lowest current price.</p>
+    <form class="filters" id="dexform" autocomplete="off">
+      ${textField('q', 'Name or item ID', params.q ?? '', 'wide')}
+      ${selectField('class', 'Category', [['', 'All'], ...classes.map((c) => [c.id, `${c.name} (${fmtInt(c.n)})`])], params.class ?? '')}
+      ${selectField('sort', 'Sort by', [['relevance', 'On the AH first, A–Z'], ['price', 'Highest price'], ['ilvl', 'Item level'], ['id', 'Item ID']], params.sort ?? 'relevance')}
+      <label class="field check"><input type="checkbox" name="listed" value="1"${params.listed === '1' ? ' checked' : ''}><span>Only items on the AH now</span></label>
+    </form>
+    <div id="dex"></div>`;
+  const form = $('#dexform');
+  const reload = debounce(() => loadDex(form, 1), 250);
+  form.addEventListener('input', reload);
+  form.addEventListener('submit', (e) => { e.preventDefault(); reload(); });
+  await loadDex(form, Number(params.page) || 1);
+}
+
+let dexSeq = 0;
+async function loadDex(form, page) {
+  const seq = ++dexSeq;
+  const fd = Object.fromEntries(new FormData(form));
+  history.replaceState(null, '', hashFor('dex', { ...fd, page: page > 1 ? page : '' }));
+  const box = $('#dex');
+  box.classList.add('loading');
+  try {
+    const data = await api('items', { ...fd, page, per: 48 });
+    if (seq !== dexSeq || !box.isConnected) return;
+    const pages = Math.max(1, Math.ceil(data.total / data.per));
+    $('#dex-lede').textContent = `${fmtInt(data.total)} ${data.total === 1 ? 'item' : 'items'}${fd.q ? ` matching “${fd.q}”` : ''}.`;
+    if (!data.items.length) {
+      box.innerHTML = '<div class="panel empty">No items match. The itemdex fills in as items show up on the auction house; '
+        + 'run <code>python dex.py items --all</code> to load every item in the game.</div>';
+      return;
+    }
+    const pager = pages > 1
+      ? `<div class="pager"><button type="button" data-page="${page - 1}"${page <= 1 ? ' disabled' : ''}>← Previous</button>`
+        + `<span>Page ${fmtInt(page)} of ${fmtInt(pages)}</span>`
+        + `<button type="button" data-page="${page + 1}"${page >= pages ? ' disabled' : ''}>Next →</button></div>`
+      : '';
+    box.innerHTML = `<div class="cards">${data.items.map(card).join('')}</div>${pager}`;
+    $$('[data-page]', box).forEach((b) => b.addEventListener('click', () => {
+      loadDex(form, Number(b.dataset.page));
+      window.scrollTo({ top: 0 });
+    }));
+  } catch (err) {
+    if (seq === dexSeq) box.innerHTML = `<div class="panel empty error">${esc(err.message)}</div>`;
+  } finally {
+    if (seq === dexSeq) box.classList.remove('loading');
+  }
+}
+
+function card(it) {
+  const detail = [it.subclass_name || it.class_name, it.item_level ? `ilvl ${it.item_level}` : ''].filter(Boolean).join(' · ');
+  return `<a class="card" href="#/item/${it.id}">
+    ${icon(it.icon, it.quality, 40)}
+    <div class="meta"><span class="name ${qClass(it.quality)}">${esc(it.name || `Item #${it.id}`)}</span>
+      <div class="sub">${esc(detail || (it.name ? '' : 'details not loaded yet'))}</div></div>
+    <div class="price">${it.min_price !== null && it.min_price !== undefined ? money(it.min_price) : '<span class="sub">not listed</span>'}</div>
+  </a>`;
+}
+
+// ------------------------------------------------------------------------------ item page
+
+const RANGES = [['1d', '24h', 1], ['7d', '7 days', 7], ['30d', '30 days', 30], ['all', 'All', 0]];
+
+function marketLabel(m) {
+  const variant = m.variant === 'battle pet' ? m.name : m.variant;
+  return `${m.source}${variant ? ` · ${variant}` : ''}${m.listed ? '' : ' (not listed now)'}`;
+}
+
+async function renderItem(id, params, seq) {
+  const [data, status] = await Promise.all([api('item', { id }), getStatus()]);
+  if (stale(seq)) return;
+  const { item, markets } = data;
+  const title = item.name || `Item #${item.id}`;
+  document.title = `${title} · Itemdex`;
+  let market = markets.find((m) => String(m.source_id) === params.source && String(m.variant_id) === params.variant) || markets[0];
+  let range = RANGES.some(([r]) => r === params.range) ? params.range : '7d';
+  const facts = [
+    QUALITY[item.quality], item.class_name, item.subclass_name,
+    item.item_level ? `Item level ${item.item_level}` : '', item.required_level > 1 ? `Requires level ${item.required_level}` : '',
+  ].filter(Boolean);
+  const marketControl = markets.length > 1
+    ? selectField('market', 'Market', markets.map((m, i) => [i, marketLabel(m)]), markets.indexOf(market))
+    : `<div class="field"><span>Market</span><div style="padding:6px 0">${esc(market ? marketLabel(market) : '')}</div></div>`;
+  app.innerHTML = `
+    <div class="crumbs"><a href="#/dex">Itemdex</a> / ${esc(title)}</div>
+    <div class="item-head">
+      <span id="head-icon">${icon(market ? market.icon : item.icon, item.quality, 64)}</span>
+      <div>
+        <h1 class="${qClass(item.quality)}" id="head-name">${esc(market && market.variant === 'battle pet' ? market.name : title)}</h1>
+        <div class="sub">${esc(facts.join(' · ') || 'Details not loaded yet')}${item.sell_price ? ` · sells to a vendor for ${money(item.sell_price, false)}` : ''}</div>
+        <div class="sub">Item ${item.id} · <a href="${esc(wowheadUrl(item.id))}" target="_blank" rel="noopener noreferrer">Wowhead ↗</a></div>
+      </div>
+    </div>
+    ${markets.length ? `
+      <div class="filters">
+        ${marketControl}
+        <div class="field"><span>Range</span><div class="seg" role="group" aria-label="Chart range">${RANGES.map(([r, label]) => `<button type="button" data-range="${r}" aria-pressed="${r === range}">${label}</button>`).join('')}</div></div>
+      </div>
+      <div id="tiles" class="tiles"></div>
+      <div class="panel"><div class="chart" id="chart"></div>
+        <details class="tableview"><summary>Show the chart as a table</summary><div id="table"></div></details></div>
+      <div class="two-col" style="margin-top:16px">
+        <div class="panel"><div class="section-head"><h2>Cheapest listings now</h2><span class="sub" id="cutoff-note"></span></div><div id="ladder"></div></div>
+        <div class="panel"><div class="section-head"><h2>Flagged deals</h2><span class="sub">in this range</span></div><div id="flagged"></div></div>
+      </div>` : '<div class="panel empty">This item hasn\'t been seen on the auction house yet.</div>'}`;
+  if (!markets.length) return;
+  const select = $('select[name="market"]');
+  if (select) {
+    select.addEventListener('change', () => {
+      market = markets[Number(select.value)];
+      $('#head-icon').innerHTML = icon(market.icon || item.icon, item.quality, 64);
+      $('#head-name').textContent = market.variant === 'battle pet' ? market.name : title;
+      loadMarket(item, market, range);
+    });
+  }
+  $$('[data-range]').forEach((b) => b.addEventListener('click', () => {
+    range = b.dataset.range;
+    $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    loadMarket(item, market, range);
+  }));
+  await loadMarket(item, market, range);
+}
+
+let marketSeq = 0;
+async function loadMarket(item, m, range) {
+  const seq = ++marketSeq;
+  history.replaceState(null, '', hashFor(`item/${item.id}`, { source: m.source_id, variant: m.variant_id, range }));
+  const chartEl = $('#chart');
+  chartEl.classList.add('loading');
+  try {
+    const days = RANGES.find(([r]) => r === range)[2];
+    const h = await api('history', { source: m.source_id, variant: m.variant_id, days });
+    if (seq !== marketSeq || !chartEl.isConnected) return;
+    renderTiles(m, h);
+    drawChart(chartEl, h);
+    renderTable(h);
+    renderLadder(h);
+    renderFlagged(h);
+  } catch (err) {
+    if (seq === marketSeq && chartEl.isConnected) chartEl.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
+  } finally {
+    if (seq === marketSeq) chartEl.classList.remove('loading');
+  }
+}
+
+function tile(label, value, note = '', title = '') {
+  return `<div class="tile"${title ? ` title="${esc(title)}"` : ''}><div class="label">${esc(label)}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
+}
+
+// One number per item, recalculated daily: Blizzard's API terms don't allow keeping dated prices past 30 days.
+function longTermTile(h, lowest) {
+  if (!h.longterm_half_life) return '';
+  const lt = h.longterm;
+  if (!lt) return tile('Long-term average', '<span class="muted">building…</span>', 'starts after a full day of prices');
+  const vs = lowest ? ` · lowest now <span class="${lowest < lt.price ? 'down' : 'up'}">${pct(lowest / lt.price - 1)}</span>` : '';
+  return tile('Long-term average', money(lt.price), `${fmtInt(lt.days)} ${lt.days === 1 ? 'day' : 'days'}${vs}`,
+    `Average of the daily prices since tracking began. Recent days count more: a day counts half as much after ${h.longterm_half_life} days.`);
+}
+
+function renderTiles(m, h) {
+  const c = h.current;
+  const box = $('#tiles');
+  if (!c) {
+    box.innerHTML = tile('Lowest when last seen', money(m.min_price), esc(`not listed now · last seen ${ago(m.taken_at)}`))
+      + tile('Market when last seen', money(m.market), 'average of the cheapest 15%') + longTermTile(h, null);
+    return;
+  }
+  const change = c.normal ? c.min_price / c.normal - 1 : null;
+  const swing = c.spread ? Math.exp(c.spread) - 1 : null;
+  box.innerHTML = [
+    tile('Lowest now', money(c.min_price), change === null ? '' : `<span class="${change < 0 ? 'down' : 'up'}">${pct(change)}</span> vs regular`),
+    tile('Regular price', c.normal ? money(c.normal) : '<span class="muted">building…</span>',
+      c.normal ? `median of ${fmtInt(c.samples)} hourly snapshots` : `needs ${h.min_samples} hourly snapshots`),
+    longTermTile(h, c.min_price),
+    tile('Deviation', c.z === null ? '<span class="muted">–</span>' : sigma(c.z), swing ? `1σ is about ±${(swing * 100).toFixed(0)}% for this item` : ''),
+    tile('Market', money(c.market), 'average of the cheapest 15%'),
+    tile('Listed', `${fmtInt(c.quantity)} <span class="sub">units</span>`, `${fmtInt(c.auctions)} auctions · ${esc(ago(c.taken_at))}`),
+  ].join('');
+}
+
+function renderTable(h) {
+  const c = h.current;
+  const lt = h.longterm;
+  const notes = [
+    c && c.normal ? `Regular price ${money(c.normal)}, normal range (±2σ) ${money(c.normal * Math.exp(-2 * c.spread))} to ${money(c.normal * Math.exp(2 * c.spread))}.` : '',
+    lt ? `Long-term average ${money(lt.price)} over ${fmtInt(lt.days)} ${lt.days === 1 ? 'day' : 'days'}.` : '',
+  ].filter(Boolean).join(' ');
+  const ref = notes ? `<div class="sub" style="padding:10px 16px">${notes}</div>` : '';
+  const rows = [...h.points].reverse().map((p) => `<tr><td>${esc(p.daily ? `${fmtTime(p.t, false)} (daily average)` : fmtTime(p.t))}</td>`
+    + `<td class="num">${money(p.min)}</td><td class="num">${money(p.market)}</td><td class="num">${fmtInt(p.qty)}</td></tr>`).join('');
+  $('#table').innerHTML = rows
+    ? `${ref}<div class="table-scroll"><table class="grid"><thead><tr><th>Snapshot</th><th class="num">Lowest</th><th class="num">Market</th><th class="num">Units listed</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<div class="empty small">No data in this range.</div>';
+}
+
+function renderLadder(h) {
+  $('#cutoff-note').innerHTML = h.cutoff ? `deal cutoff ${money(h.cutoff)}` : '';
+  const box = $('#ladder');
+  if (!h.ladder.length) {
+    box.innerHTML = '<div class="empty small">Not listed right now.</div>';
+    return;
+  }
+  const rows = h.ladder.map((l) => {
+    const hit = h.cutoff && l.price <= h.cutoff;
+    return `<tr class="${hit ? 'hit' : ''}"><td class="num">${money(l.price, false)}</td><td class="num">${fmtInt(l.quantity)}</td>`
+      + `<td class="num">${fmtInt(l.auctions)}</td><td>${hit ? '<span class="pill deal">deal</span>' : ''}</td></tr>`;
+  }).join('');
+  box.innerHTML = `<div class="table-scroll"><table class="grid"><thead><tr><th class="num">Price each</th><th class="num">Units</th><th class="num">Auctions</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function renderFlagged(h) {
+  const box = $('#flagged');
+  if (!h.deals.length) {
+    box.innerHTML = '<div class="empty small">Nothing flagged in this range.</div>';
+    return;
+  }
+  const rows = [...h.deals].reverse().map((d) => {
+    const ref = d.normal || d.gap_ref;
+    const dev = d.z === null || d.z === undefined ? '<span class="pill">gap</span>' : sigma(d.z);
+    return `<tr><td>${esc(fmtTime(d.t))}</td><td class="num">${money(d.price)}</td><td class="num down">${ref ? pct(d.price / ref - 1) : '–'}</td>`
+      + `<td class="num">${dev}</td><td class="num">${fmtInt(d.deal_qty)}</td></tr>`;
+  }).join('');
+  box.innerHTML = `<div class="table-scroll"><table class="grid"><thead><tr><th>When</th><th class="num">Price</th><th class="num">vs regular</th><th class="num">Deviation</th><th class="num">Units</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// ------------------------------------------------------------------------------ price chart (SVG)
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, parent) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function niceStep(span, count) {
+  const raw = span / Math.max(1, count);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  return (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+}
+
+function linearTicks(lo, hi, count) {
+  const step = niceStep(hi - lo, count);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(v);
+  return out;
+}
+
+function logTicks(lo, hi) {
+  const out = [];
+  for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e += 1) {
+    for (const k of [1, 2, 5]) {
+      const v = k * 10 ** e;
+      if (v >= lo && v <= hi) out.push(v);
+    }
+  }
+  if (out.length > 7) return out.filter((v) => Math.abs(Math.log10(v) - Math.round(Math.log10(v))) < 1e-9);
+  return out.length >= 3 ? out : linearTicks(lo, hi, 4);
+}
+
+function timeTicks(t0, t1, maxTicks) {
+  const H = 3600;
+  const D = 86400;
+  const steps = [H, 2 * H, 3 * H, 6 * H, 12 * H, D, 2 * D, 7 * D, 14 * D, 30 * D, 91 * D];
+  const step = steps.find((s) => (t1 - t0) / s <= maxTicks) || 182 * D;
+  const ticks = [];
+  if (step < D) {
+    const every = step / H;
+    for (let t = Math.ceil(t0 / H) * H; t <= t1; t += H) {
+      if (new Date(t * 1000).getHours() % every === 0) ticks.push(t);
+    }
+  } else {
+    const every = step / D;
+    const d = new Date(t0 * 1000);
+    d.setHours(0, 0, 0, 0);
+    if (d.getTime() / 1000 < t0) d.setDate(d.getDate() + 1);
+    for (let n = 0; d.getTime() / 1000 <= t1; n += 1) {
+      if (n % every === 0) ticks.push(d.getTime() / 1000);
+      d.setDate(d.getDate() + 1);
+    }
+  }
+  return { ticks, step };
+}
+
+function tickLabel(t, step) {
+  const d = new Date(t * 1000);
+  if (step < 86400 && (d.getHours() !== 0 || d.getMinutes() !== 0)) {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function linePath(points, key, xs, ys) {
+  let d = '';
+  let prev = null;
+  for (const p of points) {
+    const v = p[key];
+    if (!(v > 0)) {
+      prev = null;
+      continue;
+    }
+    const limit = p.daily || (prev && prev.daily) ? 2.5 * 86400 : 4 * 3600;  // break the line across gaps
+    const x = xs(p.t).toFixed(1);
+    const y = ys(v).toFixed(1);
+    d += prev && p.t - prev.t <= limit ? `L${x},${y}` : `M${x},${y}l0,0`;
+    prev = p;
+  }
+  return d;
+}
+
+function drawChart(el, h) {
+  el._history = h;
+  const points = h.points.filter((p) => p.min > 0 && p.market > 0);
+  el.innerHTML = '';
+  if (!points.length) {
+    el.innerHTML = '<div class="empty">No price history in this range yet.</div>';
+    return;
+  }
+  const c = h.current;
+  const normal = c && c.normal ? c.normal : null;
+  const spread = normal ? c.spread : 0;
+  const deals = h.deals.filter((d) => d.price > 0);
+
+  const legend = document.createElement('div');
+  legend.className = 'legend';
+  legend.innerHTML = [
+    '<span><span class="key line" style="background:var(--series-1)"></span>Market (cheapest 15%)</span>',
+    '<span><span class="key line" style="background:var(--series-2)"></span>Lowest listing</span>',
+    deals.length ? '<span><span class="key dot" style="background:var(--series-3)"></span>Flagged deal</span>' : '',
+    normal ? '<span><span class="key dash"></span>Regular price</span>' : '',
+    normal ? '<span><span class="key band"></span>Normal range (±2σ)</span>' : '',
+  ].join('');
+  el.appendChild(legend);
+
+  const W = Math.max(320, Math.round(el.clientWidth - 24));
+  const H = 300;
+  const m = { l: 70, r: normal ? 100 : 16, t: 10, b: 28 };
+
+  const values = [];
+  for (const p of points) values.push(p.min, p.market);
+  for (const d of deals) values.push(d.price);
+  if (normal) values.push(normal * Math.exp(-2 * spread), normal * Math.exp(2 * spread));
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  const useLog = hi / lo > 6;
+  if (useLog) {
+    lo /= 1.15;
+    hi *= 1.15;
+  } else {
+    const pad = (hi - lo) * 0.08 || hi * 0.05 || 1;
+    lo = Math.max(0, lo - pad);
+    hi += pad;
+  }
+  const f = useLog ? Math.log : (v) => v;
+  const ys = (v) => m.t + (1 - (f(v) - f(lo)) / (f(hi) - f(lo))) * (H - m.t - m.b);
+  let t0 = points[0].t;
+  let t1 = points[points.length - 1].t;
+  for (const d of deals) {
+    t0 = Math.min(t0, d.t);
+    t1 = Math.max(t1, d.t);
+  }
+  if (t1 - t0 < 3600) {
+    t0 -= 1800;
+    t1 += 1800;
+  }
+  const xs = (t) => m.l + ((t - t0) / (t1 - t0)) * (W - m.l - m.r);
+
+  const root = svgEl('svg', {
+    viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0',
+    'aria-label': `Price history, ${points.length} snapshots. Arrow keys step through the values.`,
+  });
+  el.appendChild(root);
+
+  // grid and axes (hairline, recessive)
+  for (const v of useLog ? logTicks(lo, hi) : linearTicks(lo, hi, 5)) {
+    const y = ys(v);
+    svgEl('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1 }, root);
+    svgEl('text', { x: m.l - 8, y: y + 4, 'text-anchor': 'end' }, root).textContent = moneyText(v);
+  }
+  svgEl('line', { x1: m.l, x2: W - m.r, y1: H - m.b + 0.5, y2: H - m.b + 0.5, stroke: 'var(--axis)', 'stroke-width': 1 }, root);
+  const { ticks, step } = timeTicks(t0, t1, Math.max(2, Math.floor((W - m.l - m.r) / 90)));
+  for (const t of ticks) {
+    const x = xs(t);
+    svgEl('line', { x1: x, x2: x, y1: H - m.b, y2: H - m.b + 4, stroke: 'var(--axis)', 'stroke-width': 1 }, root);
+    svgEl('text', { x, y: H - m.b + 18, 'text-anchor': 'middle' }, root).textContent = tickLabel(t, step);
+  }
+
+  // regular price: normal-range wash, then a dashed reference line that ends in its name and number
+  if (normal) {
+    const top = ys(normal * Math.exp(2 * spread));
+    const bottom = ys(normal * Math.exp(-2 * spread));
+    svgEl('rect', { x: m.l, y: top, width: W - m.l - m.r, height: Math.max(0, bottom - top), fill: 'rgba(154,163,173,0.10)' }, root);
+    const y = ys(normal);
+    svgEl('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: 'var(--text-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }, root);
+    svgEl('text', { x: W - m.r + 8, y: y - 3 }, root).textContent = 'Regular';
+    svgEl('text', { x: W - m.r + 8, y: y + 11 }, root).textContent = moneyText(normal);
+  }
+
+  // the two series, then flagged deals on top
+  const lineAttrs = { fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
+  svgEl('path', { ...lineAttrs, d: linePath(points, 'market', xs, ys), stroke: 'var(--series-1)' }, root);
+  svgEl('path', { ...lineAttrs, d: linePath(points, 'min', xs, ys), stroke: 'var(--series-2)' }, root);
+  for (const d of deals) {
+    svgEl('circle', { cx: xs(d.t), cy: ys(d.price), r: 4.5, fill: 'var(--series-3)', stroke: 'var(--surface)', 'stroke-width': 2 }, root);
+  }
+
+  // hover layer: crosshair snaps to the nearest snapshot; one tooltip lists every series
+  const cross = svgEl('line', { y1: m.t, y2: H - m.b, stroke: 'var(--text-2)', 'stroke-width': 1, opacity: 0.6, visibility: 'hidden' }, root);
+  const dotMarket = svgEl('circle', { r: 4.5, fill: 'var(--series-1)', stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' }, root);
+  const dotLow = svgEl('circle', { r: 4.5, fill: 'var(--series-2)', stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' }, root);
+  const hit = svgEl('rect', { x: m.l - 6, y: 0, width: W - m.l - m.r + 12, height: H, fill: 'transparent' }, root);
+  const tip = document.createElement('div');
+  tip.className = 'tooltip';
+  tip.hidden = true;
+  el.appendChild(tip);
+  const dealAt = new Map(deals.map((d) => [d.t, d]));
+  let index = -1;
+
+  const show = (i) => {
+    index = Math.max(0, Math.min(points.length - 1, i));
+    const p = points[index];
+    const x = xs(p.t);
+    for (const [node, v] of [[dotMarket, p.market], [dotLow, p.min]]) {
+      node.setAttribute('cx', x);
+      node.setAttribute('cy', ys(v));
+      node.setAttribute('visibility', 'visible');
+    }
+    cross.setAttribute('x1', x);
+    cross.setAttribute('x2', x);
+    cross.setAttribute('visibility', 'visible');
+    const deal = dealAt.get(p.t);
+    tip.innerHTML = `<div class="t">${esc(p.daily ? `${fmtTime(p.t, false)} (daily average)` : fmtTime(p.t))}</div>
+      <div class="row"><span class="key line" style="background:var(--series-2)"></span><b>${esc(moneyText(p.min))}</b><span>lowest</span></div>
+      <div class="row"><span class="key line" style="background:var(--series-1)"></span><b>${esc(moneyText(p.market))}</b><span>market</span></div>
+      ${deal ? `<div class="row"><span class="key dot" style="background:var(--series-3)"></span><b>${esc(moneyText(deal.price))}</b><span>flagged deal</span></div>` : ''}
+      <div class="row"><span class="key line"></span><b>${fmtInt(p.qty)}</b><span>units listed</span></div>`;
+    tip.hidden = false;
+    const box = root.getBoundingClientRect();
+    const host = el.getBoundingClientRect();
+    const scale = box.width / W;
+    const px = box.left - host.left + x * scale;
+    let left = px + 14;
+    if (left + tip.offsetWidth > el.clientWidth - 4) left = px - 14 - tip.offsetWidth;
+    tip.style.left = `${Math.max(4, left)}px`;
+    tip.style.top = `${box.top - host.top + m.t * scale + 4}px`;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    for (const node of [cross, dotMarket, dotLow]) node.setAttribute('visibility', 'hidden');
+  };
+  const nearest = (t) => {
+    let a = 0;
+    let b = points.length - 1;
+    while (b - a > 1) {
+      const mid = (a + b) >> 1;
+      if (points[mid].t < t) a = mid;
+      else b = mid;
+    }
+    return Math.abs(points[a].t - t) <= Math.abs(points[b].t - t) ? a : b;
+  };
+  hit.addEventListener('pointermove', (e) => {
+    const box = root.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / box.width) * W;
+    show(nearest(t0 + ((x - m.l) / (W - m.l - m.r)) * (t1 - t0)));
+  });
+  hit.addEventListener('pointerleave', hide);
+  root.addEventListener('focus', () => show(index < 0 ? points.length - 1 : index));
+  root.addEventListener('blur', hide);
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') return hide();
+    const moves = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: points.length - 1 };
+    if (!(e.key in moves)) return undefined;
+    e.preventDefault();
+    return show(moves[e.key]);
+  });
+}
+
+// ------------------------------------------------------------------------------ boot
+
+$('#search').addEventListener('submit', (e) => {
+  e.preventDefault();
+  location.hash = hashFor('dex', { q: $('#search-input').value.trim() });
+});
+window.addEventListener('hashchange', render);
+window.addEventListener('resize', debounce(() => {
+  const el = $('#chart');
+  if (el && el._history) drawChart(el, el._history);
+}, 150));
+if (!location.hash) history.replaceState(null, '', '#/ah');
+refreshStatus();
+setInterval(refreshStatus, 60_000);
+render();

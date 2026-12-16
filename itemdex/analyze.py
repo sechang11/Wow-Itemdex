@@ -1,0 +1,219 @@
+"""Regular prices, the `current` table, deal queries and history compaction.
+
+Two signals:
+  history  the cheapest listing is `sigma` deviations below the item's regular price
+           (median of its hourly market price over the last `baseline_days`), and at
+           least `discount` cheaper. Needs `min_samples` snapshots of history first.
+  gap      the cheapest listing is far below the rest of the current listings. Works
+           from the very first snapshot, so new items and fresh installs get results too.
+Both directions: "low" finds underpriced listings (buy), "high" finds items whose
+cheapest listing is far above normal (supply dried up: a good time to sell).
+"""
+from __future__ import annotations
+
+import math
+import time
+
+from . import stats
+
+AH_CUT = 0.05  # the auction house keeps 5% of a sale...
+NEUTRAL_CUT = 0.15  # ...or 15% at a neutral (Blackwater) house
+
+
+def ah_cut(faction: str | None) -> float:
+    return NEUTRAL_CUT if faction == "blackwater" else AH_CUT
+
+
+def compute_baselines(conn, source_id: int, start: int, end: int, min_samples: int, wanted: set) -> dict:
+    """Stream one source's hourly market prices (ordered by variant) into robust baselines."""
+    out = {}
+    current, prices = None, []
+    rows = conn.execute(
+        "SELECT variant_id, market FROM stats "
+        "WHERE source_id = ? AND taken_at >= ? AND taken_at < ? ORDER BY variant_id",
+        (source_id, start, end))
+    for vid, market in rows:
+        if vid != current:
+            if current in wanted and len(prices) >= min_samples:
+                out[current] = stats.robust_baseline(prices)
+            current, prices = vid, []
+        prices.append(market)
+    if current in wanted and len(prices) >= min_samples:
+        out[current] = stats.robust_baseline(prices)
+    return out
+
+
+def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settings) -> int:
+    """summaries: {variant_id: (item_id, stats.Summary)} for the snapshot just stored."""
+    start = taken_at - settings.baseline_days * 86400
+    baselines = compute_baselines(conn, source_id, start, taken_at, settings.min_samples, set(summaries))
+    rows, flagged = [], []
+    for vid, (item_id, s) in summaries.items():
+        normal = spread = z = discount = None
+        samples = 0
+        base = baselines.get(vid)
+        if base:
+            center, spread, samples = base
+            normal = max(1, round(math.exp(center)))
+            z = stats.deviations(s.min_price, center, spread)
+            discount = 1.0 - s.min_price / normal
+        gap = 1.0 - s.min_price / s.gap_ref if s.gap_ref else None
+        rows.append((source_id, vid, item_id, taken_at, s.min_price, s.market, s.quantity, s.auctions,
+                     normal, spread, samples, z, discount, s.gap_ref, gap))
+
+        cut = None
+        if (normal is not None and normal >= settings.min_value and z <= -settings.deal_sigma
+                and discount >= settings.deal_discount):
+            cut = stats.cutoff_price(normal, spread, settings.deal_sigma, settings.deal_discount)
+        elif gap is not None and s.gap_ref >= settings.min_value and gap >= settings.gap_discount:
+            cut = s.gap_ref * (1 - settings.gap_discount)
+        if cut is not None:
+            deal_qty = sum(q for p, q, _ in s.levels if p <= cut)
+            flagged.append((source_id, vid, taken_at, s.min_price, normal, s.gap_ref, z, discount, gap, deal_qty))
+    with conn:
+        conn.execute("DELETE FROM current WHERE source_id = ?", (source_id,))
+        conn.executemany("INSERT INTO current VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        conn.executemany("INSERT OR REPLACE INTO deal_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", flagged)
+    return len(flagged)
+
+
+def compact(conn, settings, now: int | None = None) -> int:
+    """Roll hourly stats older than the retention window into one row per UTC day.
+    (retention.prune deletes the daily rows and the deal log once they're 29 days old.)"""
+    now = int(now or time.time())
+    cutoff = ((now - settings.hourly_retention_days * 86400) // 86400) * 86400
+    with conn:
+        conn.execute("""
+            INSERT OR REPLACE INTO daily (source_id, variant_id, day, min_price, market, median, quantity, samples)
+            SELECT source_id, variant_id, (taken_at / 86400) * 86400, MIN(min_price),
+                   CAST(AVG(market) AS INTEGER), CAST(AVG(median) AS INTEGER), CAST(AVG(quantity) AS INTEGER), COUNT(*)
+            FROM stats WHERE taken_at < ? GROUP BY source_id, variant_id, taken_at / 86400""", (cutoff,))
+        removed = conn.execute("DELETE FROM stats WHERE taken_at < ?", (cutoff,)).rowcount
+    return removed
+
+
+# --- deal queries ------------------------------------------------------------------------
+
+DEAL_SQL = """
+SELECT c.*, v.bonus_key, v.pet_species, s.name AS source_name, s.faction AS source_faction,
+       i.name AS item_name, i.quality, i.icon AS item_icon, i.class_id, i.class_name,
+       i.subclass_name, i.item_level, p.name AS pet_name, p.icon AS pet_icon
+FROM current c
+JOIN variants v ON v.id = c.variant_id
+JOIN sources s ON s.id = c.source_id
+LEFT JOIN items i ON i.id = c.item_id
+LEFT JOIN pets p ON v.pet_species != 0 AND p.species_id = v.pet_species
+"""
+
+
+def escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def variant_label(bonus_key: str, pet_species: int) -> str:
+    if pet_species:
+        return "battle pet"
+    if bonus_key:
+        return "bonus " + bonus_key.replace(":", " ")
+    return ""
+
+
+def display_name(item_name, item_id, pet_name=None, pet_species=0) -> str:
+    if pet_species:
+        return pet_name or f"Pet #{pet_species}"
+    return item_name or f"Item #{item_id}"
+
+
+def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_value: int) -> dict:
+    hist_hit = (r["normal"] is not None and r["normal"] >= min_value and r["z"] is not None
+                and r["z"] <= -sigma and r["discount"] >= discount)
+    gap_hit = r["gap"] is not None and r["gap_ref"] >= min_value and r["gap"] >= gap
+    if direction == "high":
+        signal, ref, cut = "spike", r["normal"], None
+    elif hist_hit:
+        signal = "both" if gap_hit else "history"
+        ref, cut = r["normal"], stats.cutoff_price(r["normal"], r["spread"], sigma, discount)
+    else:
+        signal, ref, cut = "gap", r["gap_ref"], r["gap_ref"] * (1 - gap)
+    pet = r["pet_species"]
+    return {
+        "source_id": r["source_id"], "source": r["source_name"], "variant_id": r["variant_id"],
+        "item_id": r["item_id"], "name": display_name(r["item_name"], r["item_id"], r["pet_name"], pet),
+        "variant": variant_label(r["bonus_key"], pet), "quality": r["quality"],
+        "icon": (r["pet_icon"] or r["item_icon"]) if pet else r["item_icon"],
+        "class_name": r["class_name"], "subclass_name": r["subclass_name"], "item_level": r["item_level"],
+        "price": r["min_price"], "normal": ref, "ref_kind": "listings" if signal == "gap" else "history",
+        "change": (r["min_price"] / ref - 1) if ref else None,
+        "z": r["z"], "gap": r["gap"], "samples": r["samples"], "quantity": r["quantity"],
+        "auctions": r["auctions"], "signal": signal, "taken_at": r["taken_at"], "cut": cut,
+        "ah_cut": ah_cut(r["source_faction"]), "deal_qty": None, "profit": None,
+    }
+
+
+def _fill_ladder(conn, d: dict) -> None:
+    """How many units sit under the deal cutoff, and what flipping them could earn."""
+    if d["cut"] is None:
+        return
+    qty, profit = 0, 0.0
+    resale = d["normal"] * (1 - d["ah_cut"])
+    for price, q in conn.execute(
+            "SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? AND price <= ? ORDER BY price",
+            (d["source_id"], d["variant_id"], d["cut"])):
+        qty += q
+        profit += max(0.0, resale - price) * q
+    d["deal_qty"], d["profit"] = qty, round(profit)
+
+
+def _sort_key(sort: str, direction: str):
+    flip = -1 if direction == "high" else 1
+    if sort == "discount":
+        return lambda d: flip * (d["change"] or 0)
+    if sort == "profit":
+        return lambda d: -(d["profit"] or 0)
+    if sort == "value":
+        return lambda d: -(d["normal"] or 0)
+    # "sigma": strongest history deviations first, gap-only rows after, by size of the gap
+    return lambda d: (flip * d["z"] if d["signal"] != "gap" and d["z"] is not None else 0, flip * (d["change"] or 0))
+
+
+def find_deals(conn, settings, *, source_id: int | None = None, direction: str = "low", signal: str = "any",
+               sigma: float | None = None, discount: float | None = None, gap: float | None = None,
+               min_value: int | None = None, class_id: int | None = None, text: str | None = None,
+               sort: str = "sigma", limit: int = 100) -> tuple[list[dict], int]:
+    """Returns (deals, total matching). Fractions: discount/gap 0.25 = 25%. Prices in copper."""
+    sigma = settings.deal_sigma if sigma is None else float(sigma)
+    discount = settings.deal_discount if discount is None else float(discount)
+    gap = settings.gap_discount if gap is None else float(gap)
+    min_value = settings.min_value if min_value is None else int(min_value)
+    params: dict = {"sigma": sigma, "discount": discount, "gap": gap, "min_value": min_value}
+    history = "(c.normal >= :min_value AND c.z <= -:sigma AND c.discount >= :discount)"
+    gap_cond = "(c.gap_ref >= :min_value AND c.gap >= :gap)"
+    if direction == "high":
+        cond = "(c.normal >= :min_value AND c.z >= :sigma AND c.min_price >= c.normal * (1 + :discount))"
+    elif signal == "history":
+        cond = history
+    elif signal == "gap":
+        cond = gap_cond
+    else:
+        cond = f"({history} OR {gap_cond})"
+    where = [cond]
+    if source_id is not None:
+        where.append("c.source_id = :source_id")
+        params["source_id"] = source_id
+    if class_id is not None:
+        where.append("i.class_id = :class_id")
+        params["class_id"] = class_id
+    if text:
+        where.append("(i.name LIKE :text ESCAPE '\\' OR p.name LIKE :text ESCAPE '\\')")
+        params["text"] = f"%{escape_like(text.strip())}%"
+    rows = conn.execute(DEAL_SQL + " WHERE " + " AND ".join(where), params).fetchall()
+    deals = [_deal(r, direction, sigma, discount, gap, min_value) for r in rows]
+    if sort == "profit":
+        for d in deals:
+            _fill_ladder(conn, d)
+    deals.sort(key=_sort_key(sort, direction))
+    page = deals[:limit]
+    if sort != "profit":
+        for d in page:
+            _fill_ladder(conn, d)
+    return page, len(deals)

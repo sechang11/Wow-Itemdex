@@ -1,0 +1,250 @@
+"""SQLite storage. One file holds the itemdex, price history and current deals."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+
+-- The itemdex. A row with name NULL is a stub: seen on the auction house, details not fetched yet.
+-- icon NULL = not fetched yet, '' = Blizzard has no icon for it.
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY,
+  name TEXT,
+  quality TEXT,
+  item_level INTEGER,
+  required_level INTEGER,
+  class_id INTEGER,
+  class_name TEXT,
+  subclass_id INTEGER,
+  subclass_name TEXT,
+  inventory_type TEXT,
+  sell_price INTEGER,
+  purchase_price INTEGER,
+  stackable INTEGER,
+  max_count INTEGER,
+  icon TEXT,
+  missing INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS items_name ON items(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS items_class ON items(class_id, subclass_id);
+
+-- Battle pets are all sold as item 82800 (Pet Cage); the species tells them apart.
+CREATE TABLE IF NOT EXISTS pets (
+  species_id INTEGER PRIMARY KEY,
+  name TEXT,
+  icon TEXT,
+  missing INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER
+);
+
+-- An auction house we track: a WoW: Forever house, retail region commodities, a connected
+-- realm, or a Classic faction house.
+CREATE TABLE IF NOT EXISTS sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL UNIQUE,
+  name TEXT,
+  kind TEXT,
+  realm_id INTEGER,
+  house_id INTEGER,
+  last_modified TEXT,
+  last_taken_at INTEGER,
+  last_auctions INTEGER,
+  ruleset TEXT,
+  faction TEXT
+);
+
+-- What we price separately: an item, an item with a specific set of bonus IDs, or a pet species.
+CREATE TABLE IF NOT EXISTS variants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id INTEGER NOT NULL,
+  bonus_key TEXT NOT NULL DEFAULT '',
+  pet_species INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (item_id, bonus_key, pet_species)
+);
+CREATE INDEX IF NOT EXISTS variants_item ON variants(item_id);
+
+CREATE TABLE IF NOT EXISTS snapshots (
+  source_id INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,
+  fetched_at INTEGER NOT NULL,
+  auctions INTEGER,
+  variants INTEGER,
+  PRIMARY KEY (source_id, taken_at)
+);
+
+-- Hourly price stats per variant (all prices are per unit, in copper).
+CREATE TABLE IF NOT EXISTS stats (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,
+  min_price INTEGER NOT NULL,
+  market INTEGER NOT NULL,
+  median INTEGER NOT NULL,
+  quantity INTEGER NOT NULL,
+  auctions INTEGER NOT NULL,
+  PRIMARY KEY (source_id, variant_id, taken_at)
+) WITHOUT ROWID;
+
+-- Hourly rows older than the retention window, rolled up per UTC day. Like everything from
+-- the API, deleted before it is 30 days old (retention.py).
+CREATE TABLE IF NOT EXISTS daily (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  day INTEGER NOT NULL,
+  min_price INTEGER,
+  market INTEGER,
+  median INTEGER,
+  quantity INTEGER,
+  samples INTEGER,
+  PRIMARY KEY (source_id, variant_id, day)
+) WITHOUT ROWID;
+
+-- One long-term average price per variant and house, like camelcamelcamel's "average price".
+-- Only the average is kept, no dated prices. It is recalculated every day the item is listed
+-- and deleted once that hasn't happened for 29 days (longterm.py, retention.py).
+CREATE TABLE IF NOT EXISTS longterm (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  price INTEGER NOT NULL,     -- copper per unit
+  log_price REAL NOT NULL,    -- ln(price) before rounding, so daily updates don't pile up rounding
+  weight REAL NOT NULL,       -- total weight of the days behind it (older days count less)
+  days INTEGER NOT NULL,      -- how many days went into it
+  last_day INTEGER NOT NULL,  -- the latest day counted (UTC midnight)
+  PRIMARY KEY (source_id, variant_id)
+) WITHOUT ROWID;
+
+-- Every auction in the latest snapshot of each source (what the auction house page browses).
+CREATE TABLE IF NOT EXISTS auctions (
+  source_id INTEGER NOT NULL,
+  auction_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  item_id INTEGER NOT NULL,
+  quantity INTEGER NOT NULL,
+  unit_price INTEGER,   -- buyout per unit; NULL for bid-only auctions
+  buyout INTEGER,       -- buyout for the whole auction
+  bid INTEGER,          -- current bid for the whole auction
+  time_left TEXT,
+  PRIMARY KEY (source_id, auction_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS auctions_variant ON auctions(source_id, variant_id, unit_price);
+CREATE INDEX IF NOT EXISTS auctions_item ON auctions(item_id);
+
+-- The cheapest price levels of the latest snapshot, per variant.
+CREATE TABLE IF NOT EXISTS ladder (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  price INTEGER NOT NULL,
+  quantity INTEGER NOT NULL,
+  auctions INTEGER NOT NULL,
+  PRIMARY KEY (source_id, variant_id, price)
+) WITHOUT ROWID;
+
+-- Latest snapshot joined with each variant's regular price. Deal queries read this table.
+CREATE TABLE IF NOT EXISTS current (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  item_id INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,
+  min_price INTEGER NOT NULL,
+  market INTEGER NOT NULL,
+  quantity INTEGER NOT NULL,
+  auctions INTEGER NOT NULL,
+  normal INTEGER,
+  spread REAL,
+  samples INTEGER NOT NULL DEFAULT 0,
+  z REAL,
+  discount REAL,
+  gap_ref INTEGER,
+  gap REAL,
+  PRIMARY KEY (source_id, variant_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS current_item ON current(item_id);
+
+-- Every time something was flagged with the default thresholds.
+CREATE TABLE IF NOT EXISTS deal_log (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,
+  price INTEGER NOT NULL,
+  normal INTEGER,
+  gap_ref INTEGER,
+  z REAL,
+  discount REAL,
+  gap REAL,
+  deal_qty INTEGER,
+  PRIMARY KEY (source_id, variant_id, taken_at)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS deal_log_time ON deal_log(taken_at);
+"""
+
+
+def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=60, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 60000")
+    if init:
+        conn.executescript(SCHEMA)
+        _migrate(conn)
+    return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that newer versions expect to databases made by older ones."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(sources)")}
+    with conn:
+        for column in ("ruleset", "faction"):
+            if column not in have:
+                conn.execute(f"ALTER TABLE sources ADD COLUMN {column} TEXT")
+
+
+def meta_get(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def meta_set(conn: sqlite3.Connection, key: str, value: str) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+
+def upsert_source(conn: sqlite3.Connection, key: str, name: str, kind: str,
+                  realm_id: int | None = None, house_id: int | None = None,
+                  ruleset: str | None = None, faction: str | None = None) -> sqlite3.Row:
+    with conn:
+        conn.execute(
+            "INSERT INTO sources (key, name, kind, realm_id, house_id, ruleset, faction) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET name = excluded.name, kind = excluded.kind, "
+            "realm_id = excluded.realm_id, house_id = excluded.house_id, "
+            "ruleset = excluded.ruleset, faction = excluded.faction",
+            (key, name, kind, realm_id, house_id, ruleset, faction),
+        )
+    return conn.execute("SELECT * FROM sources WHERE key = ?", (key,)).fetchone()
+
+
+def variant_ids(conn: sqlite3.Connection, keys) -> dict[tuple, int]:
+    """Map (item_id, bonus_key, pet_species) -> variant id, creating the missing ones."""
+    wanted = set(keys)
+    found: dict[tuple, int] = {}
+    for vid, item_id, bonus_key, species in conn.execute(
+            "SELECT id, item_id, bonus_key, pet_species FROM variants"):
+        key = (item_id, bonus_key, species)
+        if key in wanted:
+            found[key] = vid
+    missing = [key for key in wanted if key not in found]
+    if missing:
+        with conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO variants (item_id, bonus_key, pet_species) VALUES (?, ?, ?)", missing)
+        for key in missing:
+            found[key] = conn.execute(
+                "SELECT id FROM variants WHERE item_id = ? AND bonus_key = ? AND pet_species = ?", key
+            ).fetchone()[0]
+    return found

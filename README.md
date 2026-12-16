@@ -1,0 +1,331 @@
+# Itemdex
+
+An auction house browser and price tracker for **WoW: Forever**. It also works for retail and
+Classic. It records hourly price history for every item listed, works out each item's regular
+price, and flags listings that sit a set number of deviations below it (deals), or far above it
+(spikes, good moments to sell). You get a local website with an in-game-style **Auction House**
+browser, deal and spike lists, an itemdex with icons, and price charts. Text, CSV and HTML
+reports are available too.
+
+Standard-library Python 3.10+. Nothing to `pip install`.
+
+## Where the prices come from
+
+Blizzard's official Game Data API publishes every live auction about once an hour. WoW: Forever
+has no realms. Auction houses belong to rulesets, and each ruleset has an Alliance, a Horde and
+a Blackwater (neutral) house. Blizzard hasn't documented the Forever endpoints yet. Developers
+mapped them in November 2026, and Itemdex uses them as follows:
+
+| Data | Endpoint (namespace `dynamic-forever-us`) |
+|---|---|
+| Rulesets | `/data/wow/ruleset/index` |
+| A ruleset's auction houses | `/data/wow/ruleset/{id}/auctions/` (the trailing slash is required) |
+| A house's gear, recipes, pets... (stack size, bid, buyout) | `/data/wow/ruleset/{id}/auctions/{house}` |
+| A house's commodities (mats, consumables; price per unit) | `/data/wow/ruleset/{id}/auctions/{house}/commodities` |
+| Item names, levels, slots, vendor prices, icons | `/data/wow/item/{id}` and `/data/wow/media/item/{id}` in `static-forever-us`, falling back to Classic Era's `static-classic1x-us` |
+
+Things to know about the Forever data (as of December 2026):
+- **Every ruleset lists the same 15 houses** and returns the same data for each. The API doesn't
+  say which house belongs to which ruleset, so Itemdex uses the community mapping below. If
+  Blizzard changes it, set exact house ids in `WOW_HOUSES`.
+
+  | Ruleset | Alliance | Horde | Blackwater |
+  |---|---|---|---|
+  | PvP | 110 | 113 | 116 |
+  | Normal | 111 | 114 | 117 |
+  | Hardcore | 112 | 115 | 118 |
+  | RP | 119 | 120 | 121 |
+  | RP-PvP | 123 | 124 | 125 |
+
+- **Forever's own item data is incomplete.** About 40% of the Classic items on the AH 404 there,
+  so Itemdex looks them up in the Classic Era item data instead. Brand-new Forever items aren't
+  in either yet. They show as `Item #id` under *Not in item data yet* until Blizzard adds them.
+- **Blackwater houses take a 15% cut**, faction houses 5%. Profit estimates use the right one.
+
+Why the API beats the other ideas: screen recording + AI parsing only sees what you scroll past
+and misreads numbers. An addon can scan the AH, but it only writes data when you `/reload` or
+log out, and only for your own faction's house.
+
+## Setup (PowerShell)
+
+1. **Get API keys.** Sign in at https://community.developer.battle.net/access/clients and click
+   *Create Client*:
+   - **Client Name:** anything without Blizzard's trademarks in it (no "WoW", "Warcraft",
+     "Blizzard" or "Battle.net"), for example `Itemdex Price Tracker`. Names are unique across
+     all developers, so add something if it's taken.
+   - **Redirect URLs:** leave empty. They're only for apps where players log in with Battle.net.
+   - **Service URL:** the site's address, if you'll [host it](#hosting-it-for-friends). Until it
+     has one, tick *I do not have a service URL for this client*, and edit the client to add the
+     address when the site goes live.
+   - **Intended Use:** what it does and where it runs: a free, non-commercial price tracker, where
+     it runs, what it reads, who can see it, and how long data is kept.
+
+   Save, then copy the **Client ID** and **Client Secret**. Read [Blizzard API terms](#blizzard-api-terms)
+   below before you start collecting.
+2. **Open `.env`** (in this folder) and paste both values. `WOW_FLAVOR=forever` is already set.
+   Set `WOW_RULESET` to the ruleset you play (`normal`, `pvp`, `rp`, `rp-pvp`, `hardcore`, or
+   several separated by commas), and `WOW_REGION` (`us` or `eu`).
+3. Check the keys work and see which houses will be tracked:
+   ```powershell
+   python dex.py check
+   ```
+4. Optional: list the rulesets and houses the API reports right now:
+   ```powershell
+   python dex.py houses
+   ```
+5. Load item names, levels and categories in bulk (a few hundred requests):
+   ```powershell
+   python dex.py items --all
+   ```
+6. Collect the first snapshot. Each run also fetches details and icons for newly seen items, for
+   up to 2 minutes, deals first. `watch` keeps filling in the rest.
+   ```powershell
+   python dex.py collect
+   ```
+7. Open the site:
+   ```powershell
+   python dex.py serve --open
+   ```
+8. Leave a collector running so history builds up. It checks every 10 minutes and ingests each
+   new hourly snapshot:
+   ```powershell
+   python dex.py watch
+   ```
+
+To try the site with made-up prices before you have keys (real Classic items, three Normal
+houses):
+
+```powershell
+python dex.py serve --demo --open
+```
+
+## The website
+
+- **Auction House:** browse everything listed on one house, one row per item, cheapest buyout
+  first. Filters:
+  - category tree (Weapon › One-Handed Swords, Armor › Plate...)
+  - name or item ID
+  - rarity
+  - required level range and item level range
+  - buyout per unit range
+  - equipment slot
+  - **Deals only**: far below the regular price
+  - **Below vendor price**: buy, then sell to a vendor for profit
+
+  Columns sort on click, and you can share the filtered view by URL. Click a row to see every
+  auction for that item: stack size, bid, buyout each, buyout total and time left.
+- **Deals / Price spikes:** listings far below or above their regular price, across all tracked houses.
+- **Itemdex:** search every known item.
+- **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the
+  long-term average price, the cheapest listings, and deal history.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `check` | Verifies the keys and shows which houses will be tracked |
+| `houses` | Forever: lists rulesets and auction houses from the API |
+| `realms [name]` | Retail/Classic: lists connected realms and their ids |
+| `collect` | Fetches the latest snapshots once, fills in new items, prints top deals |
+| `watch [--every 10]` | Repeats `collect` forever |
+| `items [--all]` | Fills in item details and icons. `--all` loads **every item** via the search API |
+| `deals` | Prints current deals. Options: `--sigma 3 --discount 25 --min-value 1g --search lotus --sort profit --source alliance` |
+| `deals --spikes` | Items priced far *above* normal (sell signals) |
+| `deals --html` | Also writes an HTML report with item icons (to `data/reports/`) |
+| `deals --csv out.csv` / `--json` | Machine-readable output |
+| `serve [--port 8787] [--open]` | Runs the website on http://localhost:8787 |
+| `serve --collect` | Runs the website and the collector in one process, for hosting (see [Hosting it for friends](#hosting-it-for-friends)) |
+| `demo` | Rebuilds the demo database (`data/demo.db`) |
+
+Add `--demo` to any command to point it at the demo database, or `--db path` for another file.
+
+## How deals are found
+
+For every snapshot and every item, the collector stores the **lowest price**, the **market
+price** (average of the cheapest 15% of units listed), the median and the quantity. Prices are
+per unit: commodities report a unit price, and item auctions are buyout ÷ stack size.
+
+- **Regular price** = the median of the item's hourly market price over the last 14 days.
+- **Spread** = how much that item's price normally moves: 1.4826 × the median absolute
+  deviation of ln(price), with a 5% floor. A log scale treats a 10g → 12g move the same as
+  100g → 120g. The median-based spread ignores one-off troll listings.
+- **Deviation (σ)** = (ln(lowest price) − ln(regular price)) ÷ spread.
+- A **deal** is a listing at least **3σ** *and* **25%** below regular, on an item normally
+  worth at least **1g**.
+- A **gap** deal needs no history: the cheapest listing is at least **50%** below the rest of
+  the current listings. New installs and newly listed items get results from the very first
+  snapshot. An item needs 12 hourly snapshots before it gets a regular price.
+- **Spikes** are the mirror image: lowest price ≥ 3σ and 25% *above* regular.
+- **Est. profit** = (regular price − AH cut − deal price) × units under the deal cutoff.
+- **Long-term average** (item pages only; deals don't use it) = an average of each day's median
+  market price since tracking began, in which recent days count more: a day counts half as much
+  after 60 days (`DEX_LONGTERM_HALF_LIFE_DAYS`). It averages ln(price), so a few days of silly
+  listings can't drag it far. It's the camelcamelcamel-style "average price", kept as one number
+  per item and house (see [Blizzard API terms](#blizzard-api-terms)).
+
+All thresholds can be changed per query (CLI flags, or the website's filters), and the defaults
+can be set in `.env`. Items with different bonus IDs (random enchants, sockets) are priced
+separately.
+
+## Storage
+
+One SQLite file: `data/itemdex.db`. It keeps hourly stats for 21 days, then one row per day, and
+deletes everything before it is 30 days old (see below), so price charts go back about a month.
+Beyond that there is only the long-term average: one number per item and house. It also keeps every auction of the latest snapshot per house, which the Auction House page
+browses. Tracking one ruleset's three houses is 6 requests an hour. Developers report the busiest
+houses at roughly 9 MB of JSON each, so expect a few tens of MB per hourly snapshot.
+
+## Blizzard API terms
+
+Using the API means agreeing to the Blizzard Developer API Terms of Use, shown when you create a
+client. The section numbers below refer to them.
+
+What Itemdex does for you:
+
+| Term | How Itemdex handles it |
+|---|---|
+| 2(r) Keep API data no longer than 30 days | Deletes price history, the deal log and listings at 29 days. Re-fetches item and pet details after 25 days and clears any it couldn't. Recalculates long-term averages daily and deletes any not recalculated for 29 days. Runs after every collect, before `deals`, and hourly while the site is running. |
+| 2(o) Post a privacy policy | The site has one at `/privacy`, linked in the footer. |
+| 2(m) Name Blizzard as the source, don't imply endorsement, no Blizzard trademarks in your app's name | The website and HTML reports carry a source and not-affiliated note. The app is called Itemdex. |
+| 2(q) At most 36,000 requests an hour | The client caps itself at 34,000 an hour and 50 a second. Normal use is a few dozen an hour, plus lookups for newly listed items. |
+| 2(l) Keep your API key confidential | Keys live only in `.env`, which `.gitignore` keeps out of git. |
+
+What's on you:
+
+- **Keep the Client Secret to yourself.** Don't paste it in chats, screenshots, commits or forum
+  posts. If it leaks, reset it on the developer site and tell Blizzard (2l).
+- **Keep it free.** No charging, paid features, donation walls or video ads (2b). No selling or
+  licensing the data, and no marketing with it (2h, 2i).
+- **Keep exports to yourself.** Files from `deals --html/--csv/--json` hold Blizzard data:
+  don't post them publicly (2e), and delete them within 30 days (2r).
+- **Keep it read-only.** Itemdex shows prices, and you buy by hand in the game. Anything that acts
+  in the game client for you breaks 2(d), and the game's own terms.
+- **If you put it online for other people,** see [Hosting it for friends](#hosting-it-for-friends).
+
+**The long-term average is a judgment call.** The terms count aggregate and derived data as Data
+(2h), and Blizzard hasn't said whether an average carried forward from older days counts as
+keeping old data. Itemdex keeps it as small as it can be: one number per item and house, no dated
+prices, no listings, nothing about players, recalculated every day the item is listed and deleted
+once it hasn't been for 29 days. If Blizzard says no, set `DEX_LONGTERM_HALF_LIFE_DAYS=0`; the
+next run deletes them all.
+
+The demo database is exempt from the 30-day cleanup: its prices are made up and its item details
+come from Wowhead, not the API.
+
+## Hosting it for friends
+
+The terms allow it: you may pass the data on to players for their personal use through an app you
+registered, and websites count as apps (section 2). Before it goes live:
+
+- **Name and address:** no Blizzard trademarks in the site's name or URL (2m), so no "wow",
+  "warcraft", "blizzard" or "battle.net" in the domain.
+- **Update the client** on the developer site: put the site's address in *Service URL* and make
+  *Intended Use* describe the public site (2a).
+- **Privacy page:** `/privacy` is already there. If your host keeps logs or you want a contact
+  line, add it to `itemdex/static/privacy.html`.
+- **Keep it free:** no ads, donation prompts or paid features (2b, 2h).
+- **Keep the secret on the server:** in Railway's variables, or in `.env` on your own server,
+  readable only by you. Visitors' browsers never see it.
+
+Visitors never call Blizzard's API: the site only reads the database, so more visitors don't mean
+more API requests. The site is read-only, sets no cookies and keeps no record of visits.
+
+`python dex.py serve --collect` runs the collector and the website in one process, sharing one
+database file. That's how a host runs it.
+
+### On Railway
+
+Railway builds the included `Dockerfile`, which runs `serve --collect`. Use the Hobby plan ($5 a
+month, which covers what Itemdex uses); the 30-day trial is enough to try it. The Free plan's
+0.5 GB volume is too small for a month of history, and it puts idle services to sleep, which
+would pause the collector.
+
+1. **Deploy the code**, one of two ways:
+   - **From GitHub**, and Railway redeploys on every push: put this folder in a GitHub
+     repository (`.gitignore` keeps `.env` and `data/` out of it). In Railway, create a new
+     project with *Deploy from GitHub repo* and pick the repository.
+   - **From your PC** with the Railway CLI. It needs Node.js (or use `scoop install railway`):
+     ```powershell
+     npm i -g @railway/cli
+     ```
+     Sign in, which opens your browser:
+     ```powershell
+     railway login
+     ```
+     Then, in the itemdex folder, deploy it and choose to create a new project when asked.
+     `.railwayignore` keeps `.env` and `data/` on your PC:
+     ```powershell
+     railway up
+     ```
+
+   The first deploy has no keys yet, and that's expected: the site starts empty, and the logs say
+   the collector is waiting for them.
+2. **Add a volume.** In the Railway dashboard, open the project, right-click the canvas (or press
+   Ctrl+K) and create a volume. Attach it to the itemdex service with the mount path `/data`.
+   Itemdex finds it by itself. Do this before step 3, or the first snapshots land outside it.
+3. **Add your settings** in the service's **Variables** tab: `BLIZZARD_CLIENT_ID`,
+   `BLIZZARD_CLIENT_SECRET`, `WOW_REGION` and `WOW_RULESET`, with the same values as in `.env`.
+   Typing the secret into the dashboard keeps it out of your shell history. Railway redeploys
+   with them, and the collector starts.
+4. **Give it an address.** In the service's settings, under Networking, click *Generate Domain*.
+   To choose the name, rename it with the CLI, putting the address Railway generated first:
+   ```powershell
+   railway domain update itemdex-production-1234.up.railway.app --domain my-price-tracker
+   ```
+   Keep "wow", "warcraft" and "blizzard" out of the name (2m).
+5. Put the `https://` address in your Battle.net client's **Service URL**.
+6. Check on it in the service's deploy logs (or with `railway logs`). Lines starting with
+   `collector:` show each round.
+
+To ship changes later, push them to GitHub, or run `railway up` again in the itemdex folder. A
+service with a volume is down for a few seconds during each deploy.
+
+### On your own server
+
+Run `python dex.py serve --collect` on a machine that stays on: a small VPS, or your PC. Leave it
+on 127.0.0.1 and put an HTTPS reverse proxy in front of it, because Python's built-in web server
+isn't meant to face the internet on its own. With [Caddy](https://caddyserver.com) the whole
+config is:
+
+```
+itemdex.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+From a PC at home, a tunnel such as Cloudflare Tunnel does the same job without opening ports.
+
+## Limits and caveats
+
+- **Snapshots are hourly**, so a cheap listing may be gone by the time you log in.
+- **Not yet run against the live API.** The full collector passes tests against a local fake
+  of Blizzard's API that reproduces the quirks developers report, in `tests/test_api_mock.py`.
+  The first real run is the real test. If an endpoint answers differently, `collect` reports
+  it per house and keeps going.
+- The Forever endpoints are undocumented and have already changed once (the trailing slash).
+- Retail and Classic flavors still work: set `WOW_FLAVOR` and `WOW_REALMS`.
+
+## Tests
+
+```powershell
+python -m unittest discover -s tests
+```
+
+## Layout
+
+```
+dex.py               launcher (python dex.py <command>)
+itemdex/forever.py   WoW: Forever rulesets and auction houses
+itemdex/api.py       Battle.net client: OAuth, rate limiting, retries, If-Modified-Since
+itemdex/collect.py   fetch snapshots, group auctions into variants, store stats and auctions
+itemdex/stats.py     price math: market price, robust baseline, deviations
+itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
+itemdex/retention.py the 30-day limit from Blizzard's API terms
+itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily
+itemdex/items.py     itemdex: item details, icons, namespace fallback, full-game crawl
+itemdex/web.py       local web server + JSON API (auction house browser, deals, history)
+itemdex/static/      the website (plain HTML/CSS/JS, SVG charts)
+itemdex/demo.py      demo data generator (demo_items.json: Classic item data for the demo)
+Dockerfile           one container running `serve --collect` (what Railway builds)
+.railwayignore       keeps .env and data/ out of `railway up` uploads
+```

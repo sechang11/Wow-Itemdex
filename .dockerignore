@@ -1,0 +1,6 @@
+# Kept out of any image built from this folder: API keys, local databases, caches, tests.
+.env
+data/
+__pycache__/
+*.pyc
+tests/
