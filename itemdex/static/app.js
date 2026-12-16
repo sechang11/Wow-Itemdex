@@ -746,7 +746,7 @@ function card(it) {
 const RANGES = [['1d', '24h', 1], ['7d', '7 days', 7], ['30d', '30 days', 30], ['all', 'All', 0]];
 
 function marketLabel(m) {
-  const variant = m.variant === 'battle pet' ? m.name : m.variant;
+  const variant = [m.suffix, m.variant === 'battle pet' ? m.name : m.variant].filter(Boolean).join(' · ');
   return `${m.source}${variant ? ` · ${variant}` : ''}${m.listed ? '' : ' (not listed now)'}`;
 }
 
@@ -770,7 +770,7 @@ async function renderItem(id, params, seq) {
     <div class="item-head">
       <span id="head-icon">${icon(market ? market.icon : item.icon, item.quality, 64)}</span>
       <div>
-        <h1 class="${qClass(item.quality)}" id="head-name">${esc(market && market.variant === 'battle pet' ? market.name : title)}</h1>
+        <h1 class="${qClass(item.quality)}" id="head-name">${esc(market ? market.name : title)}</h1>
         <div class="sub">${esc(facts.join(' · ') || 'Details not loaded yet')}${item.sell_price ? ` · sells to a vendor for ${money(item.sell_price, false)}` : ''}</div>
         <div class="sub">Item ${item.id} · <a href="${esc(wowheadUrl(item.id))}" target="_blank" rel="noopener noreferrer">Wowhead ↗</a></div>
       </div>
@@ -793,7 +793,7 @@ async function renderItem(id, params, seq) {
     select.addEventListener('change', () => {
       market = markets[Number(select.value)];
       $('#head-icon').innerHTML = icon(market.icon || item.icon, item.quality, 64);
-      $('#head-name').textContent = market.variant === 'battle pet' ? market.name : title;
+      $('#head-name').textContent = market.name;  // with its random suffix or pet name
       loadMarket(item, market, range);
     });
   }

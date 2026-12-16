@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import time
 
-from . import stats
+from . import stats, suffixes
 
 AH_CUT = 0.05  # the auction house keeps 5% of a sale...
 NEUTRAL_CUT = 0.15  # ...or 15% at a neutral (Blackwater) house
@@ -111,17 +111,20 @@ def escape_like(text: str) -> str:
 
 
 def variant_label(bonus_key: str, pet_species: int) -> str:
+    """What else sets a variant apart. A random suffix is part of its name instead (display_name)."""
     if pet_species:
         return "battle pet"
-    if bonus_key:
-        return "bonus " + bonus_key.replace(":", " ")
-    return ""
+    others = suffixes.other_ids(bonus_key)
+    return "bonus " + " ".join(others) if others else ""
 
 
-def display_name(item_name, item_id, pet_name=None, pet_species=0) -> str:
+def display_name(item_name, item_id, pet_name=None, pet_species=0, bonus_key=None) -> str:
+    """The name as the game shows it: "Abjurer's Cloak of the Tiger" for a random suffix."""
     if pet_species:
         return pet_name or f"Pet #{pet_species}"
-    return item_name or f"Item #{item_id}"
+    name = item_name or f"Item #{item_id}"
+    suffix = suffixes.of_key(bonus_key)
+    return f"{name} {suffix}" if suffix else name
 
 
 def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_value: int) -> dict:
@@ -138,7 +141,7 @@ def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_valu
     pet = r["pet_species"]
     return {
         "source_id": r["source_id"], "source": r["source_name"], "variant_id": r["variant_id"],
-        "item_id": r["item_id"], "name": display_name(r["item_name"], r["item_id"], r["pet_name"], pet),
+        "item_id": r["item_id"], "name": display_name(r["item_name"], r["item_id"], r["pet_name"], pet, r["bonus_key"]),
         "variant": variant_label(r["bonus_key"], pet), "quality": r["quality"],
         "icon": (r["pet_icon"] or r["item_icon"]) if pet else r["item_icon"],
         "class_name": r["class_name"], "subclass_name": r["subclass_name"], "item_level": r["item_level"],
@@ -204,7 +207,8 @@ def find_deals(conn, settings, *, source_id: int | None = None, direction: str =
         where.append("i.class_id = :class_id")
         params["class_id"] = class_id
     if text:
-        where.append("(i.name LIKE :text ESCAPE '\\' OR p.name LIKE :text ESCAPE '\\')")
+        where.append("(i.name LIKE :text ESCAPE '\\' OR p.name LIKE :text ESCAPE '\\' "
+                     "OR (i.name || ' ' || v.suffix) LIKE :text ESCAPE '\\')")
         params["text"] = f"%{escape_like(text.strip())}%"
     rows = conn.execute(DEAL_SQL + " WHERE " + " AND ".join(where), params).fetchall()
     deals = [_deal(r, direction, sigma, discount, gap, min_value) for r in rows]

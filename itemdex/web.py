@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analyze, db, retention, stats
+from . import analyze, db, retention, stats, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -211,7 +211,8 @@ class Api:
                 markets.append({
                     "source_id": sid, "source": source_name, "variant_id": v["id"],
                     "variant": analyze.variant_label(v["bonus_key"], pet),
-                    "name": analyze.display_name(item.get("name"), item_id, v["pet_name"], pet),
+                    "suffix": None if pet else suffixes.of_key(v["bonus_key"]),
+                    "name": analyze.display_name(item.get("name"), item_id, v["pet_name"], pet, v["bonus_key"]),
                     "icon": (v["pet_icon"] or item.get("icon")) if pet else item.get("icon"),
                     "listed": cur is not None,
                     "taken_at": last["taken_at"], "min_price": last["min_price"],
@@ -281,6 +282,9 @@ class Api:
     DEAL_CONDITION = ("((c.normal >= :min_value AND c.z <= -:sigma AND c.discount >= :discount) "
                       "OR (c.gap_ref >= :min_value AND c.gap >= :gap))")
 
+    # "Abjurer's Cloak of the Tiger": the name with its random suffix, so searches find either part
+    FULL_NAME = "(i.name || ' ' || v.suffix)"
+
     def _ah_where(self, q, p: dict, *, item: str, price: str | None = None) -> list[str]:
         """Filters both auction house views share: name, category, slot, rarity, levels, and price
         when `price` names the column with the buyout per unit. `item` names the item id column."""
@@ -289,10 +293,12 @@ class Api:
         if text:
             if q.get("exact") == "1":
                 p["name"] = text
-                cond = "i.name = :name COLLATE NOCASE OR pt.name = :name COLLATE NOCASE"
+                cond = (f"i.name = :name COLLATE NOCASE OR pt.name = :name COLLATE NOCASE "
+                        f"OR {self.FULL_NAME} = :name COLLATE NOCASE")
             else:
                 p["like"] = f"%{analyze.escape_like(text)}%"
-                cond = "i.name LIKE :like ESCAPE '\\' OR pt.name LIKE :like ESCAPE '\\'"
+                cond = (f"i.name LIKE :like ESCAPE '\\' OR pt.name LIKE :like ESCAPE '\\' "
+                        f"OR {self.FULL_NAME} LIKE :like ESCAPE '\\'")
             if text.isdigit():
                 p["exact_id"] = int(text)
                 cond += f" OR {item} = :exact_id"
@@ -363,7 +369,8 @@ class Api:
         way = "DESC" if desc else "ASC"
         rank = "CASE i.quality " + " ".join(f"WHEN '{name}' THEN {n}" for n, name in enumerate(QUALITIES)) + " END"
         order = {
-            "name": f"COALESCE(pt.name, i.name) IS NULL, COALESCE(pt.name, i.name) COLLATE NOCASE {way}, v.item_id",
+            "name": f"COALESCE(pt.name, i.name) IS NULL, COALESCE(pt.name, i.name) COLLATE NOCASE {way}, v.item_id, "
+                    "v.suffix COLLATE NOCASE",
             "price": f"g.min_price IS NULL, g.min_price {way}",
             "qty": f"g.quantity {way}, g.min_price",
             "level": f"COALESCE(i.required_level, 0) {way}, i.name COLLATE NOCASE",
@@ -391,7 +398,7 @@ class Api:
             gap_deal = r["gap"] is not None and r["gap_ref"] >= s.min_value and r["gap"] >= s.gap_discount
             results.append({
                 "item_id": r["item_id"], "variant_id": r["variant_id"],
-                "name": analyze.display_name(r["name"], r["item_id"], r["pet_name"], pet),
+                "name": analyze.display_name(r["name"], r["item_id"], r["pet_name"], pet, r["bonus_key"]),
                 "known": r["name"] is not None, "variant": analyze.variant_label(r["bonus_key"], pet),
                 "icon": (r["pet_icon"] or r["icon"]) if pet else r["icon"], "quality": r["quality"],
                 "class_name": r["class_name"], "subclass_name": r["subclass_name"],
@@ -439,10 +446,10 @@ class Api:
         if deals:
             auction_where.append(self.AUCTION_DEAL)
         name = "COALESCE(pt.name, i.name)"
-        by_name = f"{name} IS NULL, {name} COLLATE NOCASE, v.id"
+        by_name = f"{name} IS NULL, {name} COLLATE NOCASE, v.item_id, v.suffix COLLATE NOCASE, v.id"
         rank = "CASE i.quality " + " ".join(f"WHEN '{label}' THEN {n}" for n, label in enumerate(QUALITIES)) + " END"
         item_order = {
-            "name": f"{name} IS NULL, {name} COLLATE NOCASE {way}, v.id",
+            "name": f"{name} IS NULL, {name} COLLATE NOCASE {way}, v.item_id, v.suffix COLLATE NOCASE, v.id",
             "quality": f"{rank} IS NULL, {rank} {way}, {by_name}",
             "level": f"i.required_level IS NULL, COALESCE(i.required_level, 0) {way}, {by_name}",
             "ilvl": f"i.item_level IS NULL, i.item_level {way}, {by_name}",
@@ -450,22 +457,39 @@ class Api:
         if sort in item_order:
             rows, total = self._auctions_by_item(conn, p, item_where, auction_where, item_order[sort],
                                                  page, per, deals=deals, vendor=vendor)
-        else:  # orders that depend on each auction: sort them all
-            where = item_where + auction_where + (["i.sell_price > 0 AND a.unit_price < i.sell_price"] if vendor else [])
-            body = f"FROM auctions a {self.AUCTION_JOINS} WHERE {' AND '.join(where)}"
+        else:  # orders that depend on each auction: order the auctions by their own columns, name only the page
+            joins, where = [], list(auction_where)
+            if deals or sort == "deal":
+                joins.append("LEFT JOIN current c ON c.source_id = a.source_id AND c.variant_id = a.variant_id")
+            if vendor:
+                joins.append("JOIN variants va ON va.id = a.variant_id LEFT JOIN items iv ON iv.id = va.item_id")
+                where.append("iv.sell_price > 0 AND a.unit_price < iv.sell_price")
+            if item_where:  # match the items once, not once per auction
+                where.append("a.variant_id IN (SELECT v.id FROM variants v LEFT JOIN items i ON i.id = v.item_id "
+                             "LEFT JOIN pets pt ON v.pet_species != 0 AND pt.species_id = v.pet_species "
+                             f"WHERE {' AND '.join(item_where)})")
+            body = f"FROM auctions a {' '.join(joins)} WHERE {' AND '.join(where)}"
             total = conn.execute(f"SELECT COUNT(*) {body}", p).fetchone()[0]
-            cheapest = "a.unit_price IS NULL, a.unit_price, a.quantity DESC"
             order = {
-                "time": f"{self.TIME_RANK} {way}, {by_name}, {cheapest}",
-                "price": f"a.unit_price IS NULL, a.unit_price {way}, {by_name}",
+                "time": f"{self.TIME_RANK} {way}, a.unit_price IS NULL, a.unit_price, a.auction_id",
+                "price": f"a.unit_price IS NULL, a.unit_price {way}, a.variant_id, a.auction_id",
                 "deal": f"COALESCE(c.normal, c.gap_ref) IS NULL OR a.unit_price IS NULL, "
-                        f"a.unit_price * 1.0 / COALESCE(c.normal, c.gap_ref) {way}, {by_name}",
+                        f"a.unit_price * 1.0 / COALESCE(c.normal, c.gap_ref) {way}, a.auction_id",
             }[sort]
             p.update(limit=per, offset=(page - 1) * per)
-            rows = conn.execute(f"SELECT {self.AUCTION_COLUMNS} {body} ORDER BY {order} LIMIT :limit OFFSET :offset",
-                                p).fetchall()
+            ids = [r[0] for r in conn.execute(f"SELECT a.auction_id {body} ORDER BY {order} LIMIT :limit OFFSET :offset", p)]
+            rows = self._auctions_by_id(conn, source, ids)
         return {"source": source, "total": total, "page": page, "per": per,
                 "results": [self._auction_row(r) for r in rows]}
+
+    def _auctions_by_id(self, conn, source: int, ids: list) -> list:
+        """Full rows for these auctions of one house, in the order given."""
+        if not ids:
+            return []
+        found = {r["auction_id"]: r for r in conn.execute(
+            f"SELECT {self.AUCTION_COLUMNS} FROM auctions a {self.AUCTION_JOINS} "
+            f"WHERE a.source_id = ? AND a.auction_id IN ({', '.join('?' * len(ids))})", [source, *ids])}
+        return [found[i] for i in ids if i in found]
 
     def _auctions_by_item(self, conn, p, item_where, auction_where, order, page, per, *, deals, vendor):
         """For orders that go by item (name, rarity, levels): count each item's matching auctions,
@@ -515,7 +539,7 @@ class Api:
         ref = r["normal"] or r["gap_ref"]
         return {
             "auction_id": r["auction_id"], "item_id": r["item_id"], "variant_id": r["variant_id"],
-            "name": analyze.display_name(r["name"], r["item_id"], r["pet_name"], pet),
+            "name": analyze.display_name(r["name"], r["item_id"], r["pet_name"], pet, r["bonus_key"]),
             "known": r["name"] is not None, "variant": analyze.variant_label(r["bonus_key"], pet),
             "icon": (r["pet_icon"] or r["icon"]) if pet else r["icon"], "quality": r["quality"],
             "class_name": r["class_name"], "subclass_name": r["subclass_name"],

@@ -41,6 +41,11 @@ Things to know about the Forever data (as of December 2026):
   so Itemdex looks them up in the Classic Era item data instead. Brand-new Forever items aren't
   in either yet. They show as `Item #id` under *Not in item data yet* until Blizzard adds them.
 - **Blackwater houses take a 15% cut**, faction houses 5%. Profit estimates use the right one.
+- **Random suffixes are bonus IDs.** Gear like Abjurer's Cloak *of the Tiger* comes with bonus ID
+  12727, and the API doesn't say what it's called. The names come from the game client's own
+  tables, as published by [wago.tools](https://wago.tools) (ItemBonus type 5 → ItemNameDescription),
+  kept in `itemdex/suffixes.json`. Each suffix is priced separately. If Blizzard adds suffixes,
+  `python dex.py suffixes` rebuilds the file from the newest WoW: Forever client.
 
 Why the API beats the other ideas: screen recording + AI parsing only sees what you scroll past
 and misreads numbers. An addon can scan the AH, but it only writes data when you `/reload` or
@@ -139,6 +144,7 @@ python dex.py serve --demo --open
 | `deals --csv out.csv` / `--json` | Machine-readable output |
 | `serve [--port 8787] [--open]` | Runs the website on http://localhost:8787 |
 | `serve --collect` | Runs the website and the collector in one process, for hosting (see [Hosting it for friends](#hosting-it-for-friends)) |
+| `suffixes` | WoW: Forever: refreshes the random suffix names (`itemdex/suffixes.json`) from the newest game client tables |
 | `demo` | Rebuilds the demo database (`data/demo.db`) |
 
 Add `--demo` to any command to point it at the demo database, or `--db path` for another file.
@@ -326,6 +332,7 @@ itemdex/stats.py     price math: market price, robust baseline, deviations
 itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
 itemdex/retention.py the 30-day limit from Blizzard's API terms
 itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily
+itemdex/suffixes.py  random suffix names for WoW: Forever bonus IDs (suffixes.json)
 itemdex/items.py     itemdex: item details, icons, namespace fallback, full-game crawl
 itemdex/web.py       local web server + JSON API (auction house browser, deals, history)
 itemdex/static/      the website (plain HTML/CSS/JS, SVG charts)

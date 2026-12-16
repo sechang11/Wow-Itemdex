@@ -5,6 +5,8 @@ import math
 import sqlite3
 from pathlib import Path
 
+from . import suffixes
+
 SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -66,6 +68,7 @@ CREATE TABLE IF NOT EXISTS variants (
   item_id INTEGER NOT NULL,
   bonus_key TEXT NOT NULL DEFAULT '',
   pet_species INTEGER NOT NULL DEFAULT 0,
+  suffix TEXT,  -- "of the Tiger" when a bonus ID is a random suffix (suffixes.py), for search and sorting
   UNIQUE (item_id, bonus_key, pet_species)
 );
 CREATE INDEX IF NOT EXISTS variants_item ON variants(item_id);
@@ -194,6 +197,7 @@ def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 60000")
     conn.create_function("exp", 1, _exp, deterministic=True)  # deal cutoffs in SQL (web.AUCTION_DEAL)
+    conn.create_function("suffix", 1, suffixes.of_key, deterministic=True)  # "of the Tiger" for a bonus key
     if init:
         conn.executescript(SCHEMA)
         _migrate(conn)
@@ -207,10 +211,20 @@ def _exp(x):
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that newer versions expect to databases made by older ones."""
     have = {row[1] for row in conn.execute("PRAGMA table_info(sources)")}
+    has_suffix = any(row[1] == "suffix" for row in conn.execute("PRAGMA table_info(variants)"))
     with conn:
         for column in ("ruleset", "faction"):
             if column not in have:
                 conn.execute(f"ALTER TABLE sources ADD COLUMN {column} TEXT")
+        if not has_suffix:
+            try:
+                conn.execute("ALTER TABLE variants ADD COLUMN suffix TEXT")
+            except sqlite3.OperationalError as e:  # the collector and the website start together
+                if "duplicate column" not in str(e):
+                    raise
+        # names for variants stored before this column existed, or before suffixes.json knew their bonus ID
+        conn.execute("UPDATE variants SET suffix = suffix(bonus_key) WHERE suffix IS NULL AND bonus_key != '' "
+                     "AND pet_species = 0 AND suffix(bonus_key) IS NOT NULL")
 
 
 def meta_get(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
@@ -250,7 +264,9 @@ def variant_ids(conn: sqlite3.Connection, keys) -> dict[tuple, int]:
     if missing:
         with conn:
             conn.executemany(
-                "INSERT OR IGNORE INTO variants (item_id, bonus_key, pet_species) VALUES (?, ?, ?)", missing)
+                "INSERT OR IGNORE INTO variants (item_id, bonus_key, pet_species, suffix) VALUES (?, ?, ?, ?)",
+                [(item_id, bonus, species, None if species else suffixes.of_key(bonus))
+                 for item_id, bonus, species in missing])
         for key in missing:
             found[key] = conn.execute(
                 "SELECT id FROM variants WHERE item_id = ? AND bonus_key = ? AND pet_species = ?", key

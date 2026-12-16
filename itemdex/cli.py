@@ -261,6 +261,12 @@ def cmd_serve(args, s: Settings) -> None:
     web.serve(s, host=args.host, port=serve_port(args), open_browser=args.open)
 
 
+def cmd_suffixes(args, s: Settings) -> None:
+    from . import suffixes
+    print("Reading random suffix names from the newest WoW: Forever client tables on wago.tools...")
+    suffixes.rebuild()
+
+
 def cmd_demo(args, s: Settings) -> None:
     from . import demo
     print(f"Building demo database ({args.days} days of hourly snapshots, made-up prices)...")
@@ -335,6 +341,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--item-budget", type=float, default=300,
                    help="with --collect: seconds per round for item details (default 300)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("suffixes", parents=[common],
+                       help="WoW: Forever: refresh random suffix names (of the Tiger...) from the game client's tables")
+    p.set_defaults(func=cmd_suffixes)
 
     p = sub.add_parser("demo", parents=[common], help="build a demo database with made-up prices")
     p.add_argument("--days", type=int, default=10)
