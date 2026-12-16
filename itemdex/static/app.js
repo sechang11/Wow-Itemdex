@@ -277,14 +277,22 @@ function howItWorks(d) {
 // ------------------------------------------------------------------------------ auction house
 
 const RULESET_LABELS = { pvp: 'PvP', normal: 'Normal', rp: 'RP', 'rp-pvp': 'RP-PvP', hardcore: 'Hardcore' };
-const RARITY = [['', 'Any rarity'], ['POOR', 'Poor and up'], ['COMMON', 'Common and up'], ['UNCOMMON', 'Uncommon and up'],
+const RARITY = [['', 'All'], ['POOR', 'Poor and up'], ['COMMON', 'Common and up'], ['UNCOMMON', 'Uncommon and up'],
   ['RARE', 'Rare and up'], ['EPIC', 'Epic and up'], ['LEGENDARY', 'Legendary']];
-const AH_SORTS = [['name', 'Name'], ['price', 'Buyout'], ['qty', 'Available'], ['level', 'Level'], ['ilvl', 'Item level'],
-  ['quality', 'Rarity'], ['deal', 'Discount'], ['vendor', 'Vendor profit']];
-const AH_DIR = { name: 'asc', price: 'asc', qty: 'desc', level: 'desc', ilvl: 'desc', quality: 'desc', deal: 'asc', vendor: 'asc' };
-const AH_KEYS = ['source', 'q', 'class', 'subclass', 'slot', 'quality', 'lmin', 'lmax', 'imin', 'imax', 'pmin', 'pmax', 'deals', 'vendor', 'sort', 'dir', 'page'];
+// Two ways to list the same auctions: each auction on its own row, as in the game, or one row per item.
+const AH_VIEWS = { auctions: 'Every auction', items: 'One row per item' };
+const AH_SORTS = {
+  auctions: [['name', 'Name'], ['quality', 'Rarity'], ['level', 'Level'], ['time', 'Time left'], ['price', 'Price per unit'],
+    ['ilvl', 'Item level'], ['deal', 'Discount']],
+  items: [['name', 'Name'], ['price', 'Buyout'], ['qty', 'Available'], ['level', 'Level'], ['ilvl', 'Item level'],
+    ['quality', 'Rarity'], ['deal', 'Discount'], ['vendor', 'Vendor profit']],
+};
+const AH_DIR = { name: 'asc', price: 'asc', qty: 'desc', level: 'desc', ilvl: 'desc', quality: 'desc', deal: 'asc', vendor: 'asc', time: 'asc' };
+const AH_KEYS = ['source', 'view', 'q', 'exact', 'class', 'subclass', 'slot', 'quality', 'lmin', 'lmax', 'imin', 'imax',
+  'pmin', 'pmax', 'deals', 'vendor', 'sort', 'dir', 'page'];
 const ARMORY_CLASSES = ['Weapon', 'Armor'];
 const ah = { st: null, facets: null, status: null, seq: 0, open: new Set() };
+const ahView = () => (ah.st.view === 'items' ? 'items' : 'auctions');
 
 function wowheadUrl(itemId) {
   const flavor = cache.status ? cache.status.flavor : 'retail';
@@ -312,6 +320,13 @@ const toCopper = (gold) => {
   return Number.isFinite(g) && g >= 0 ? String(Math.round(g * 10000)) : '';
 };
 
+// A sort that doesn't exist in the current view falls back to name.
+function fixSort() {
+  const { st } = ah;
+  if (!AH_SORTS[ahView()].some(([k]) => k === st.sort)) Object.assign(st, { sort: 'name', dir: '' });
+  if (st.dir !== 'asc' && st.dir !== 'desc') st.dir = AH_DIR[st.sort];
+}
+
 async function renderAH(params, seq) {
   const status = await getStatus();
   if (stale(seq)) return;
@@ -321,34 +336,37 @@ async function renderAH(params, seq) {
   }
   const st = Object.fromEntries(AH_KEYS.map((k) => [k, params[k] ?? '']));
   if (!status.sources.some((s) => String(s.id) === st.source)) st.source = String(status.sources[0].id);
-  if (!AH_SORTS.some(([k]) => k === st.sort)) st.sort = 'name';
-  if (st.dir !== 'asc' && st.dir !== 'desc') st.dir = AH_DIR[st.sort];
+  if (st.view !== 'items') st.view = '';
   st.page = Number(st.page) || 1;
   Object.assign(ah, { st, status, facets: null, open: new Set() });
+  fixSort();
 
   app.innerHTML = `
     <h1>Auction House</h1>
-    <p class="lede">Everything listed in the latest snapshot, one row per item with its cheapest buyout. Prices are per unit. Click an item to see every auction for it.</p>
+    <p class="lede">The latest snapshot, laid out like the in-game browser: every auction, cheapest first within each item, prices per unit. Blizzard's data doesn't say who the seller is.</p>
     <div class="filters ah-top">
       <label class="field"><span>Auction house</span><select id="ah-source">${houseOptions(status.sources, st.source)}</select></label>
       <div class="ah-meta" id="ah-meta"></div>
     </div>
+    <form class="panel ah-search" id="ah-form" role="search" autocomplete="off">
+      <div class="ah-search-row">
+        <label class="field ah-name"><span>Name</span><input type="search" name="q" value="${esc(st.q)}" placeholder="Search all categories"></label>
+        <label class="field check"><input type="checkbox" name="exact" value="1"${st.exact === '1' ? ' checked' : ''}><span>Exact match</span></label>
+        ${rangeField('Level range', 'lmin', 'lmax', st.lmin, st.lmax)}
+        ${selectField('quality', 'Rarity', RARITY, st.quality)}
+        <div class="ah-buttons"><button type="submit" class="primary">Search</button><button type="button" class="ghost" id="ah-reset">Reset</button></div>
+      </div>
+      <div class="ah-search-row more">
+        ${rangeField('Item level', 'imin', 'imax', st.imin, st.imax)}
+        ${rangeField('Price per unit (gold)', 'pmin_g', 'pmax_g', toGold(st.pmin), toGold(st.pmax), 'any')}
+        <label class="field" id="slot-field" hidden><span>Slot</span><select name="slot"></select></label>
+        <label class="field check"><input type="checkbox" name="deals" value="1"${st.deals === '1' ? ' checked' : ''}><span>Deals only <span class="sub" id="n-deals"></span></span></label>
+        <label class="field check"><input type="checkbox" name="vendor" value="1"${st.vendor === '1' ? ' checked' : ''}><span>Below vendor price <span class="sub" id="n-vendor"></span></span></label>
+      </div>
+    </form>
     <div class="ah">
       <nav class="panel ah-side" id="ah-cats" aria-label="Categories"></nav>
-      <section class="ah-main">
-        <form class="filters" id="ah-form" autocomplete="off">
-          ${textField('q', 'Name or item ID', st.q)}
-          ${selectField('quality', 'Rarity', RARITY, st.quality)}
-          ${rangeField('Required level', 'lmin', 'lmax', st.lmin, st.lmax)}
-          ${rangeField('Item level', 'imin', 'imax', st.imin, st.imax)}
-          ${rangeField('Buyout each (gold)', 'pmin_g', 'pmax_g', toGold(st.pmin), toGold(st.pmax), 'any')}
-          <label class="field" id="slot-field" hidden><span>Slot</span><select name="slot"></select></label>
-          <label class="field check"><input type="checkbox" name="deals" value="1"${st.deals === '1' ? ' checked' : ''}><span>Deals only <span class="sub" id="n-deals"></span></span></label>
-          <label class="field check"><input type="checkbox" name="vendor" value="1"${st.vendor === '1' ? ' checked' : ''}><span>Below vendor price <span class="sub" id="n-vendor"></span></span></label>
-          <button type="button" class="ghost" id="ah-reset">Reset filters</button>
-        </form>
-        <div class="panel" id="ah-results"></div>
-      </section>
+      <section class="ah-main"><div class="panel" id="ah-results"></div></section>
     </div>`;
 
   $('#ah-source').addEventListener('change', (e) => {
@@ -357,18 +375,18 @@ async function renderAH(params, seq) {
     loadFacets().then(() => loadAH());
   });
   const form = $('#ah-form');
-  const reload = debounce(() => {
+  const read = () => {
     const fd = Object.fromEntries(new FormData(form));
     Object.assign(ah.st, {
-      q: fd.q.trim(), quality: fd.quality, lmin: fd.lmin, lmax: fd.lmax, imin: fd.imin, imax: fd.imax,
+      q: fd.q.trim(), exact: fd.exact || '', quality: fd.quality, lmin: fd.lmin, lmax: fd.lmax, imin: fd.imin, imax: fd.imax,
       pmin: toCopper(fd.pmin_g), pmax: toCopper(fd.pmax_g), slot: fd.slot || '', deals: fd.deals || '', vendor: fd.vendor || '', page: 1,
     });
     loadAH();
-  }, 250);
-  form.addEventListener('input', reload);
-  form.addEventListener('submit', (e) => { e.preventDefault(); reload(); });
+  };
+  form.addEventListener('input', debounce(read, 250));
+  form.addEventListener('submit', (e) => { e.preventDefault(); read(); });
   $('#ah-reset').addEventListener('click', () => {
-    Object.assign(ah.st, { q: '', class: '', subclass: '', slot: '', quality: '', lmin: '', lmax: '', imin: '', imax: '', pmin: '', pmax: '', deals: '', vendor: '', page: 1 });
+    Object.assign(ah.st, { q: '', exact: '', class: '', subclass: '', slot: '', quality: '', lmin: '', lmax: '', imin: '', imax: '', pmin: '', pmax: '', deals: '', vendor: '', page: 1 });
     for (const el of form.elements) {
       if (el.type === 'checkbox') el.checked = false;
       else if (el.name) el.value = '';
@@ -393,26 +411,44 @@ async function loadFacets() {
   const c = facets.counts;
   $('#ah-meta').innerHTML = `${fmtInt(c.items)} items · ${fmtInt(c.auctions)} auctions · snapshot ${esc(ago(facets.source.last_taken_at))}`
     + ` · ${Math.round(facets.ah_cut * 100)}% auction house cut`;
-  $('#n-deals').textContent = `(${fmtInt(c.deals)})`;
-  $('#n-vendor').textContent = `(${fmtInt(c.below_vendor)})`;
+  $('#n-deals').textContent = `(${fmtInt(c.deals)} items)`;
+  $('#n-vendor').textContent = `(${fmtInt(c.below_vendor)} items)`;
   renderCategories();
+}
+
+// What the name search covers: the category picked on the left, or everything.
+function scopeName() {
+  const { facets, st } = ah;
+  const cls = facets && st.class !== '' ? facets.classes.find((c) => String(c.id) === String(st.class)) : null;
+  if (!cls) return 'all categories';
+  const sub = st.subclass !== '' ? cls.subclasses.find((s) => String(s.id) === String(st.subclass)) : null;
+  const slot = sub && st.slot ? sub.slots.find((x) => x.id === st.slot) : null;
+  return [cls.name, sub && sub.name, slot && slot.name].filter(Boolean).join(' › ');
 }
 
 function renderCategories() {
   const { facets, st } = ah;
   if (!facets) return;
-  const button = (cls, sub, name, n, current, extra = '') => `<button type="button" class="cat${extra}" data-class="${cls}" data-subclass="${sub}" aria-current="${current}">`
+  const button = (cls, sub, slot, name, n, current, extra = '') => `<button type="button" class="cat${extra}" `
+    + `data-class="${cls}" data-subclass="${sub}" data-slot="${slot}" aria-current="${current}">`
     + `<span>${esc(name)}</span><span class="n">${fmtInt(n)}</span></button>`;
-  const rows = [button('', '', 'All categories', facets.counts.items, !st.class)];
+  const rows = [button('', '', '', 'All categories', facets.counts.items, !st.class)];
   for (const c of facets.classes) {
     const open = String(c.id) === String(st.class);
-    rows.push(button(c.id, '', c.name, c.n, open && !st.subclass, c.id === -1 ? ' unknown' : ''));
-    if (open) for (const s of c.subclasses) rows.push(button(c.id, s.id, s.name, s.n, String(s.id) === String(st.subclass), ' sub'));
+    rows.push(button(c.id, '', '', c.name, c.n, open && !st.subclass, c.id === -1 ? ' unknown' : ''));
+    if (!open) continue;
+    for (const s of c.subclasses) {
+      const here = String(s.id) === String(st.subclass);
+      const slotHere = here && s.slots.some((x) => x.id === st.slot);
+      rows.push(button(c.id, s.id, '', s.name, s.n, here && !slotHere, ' sub'));
+      // Armor goes one level deeper, by slot, as in game: Miscellaneous › Ring, Cloth › Hands...
+      if (here) for (const x of s.slots) rows.push(button(c.id, s.id, x.id, x.name, x.n, x.id === st.slot, ' sub2'));
+    }
   }
   const nav = $('#ah-cats');
   nav.innerHTML = rows.join('');
   $$('.cat', nav).forEach((b) => b.addEventListener('click', () => {
-    Object.assign(ah.st, { class: b.dataset.class, subclass: b.dataset.subclass, page: 1 });
+    Object.assign(ah.st, { class: b.dataset.class, subclass: b.dataset.subclass, slot: b.dataset.slot, page: 1 });
     renderCategories();
     loadAH();
   }));
@@ -424,6 +460,7 @@ function renderCategories() {
   if (!gear) st.slot = '';
   field.querySelector('select').innerHTML = [['', 'Any slot'], ...facets.slots.map((s) => [s.id, `${s.name} (${fmtInt(s.n)})`])]
     .map(([v, t]) => `<option value="${esc(v)}"${v === st.slot ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  $('#ah-form input[name="q"]').placeholder = `Search ${scopeName()}`;
 }
 
 async function loadAH() {
@@ -432,16 +469,27 @@ async function loadAH() {
   const box = $('#ah-results');
   box.classList.add('loading');
   try {
-    const { st } = ah;
-    const data = await api('ah', { ...st, per: 50 });
+    const view = ahView();
+    const data = await api(view === 'items' ? 'ah' : 'ah/auctions', { ...ah.st, per: 50 });
     if (seq !== ah.seq || !box.isConnected) return;
-    box.innerHTML = ahTable(data);
-    bindAHTable(box, data);
+    const table = !data.results.length ? ahEmpty() : view === 'items' ? itemsTable(data) : auctionsTable(data);
+    const pager = ahPager(data);
+    box.innerHTML = resultsHead(data, view) + table + (pager ? `<div class="results-foot">${pager}</div>` : '');
+    bindResults(box, data, view);
   } catch (err) {
     if (seq === ah.seq && box.isConnected) box.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
   } finally {
     if (seq === ah.seq) box.classList.remove('loading');
   }
+}
+
+function ahEmpty() {
+  const { st } = ah;
+  if (st.q && st.class !== '') {
+    return `<div class="empty">No “${esc(st.q)}” in ${esc(scopeName())}. `
+      + '<button type="button" class="linkbtn" id="ah-all">Search all categories</button></div>';
+  }
+  return '<div class="empty">Nothing on this auction house matches these filters.</div>';
 }
 
 function ahSubline(r) {
@@ -458,26 +506,74 @@ function ahPager(data) {
     + `<button type="button" data-page="${data.page + 1}"${data.page >= pages ? ' disabled' : ''}>Next →</button></div>`;
 }
 
-function ahTable(data) {
+function resultsHead(data, view) {
   const { st } = ah;
-  if (!data.results.length) {
-    return '<div class="empty">Nothing on this auction house matches these filters.</div>';
-  }
-  const columns = [['name', 'Item', ''], ['level', 'Lvl', 'num'], ['ilvl', 'iLvl', 'num'], ['qty', 'Available', 'num'],
-    [null, 'Bid each', 'num'], ['price', 'Buyout each', 'num'], [null, 'Regular', 'num'], ['deal', 'vs regular', 'num']];
-  const head = columns.map(([key, label, cls]) => {
+  const noun = view === 'items' ? ['item', 'items'] : ['auction', 'auctions'];
+  const toggle = `<div class="seg" role="group" aria-label="List">${Object.entries(AH_VIEWS)
+    .map(([k, label]) => `<button type="button" data-view="${k}" aria-pressed="${k === view}">${label}</button>`).join('')}</div>`;
+  const sort = `<label class="inline">Sort <select id="ah-sort">${AH_SORTS[view].map(([k, label]) => `<option value="${k}"${k === st.sort ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`
+    + `<button type="button" class="ghost" id="ah-dir" aria-label="Sort direction">${st.dir === 'asc' ? '▲ Ascending' : '▼ Descending'}</button>`;
+  return `<div class="results-head ah-head"><span>${fmtInt(data.total)} ${data.total === 1 ? noun[0] : noun[1]}</span>${toggle}`
+    + `<span class="spacer"></span>${sort}${ahPager(data)}</div>`;
+}
+
+function sortHeads(columns) {
+  const { st } = ah;
+  return columns.map(([key, label, cls]) => {
     if (!key) return `<th class="${cls}">${label}</th>`;
     const on = st.sort === key;
     const arrow = on ? (st.dir === 'asc' ? ' ▲' : ' ▼') : '';
     return `<th class="${cls}" aria-sort="${on ? (st.dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort" data-sort="${key}">${label}${arrow}</button></th>`;
   }).join('');
+}
+
+function dealBadges(r) {
+  return [
+    r.deal ? `<span class="pill deal" title="${r.deal === 'gap' ? 'Far below the other listings' : 'Far below its regular price'}">deal</span>` : '',
+    r.below_vendor ? `<span class="pill vendor" title="A vendor pays ${esc(moneyText(r.sell_price, false))} each">under vendor</span>` : '',
+  ].join('');
+}
+
+function changeCell(r) {
+  const badges = dealBadges(r);
+  const change = r.change === null || r.change === undefined
+    ? '<span class="muted">–</span>' : `<span class="${r.change < 0 ? 'down' : 'up'}">${pct(r.change)}</span>`;
+  return `${change}${badges ? `<div class="badges">${badges}</div>` : ''}`;
+}
+
+// The item's icon with the stack size in its corner, as in the game.
+function stackIcon(src, quality, count, size = 36) {
+  const n = count > 1 ? `<span class="stack">${count}</span>` : '';  // no separator: "1000" fits the icon
+  return `<span class="iconwrap">${icon(src, quality, size)}${n}</span>`;
+}
+
+function auctionsTable(data) {
+  const { st } = ah;
+  const head = sortHeads([['name', 'Item', ''], ['level', 'Lvl', 'num'], ['time', 'Time left', ''],
+    ['price', 'Price per unit', 'num'], ['deal', 'vs regular', 'num']]);
   const rows = data.results.map((r) => {
-    const badges = [
-      r.deal ? `<span class="pill deal" title="${r.deal === 'gap' ? 'Far below the other listings' : 'Far below its regular price'}">deal</span>` : '',
-      r.below_vendor ? `<span class="pill vendor" title="A vendor pays ${esc(moneyText(r.sell_price, false))} each">under vendor</span>` : '',
-    ].join('');
-    const change = r.change === null ? '<span class="muted">–</span>' : `<span class="${r.change < 0 ? 'down' : 'up'}">${pct(r.change)}</span>`;
-    return `<tr class="link ah-row" data-variant="${r.variant_id}" data-item="${r.item_id}">
+    const href = `#/item/${r.item_id}?source=${st.source}&variant=${r.variant_id}`;
+    const bid = r.bid_each !== null ? `<div class="bid"><span class="lbl">Bid</span>${money(r.bid_each, false)}</div>` : '';
+    const buyout = r.unit_price !== null
+      ? `<div class="buyout"><span class="lbl">Buyout</span>${money(r.unit_price, false)}</div>`
+      : '<div class="muted">no buyout</div>';
+    return `<tr class="link auc-row${r.deal ? ' hit' : ''}" data-href="${esc(href)}">
+      <td><div class="itemcell">${stackIcon(r.icon, r.quality, r.quantity)}<div class="meta">
+        <a class="name ${qClass(r.quality)}" href="${esc(href)}">${esc(r.name)}</a>
+        <div class="sub">${esc(ahSubline(r))}</div></div></div></td>
+      <td class="num">${r.known ? Math.max(1, r.required_level || 0) : ''}</td>
+      <td>${esc(r.time_left_label || '')}</td>
+      <td class="num ppu">${bid}${buyout}</td>
+      <td class="num">${changeCell(r)}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="table-scroll"><table class="grid ah-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function itemsTable(data) {
+  const head = sortHeads([['name', 'Item', ''], ['level', 'Lvl', 'num'], ['ilvl', 'iLvl', 'num'], ['qty', 'Available', 'num'],
+    [null, 'Bid each', 'num'], ['price', 'Buyout each', 'num'], [null, 'Regular', 'num'], ['deal', 'vs regular', 'num']]);
+  const rows = data.results.map((r) => `<tr class="link ah-row" data-variant="${r.variant_id}" data-item="${r.item_id}">
       <td><div class="itemcell">${icon(r.icon, r.quality)}<div class="meta">
         <button type="button" class="linkbtn name ${qClass(r.quality)}" aria-expanded="${ah.open.has(r.variant_id)}">${esc(r.name)}</button>
         <div class="sub">${esc(ahSubline(r))}</div></div></div></td>
@@ -487,17 +583,12 @@ function ahTable(data) {
       <td class="num">${r.min_bid !== null ? money(r.min_bid) : '<span class="muted">–</span>'}</td>
       <td class="num">${r.price !== null ? money(r.price) : '<span class="muted">bid only</span>'}</td>
       <td class="num">${money(r.normal)}${r.ref_kind === 'listings' && r.normal ? '<div class="sub">vs other listings</div>' : ''}</td>
-      <td class="num">${change}${badges ? `<div class="badges">${badges}</div>` : ''}</td>
-    </tr>`;
-  }).join('');
-  const sortSelect = `<label class="inline">Sort <select id="ah-sort">${AH_SORTS.map(([k, label]) => `<option value="${k}"${k === st.sort ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`
-    + `<button type="button" class="ghost" id="ah-dir" aria-label="Sort direction">${st.dir === 'asc' ? '▲ Ascending' : '▼ Descending'}</button>`;
-  return `<div class="results-head ah-head"><span>${fmtInt(data.total)} ${data.total === 1 ? 'item' : 'items'}</span><span class="spacer"></span>${sortSelect}${ahPager(data)}</div>
-    <div class="table-scroll"><table class="grid ah-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-    ${ahPager(data) ? `<div class="results-foot">${ahPager(data)}</div>` : ''}`;
+      <td class="num">${changeCell(r)}</td>
+    </tr>`).join('');
+  return `<div class="table-scroll"><table class="grid ah-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-function bindAHTable(box, data) {
+function bindResults(box, data, view) {
   const setSort = (key, dir) => {
     Object.assign(ah.st, { sort: key, dir: dir || AH_DIR[key], page: 1 });
     loadAH();
@@ -513,11 +604,32 @@ function bindAHTable(box, data) {
     loadAH();
     $('#ah-results').scrollIntoView({ block: 'start' });
   }));
-  $$('tr.ah-row', box).forEach((tr) => {
-    const row = data.results.find((r) => String(r.variant_id) === tr.dataset.variant);
-    tr.addEventListener('click', () => toggleListings(tr, row));
-    if (ah.open.has(row.variant_id)) toggleListings(tr, row, true);
-  });
+  $$('[data-view]', box).forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.view === view) return;
+    Object.assign(ah.st, { view: b.dataset.view === 'items' ? 'items' : '', page: 1 });
+    fixSort();
+    ah.open.clear();
+    loadAH();
+  }));
+  const all = $('#ah-all', box);
+  if (all) {
+    all.addEventListener('click', () => {
+      Object.assign(ah.st, { class: '', subclass: '', page: 1 });
+      renderCategories();
+      loadAH();
+    });
+  }
+  if (view === 'items') {
+    $$('tr.ah-row', box).forEach((tr) => {
+      const row = data.results.find((r) => String(r.variant_id) === tr.dataset.variant);
+      tr.addEventListener('click', () => toggleListings(tr, row));
+      if (ah.open.has(row.variant_id)) toggleListings(tr, row, true);
+    });
+  } else {
+    $$('tr.auc-row', box).forEach((tr) => tr.addEventListener('click', (e) => {
+      if (!e.target.closest('a')) location.hash = tr.dataset.href;
+    }));
+  }
 }
 
 async function toggleListings(tr, row, forceOpen = false) {

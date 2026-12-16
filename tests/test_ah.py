@@ -118,6 +118,117 @@ class AuctionHouseApiTest(unittest.TestCase):
         for q in ({"slot": "NOPE"}, {"quality": "SHINY"}, {"sort": "random"}, {"lmin": "ten"}):
             with self.assertRaises(BadRequest):
                 self.api.handle("ah", q)
+        with self.assertRaises(BadRequest):
+            self.api.handle("ah/auctions", {"sort": "qty"})  # one auction has no "available" to sort by
+
+    # --- every auction on its own row, as in the game ---
+
+    def auctions(self, **q):
+        return self.api.handle("ah/auctions", {k: str(v) for k, v in q.items()})
+
+    def auction_names(self, **q):
+        return [r["name"] for r in self.auctions(**q)["results"]]
+
+    def test_every_auction_cheapest_first_within_an_item(self):
+        rows = self.auctions()["results"]
+        self.assertEqual([(r["name"], r["unit_price"]) for r in rows], [
+            ("Big Axe", 1_000_000), ("Big Axe", None), ("Boomstick", 40_000), ("Peacebloom", 700), ("Peacebloom", 750),
+            ("Shiny Helm", 10_000), ("Shiny Helm", 600_000), ("Item #999", 5_000_000)])
+        self.assertEqual((rows[0]["bid_each"], rows[0]["time_left_label"]), (800_000, "Long"))
+        self.assertEqual((rows[1]["bid_each"], rows[1]["time_left_label"]), (500_000, "Short"))  # bid only
+        self.assertEqual((rows[3]["quantity"], rows[3]["bid_each"]), (20, None))  # a commodity has no bid
+        page = self.auctions(per=3, page=3)
+        self.assertEqual((page["total"], len(page["results"])), (8, 2))
+        # pages are cut from items, so a page can start or end partway through one item's auctions
+        everything = [r["auction_id"] for r in rows]
+        for sort in ("name", "quality", "price"):
+            full = [r["auction_id"] for r in self.auctions(sort=sort)["results"]]
+            for per in (1, 3, 4, 5):
+                paged = [r["auction_id"] for page in range(1, 9)
+                         for r in self.auctions(sort=sort, per=per, page=page)["results"]]
+                self.assertEqual(paged, full, (sort, per))
+        self.assertEqual(sorted(everything), sorted(full))
+        self.assertEqual([(r["name"], r["unit_price"]) for r in self.auctions(pmin=10_000, pmax=50_000)["results"]],
+                         [("Boomstick", 40_000), ("Shiny Helm", 10_000)])
+
+    def test_name_search_stays_in_the_category(self):
+        self.assertEqual(self.auction_names(q="o", **{"class": 2}), ["Boomstick"])  # Peacebloom isn't a weapon
+        self.assertEqual(self.auction_names(q="peace"), ["Peacebloom", "Peacebloom"])
+        self.assertEqual(self.auction_names(q="PEACEBLOOM", exact=1), ["Peacebloom", "Peacebloom"])
+        self.assertEqual(self.auction_names(q="peace", exact=1), [])
+        self.assertEqual(self.names(q="big axe", exact=1), ["Big Axe"])  # the one-row-per-item view too
+        self.assertEqual(self.names(q="big", exact=1), [])
+
+    def test_auction_deals_are_the_cheap_auctions_only(self):
+        deals = self.auctions(deals=1)["results"]
+        self.assertEqual([(r["name"], r["unit_price"], r["deal"], r["below_vendor"]) for r in deals],
+                         [("Shiny Helm", 10_000, "history", True)])
+        self.assertEqual([r["deal"] for r in self.auctions(q="Shiny Helm")["results"]], ["history", None])
+        self.assertEqual(self.auction_names(vendor=1), ["Shiny Helm"])
+
+    def test_auction_sorting(self):
+        prices = [r["unit_price"] for r in self.auctions(sort="price")["results"]]
+        self.assertEqual(prices, [700, 750, 10_000, 40_000, 600_000, 1_000_000, 5_000_000, None])
+        times = [r["time_left"] for r in self.auctions(sort="time")["results"]]
+        self.assertEqual((times[0], times[-1]), ("SHORT", "VERY_LONG"))
+        self.assertEqual(self.auction_names(sort="quality", dir="desc")[:2], ["Big Axe", "Big Axe"])  # epic first
+        self.assertEqual(self.auction_names(sort="level", dir="desc")[-1], "Item #999")  # unknown level last
+
+
+def armor(item_id, name, subclass_id, subclass_name, inventory_type):
+    return {"id": item_id, "name": name, "quality": "UNCOMMON", "class_id": 4, "class_name": "Armor",
+            "subclass_id": subclass_id, "subclass_name": subclass_name, "inventory_type": inventory_type,
+            "item_level": 30, "required_level": 25, "sell_price": 100}
+
+
+ARMOR = [
+    armor(11, "Gold Ring", 0, "Miscellaneous", "FINGER"),
+    armor(12, "Jade Necklace", 0, "Miscellaneous", "NECK"),
+    armor(13, "Wool Cloak", 1, "Cloth", "CLOAK"),  # cloth armor in Blizzard's data, Miscellaneous in game
+    armor(14, "Silk Robe", 1, "Cloth", "ROBE"),
+    armor(15, "Wool Hat", 1, "Cloth", "HEAD"),
+    armor(16, "Tower Shield", 6, "Shield", "SHIELD"),
+]
+
+
+class ArmorCategoryTest(unittest.TestCase):
+    """Armor's category tree goes down to slots, like the in-game auction house."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        settings = Settings(db_path=Path(cls.tmp.name) / "armor.db")
+        conn = db.connect(settings.db_path)
+        items.save_items(conn, ARMOR)
+        sid = db.upsert_source(conn, "forever:111", "Normal · Alliance", "house", house_id=111,
+                               ruleset="normal", faction="alliance")["id"]
+        collect.ingest(conn, sid, [{"id": n, "item": {"id": it["id"]}, "buyout": 10_000, "quantity": 1,
+                                    "time_left": "LONG"} for n, it in enumerate(ARMOR, 1)], 1_700_000_000, settings)
+        conn.close()
+        cls.api = Api(settings)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def names(self, **q):
+        return sorted(r["name"] for r in self.api.handle("ah/auctions", {k: str(v) for k, v in q.items()})["results"])
+
+    def test_slots_under_armor_with_cloaks_in_miscellaneous(self):
+        facets = self.api.handle("ah/facets", {})
+        armor_node = next(c for c in facets["classes"] if c["name"] == "Armor")
+        subclasses = {s["name"]: (s["id"], s["n"], [x["name"] for x in s["slots"]]) for s in armor_node["subclasses"]}
+        self.assertEqual(subclasses["Miscellaneous"], (0, 3, ["Neck", "Cloak", "Ring"]))
+        self.assertEqual(subclasses["Cloth"], (1, 2, ["Head", "Chest"]))  # a robe is a chest piece
+        self.assertEqual(subclasses["Shield"], (6, 1, []))  # one slot: nothing to split
+
+    def test_filters_follow_the_tree(self):
+        self.assertEqual(self.names(**{"class": 4, "subclass": 0}), ["Gold Ring", "Jade Necklace", "Wool Cloak"])
+        self.assertEqual(self.names(**{"class": 4, "subclass": 0, "slot": "CLOAK"}), ["Wool Cloak"])
+        self.assertEqual(self.names(**{"class": 4, "subclass": 1}), ["Silk Robe", "Wool Hat"])
+        self.assertEqual(self.names(**{"class": 4, "subclass": 1, "slot": "CHEST"}), ["Silk Robe"])
+        grouped = self.api.handle("ah", {"class": "4", "subclass": "0", "view": "items"})["results"]
+        self.assertEqual(sorted(r["name"] for r in grouped), ["Gold Ring", "Jade Necklace", "Wool Cloak"])
 
 
 if __name__ == "__main__":

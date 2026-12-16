@@ -186,6 +186,7 @@ a.name:hover { text-decoration: underline; }
 .cat:hover:not([disabled]) { background: var(--hover); color: var(--text); border-color: transparent; }
 .cat[aria-current="true"] { color: var(--text); background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); font-weight: 600; }
 .cat.sub { padding-left: 28px; font-size: 13px; }
+.cat.sub2 { padding-left: 44px; font-size: 12.5px; }
 .cat.unknown { margin-top: 6px; border-top: 1px solid var(--line); font-style: italic; }
 .cat .n { font-size: 12px; font-weight: 400; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .range { display: flex; align-items: center; gap: 4px; }
@@ -213,6 +214,25 @@ tr.detail > td { padding: 0; background: var(--page); }
 .listings-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 6px; font-size: 13px; }
 .listings-head a { color: var(--series-1); text-decoration: none; font-size: 13px; }
 .listings-head a:hover { text-decoration: underline; }
+
+/* auction house search, laid out like the in-game browser: name first, then level and rarity */
+.ah-search { padding: 14px 16px; margin: 0 0 16px; display: flex; flex-direction: column; gap: 12px; }
+.ah-search-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; }
+.ah-search-row.more { padding-top: 12px; border-top: 1px solid var(--line); }
+.ah-name input { width: 280px; }
+.ah-buttons { display: flex; gap: 8px; margin-left: auto; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
+button.primary:hover:not([disabled]) { background: #ffd56b; border-color: #ffd56b; }
+.ah-head .seg button { padding: 3px 10px; font-size: 12.5px; }
+/* one row per auction: stack size on the icon, bid and buyout per unit stacked like in game */
+.iconwrap { position: relative; display: inline-block; flex: none; line-height: 0; }
+.iconwrap .stack { position: absolute; right: 3px; bottom: 2px; font-size: 11.5px; font-weight: 700; line-height: 1; color: #fff;
+  text-shadow: 0 0 2px #000, 0 0 3px #000, 1px 1px 0 #000; pointer-events: none; }
+.ppu .bid { color: var(--text-2); font-size: 12.5px; }
+.ppu .lbl { font-size: 11px; color: var(--text-2); margin-right: 6px; }
+.ppu .buyout .lbl { color: var(--gold); }
+a.name { font-weight: 600; text-decoration: none; }
+a.name:hover { text-decoration: underline; }
 table.compact th, table.compact td { padding: 5px 10px; font-size: 13px; }
 table.compact td .pill + .pill { margin-left: 4px; }
 @media (max-width: 1100px) {

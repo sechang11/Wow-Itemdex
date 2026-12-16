@@ -101,10 +101,13 @@ python dex.py serve --demo --open
 
 ## The website
 
-- **Auction House:** browse everything listed on one house, one row per item, cheapest buyout
-  first. Filters:
-  - category tree (Weapon › One-Handed Swords, Armor › Plate...)
-  - name or item ID
+- **Auction House:** browse one house like the in-game browser. Every auction gets its own row:
+  stack size on the icon, level, time left, and bid and buyout per unit, cheapest first within
+  each item. Or switch to one row per item. Blizzard's data doesn't include sellers. Filters:
+  - category tree (Weapon › One-Handed Swords...). Armor goes one level deeper, by slot, as in
+    game: Armor › Plate › Hands, Armor › Miscellaneous › Ring. Cloaks are under Miscellaneous
+    like in game, although Blizzard's item data calls them cloth armor.
+  - name or item ID, searched within the category you're in (*Exact match* for the full name)
   - rarity
   - required level range and item level range
   - buyout per unit range
@@ -112,8 +115,9 @@ python dex.py serve --demo --open
   - **Deals only**: far below the regular price
   - **Below vendor price**: buy, then sell to a vendor for profit
 
-  Columns sort on click, and you can share the filtered view by URL. Click a row to see every
-  auction for that item: stack size, bid, buyout each, buyout total and time left.
+  Columns sort on click, and you can share the filtered view by URL. Click an auction to open the
+  item's price history. In the one-row-per-item view, click a row to see every auction for that
+  item: stack size, bid, buyout each, buyout total and time left.
 - **Deals / Price spikes:** listings far below or above their regular price, across all tracked houses.
 - **Itemdex:** search every known item.
 - **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the

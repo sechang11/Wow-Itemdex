@@ -1,6 +1,7 @@
 """SQLite storage. One file holds the itemdex, price history and current deals."""
 from __future__ import annotations
 
+import math
 import sqlite3
 from pathlib import Path
 
@@ -132,7 +133,9 @@ CREATE TABLE IF NOT EXISTS auctions (
   time_left TEXT,
   PRIMARY KEY (source_id, auction_id)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS auctions_variant ON auctions(source_id, variant_id, unit_price);
+-- Covers what the auction house pages group and count by, so they never read the table itself.
+CREATE INDEX IF NOT EXISTS auctions_by_variant ON auctions(source_id, variant_id, unit_price, quantity, bid);
+DROP INDEX IF EXISTS auctions_variant;
 CREATE INDEX IF NOT EXISTS auctions_item ON auctions(item_id);
 
 -- The cheapest price levels of the latest snapshot, per variant.
@@ -190,10 +193,15 @@ def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=60, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 60000")
+    conn.create_function("exp", 1, _exp, deterministic=True)  # deal cutoffs in SQL (web.AUCTION_DEAL)
     if init:
         conn.executescript(SCHEMA)
         _migrate(conn)
     return conn
+
+
+def _exp(x):
+    return None if x is None else math.exp(min(x, 700.0))
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
