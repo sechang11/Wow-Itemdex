@@ -104,7 +104,7 @@ class Api:
             SELECT s.id, s.key, s.name, s.kind, s.ruleset, s.faction, s.last_taken_at, s.last_auctions,
                    (SELECT COUNT(*) FROM current c WHERE c.source_id = s.id) AS listed,
                    (SELECT MAX(samples) FROM current c WHERE c.source_id = s.id) AS max_samples
-            FROM sources s ORDER BY s.kind != 'commodities', s.ruleset, s.house_id, s.name""")]
+            FROM sources s WHERE s.active = 1 ORDER BY s.kind != 'commodities', s.ruleset, s.house_id, s.name""")]
         total, named, icons = conn.execute(
             "SELECT COUNT(*), COUNT(name), COALESCE(SUM(icon IS NOT NULL AND icon != ''), 0) FROM items").fetchone()
         return {
@@ -212,7 +212,7 @@ class Api:
         if row is None and not variants:
             raise Missing(f"item {item_id} is not in the itemdex")
         item = dict(row) if row else {"id": item_id}
-        sources = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM sources")}
+        sources = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM sources WHERE active = 1")}
         current = {(r["source_id"], r["variant_id"]): r
                    for r in conn.execute("SELECT * FROM current WHERE item_id = ?", (item_id,))}
         markets = []
@@ -314,8 +314,8 @@ class Api:
             if conn.execute("SELECT 1 FROM sources WHERE id = ?", (sid,)).fetchone() is None:
                 raise Missing("unknown auction house")
             return sid
-        row = conn.execute(
-            "SELECT id FROM sources ORDER BY kind != 'commodities', ruleset, house_id, name LIMIT 1").fetchone()
+        row = conn.execute("SELECT id FROM sources WHERE active = 1 "
+                           "ORDER BY kind != 'commodities', ruleset, house_id, name LIMIT 1").fetchone()
         if row is None:
             raise Missing("No auction data yet. It appears after the collector's first run "
                           "(`python dex.py collect`, or a few minutes after a hosted site starts).")

@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS sources (
   last_taken_at INTEGER,
   last_auctions INTEGER,
   ruleset TEXT,
-  faction TEXT
+  faction TEXT,
+  active INTEGER NOT NULL DEFAULT 1  -- tracked now; houses taken out of WOW_RULESET/WOW_HOUSES leave the website
 );
 
 -- What we price separately: an item, an item with a specific set of bonus IDs, or a pet species.
@@ -228,7 +229,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that newer versions expect to databases made by older ones."""
     columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
                for table in ("sources", "variants", "items", "current")}
-    added = [("sources", "ruleset TEXT"), ("sources", "faction TEXT"), ("variants", "suffix TEXT"),
+    added = [("sources", "ruleset TEXT"), ("sources", "faction TEXT"), ("sources", "active INTEGER NOT NULL DEFAULT 1"),
+             ("variants", "suffix TEXT"),
              ("items", "tooltip TEXT"), ("current", "seen INTEGER NOT NULL DEFAULT 0"), ("current", "sold7 INTEGER"),
              ("current", "sold_day REAL"), ("current", "sale_price INTEGER")]
     with conn:
@@ -260,10 +262,11 @@ def upsert_source(conn: sqlite3.Connection, key: str, name: str, kind: str,
                   ruleset: str | None = None, faction: str | None = None) -> sqlite3.Row:
     with conn:
         conn.execute(
-            "INSERT INTO sources (key, name, kind, realm_id, house_id, ruleset, faction) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO sources (key, name, kind, realm_id, house_id, ruleset, faction, active) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 1) "
             "ON CONFLICT(key) DO UPDATE SET name = excluded.name, kind = excluded.kind, "
             "realm_id = excluded.realm_id, house_id = excluded.house_id, "
-            "ruleset = excluded.ruleset, faction = excluded.faction",
+            "ruleset = excluded.ruleset, faction = excluded.faction, active = 1",
             (key, name, kind, realm_id, house_id, ruleset, faction),
         )
     return conn.execute("SELECT * FROM sources WHERE key = ?", (key,)).fetchone()

@@ -69,7 +69,10 @@ log out, and only for your own faction's house.
    below before you start collecting.
 2. **Open `.env`** (in this folder) and paste both values. `WOW_FLAVOR=forever` is already set.
    Set `WOW_RULESET` to the ruleset you play (`normal`, `pvp`, `rp`, `rp-pvp`, `hardcore`, or
-   several separated by commas), and `WOW_REGION` (`us` or `eu`).
+   several separated by commas), and `WOW_REGION` (`us` or `eu`). Each ruleset has its own Alliance,
+   Horde and Blackwater houses, so an auction posted on a PvP realm only shows up when `pvp` is
+   tracked. Changing it later takes the old houses off the website at the next check; their price
+   history stays until the 30-day limit removes it.
 3. Check the keys work and see which houses will be tracked:
    ```powershell
    python dex.py check

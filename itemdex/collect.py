@@ -290,6 +290,24 @@ def next_due(conn) -> int | None:
     return newest + publish_interval(conn) if newest else None
 
 
+def retire_untracked(conn, keys: list, log=print) -> None:
+    """Houses no longer tracked (WOW_RULESET or WOW_HOUSES changed) leave the website: their
+    listings go now, their price history stays until the 30-day limit removes it. Tracking one
+    again brings it back (db.upsert_source)."""
+    marks = ", ".join("?" * len(keys))
+    gone = conn.execute(f"SELECT id, name FROM sources WHERE active = 1 AND key NOT IN ({marks})", keys).fetchall()
+    if not gone:
+        return
+    with conn:
+        for source_id, _ in gone:
+            for table in ("current", "ladder", "auctions"):
+                conn.execute(f"DELETE FROM {table} WHERE source_id = ?", (source_id,))
+            # forgetting when it was fetched means tracking it again downloads it afresh (as retention does)
+            conn.execute("UPDATE sources SET active = 0, last_modified = NULL, last_taken_at = NULL WHERE id = ?",
+                         (source_id,))
+    log(f"  no longer tracked, so off the website: {', '.join(name for _, name in gone)}")
+
+
 def check_auctions(conn, api, settings, *, force: bool = False, log=print) -> dict:
     """Ask Blizzard for every house's newest snapshot and store the ones not stored yet.
     Returns {source key: what happened}."""
@@ -297,6 +315,7 @@ def check_auctions(conn, api, settings, *, force: bool = False, log=print) -> di
         specs = resolve_sources(conn, api, settings)
         if not specs:
             raise SystemExit("Nothing to collect: set WOW_REALMS in .env (and/or WOW_COMMODITIES=1 for retail).")
+        retire_untracked(conn, [spec.key for spec in specs], log=log)
         report = {}
         for spec in specs:
             try:

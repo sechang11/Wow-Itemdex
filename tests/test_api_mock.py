@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from itemdex import collect, db, items  # noqa: E402
+from itemdex import collect, db, items, web  # noqa: E402
 from itemdex.api import BlizzardAPI, RateLimiter  # noqa: E402
 from itemdex.config import Settings  # noqa: E402
 
@@ -207,6 +207,29 @@ class ForeverTest(FakeApiCase):
 
         second = collect.collect_all(self.conn, self.api, self.settings, log=quiet)
         self.assertTrue(all(v.startswith("no new snapshot") for v in second.values()), second)
+
+    def test_switching_rulesets_takes_the_old_houses_off_the_site(self):
+        quiet = lambda *a: None  # noqa: E731
+        collect.collect_all(self.conn, self.api, self.settings, log=quiet)  # Normal's three houses
+        normal = self.conn.execute("SELECT id FROM sources WHERE key = 'forever:111'").fetchone()[0]
+        self.settings.rulesets = ["pvp"]
+        lines = []
+        collect.collect_all(self.conn, self.api, self.settings, log=lines.append)
+        active = {r["key"]: r["active"] for r in self.conn.execute("SELECT key, active FROM sources")}
+        self.assertEqual(active, {"forever:111": 0, "forever:114": 0, "forever:117": 0,
+                                  "forever:110": 1, "forever:113": 1, "forever:116": 1})
+        self.assertIn("  no longer tracked, so off the website: Normal · Alliance, Normal · Horde, Normal · Blackwater",
+                      lines)
+        for table in ("current", "ladder", "auctions"):  # its listings are gone...
+            self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE source_id = ?", (normal,)).fetchone()[0], 0)
+        self.assertGreater(self.conn.execute("SELECT COUNT(*) FROM stats WHERE source_id = ?", (normal,)).fetchone()[0], 0)
+        site = web.Api(self.settings)  # ...and the website lists the houses tracked now
+        self.assertEqual([s["key"] for s in site.handle("status", {})["sources"]], ["forever:110", "forever:113", "forever:116"])
+
+        self.settings.rulesets = ["normal"]  # back again: downloaded afresh, not skipped as unchanged
+        again = collect.collect_all(self.conn, self.api, self.settings, log=quiet)
+        self.assertTrue(again["forever:111"].startswith("3 auctions"), again)
+        self.assertEqual(self.conn.execute("SELECT active FROM sources WHERE id = ?", (normal,)).fetchone()[0], 1)
 
     def test_house_filter(self):
         self.settings.houses = ["horde"]
