@@ -463,7 +463,7 @@ function howItWorks(d) {
     <p><b>Gap</b> is for items too new to have a regular price (that takes ${d.min_samples} hourly snapshots): the cheapest listing is at least ${Math.round(d.gap * 100)}% below where the rest of the current listings sit.</p>
     <p><b>Sales (7 d)</b>, units sold per day and their average price, are estimates: an auction that's gone at the next hourly snapshot (or a stack with fewer units) counts as sold, unless it could have run out or a cheaper one was still there, which means it was cancelled. Blizzard's data doesn't say what sold, so a cancel at the bottom of the list still counts.</p>
     <p><b>"10 d of data"</b> under a regular price is how many hourly snapshots the item was listed in over the last 14 days: the more, the firmer the price.</p>
-    <p><b>Est. profit</b> is (resale price − auction house cut − deal price) for the cheapest units under the deal cutoff, but no more of them than sold over the last week: units nobody buys aren't profit. The resale price is the average sale price when at least 5 sold over the last 7 days, else the regular price. Snapshots are about an hour old, so a deal may already be gone.</p>
+    <p><b>Est. profit</b> is (resale price − auction house cut − deal price) for the cheapest units under the deal cutoff, but no more of them than sold over the last week: units nobody buys aren't profit. The resale price is the average sale price when at least 5 sold over the last 7 days; with fewer sales, the regular price or what they sold for, whichever is lower. Snapshots are about an hour old, so a deal may already be gone.</p>
   </div></details>`;
 }
 

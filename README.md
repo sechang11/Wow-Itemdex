@@ -247,7 +247,8 @@ per unit: commodities report a unit price, and item auctions are buyout ÷ stack
 - **Est. profit** = (resale price − AH cut − deal price) for the cheapest units under the deal
   cutoff, but no more of them than sold over the last week: units nobody buys aren't profit, and
   an item not seen selling earns nothing. The resale price is the average sale price when at least
-  5 sold over the last 7 days, else the regular price. The addon's shopping list stops at the same
+  5 sold over the last 7 days; with fewer sales, the regular price or what they sold for,
+  whichever is lower; with none, the regular price. The addon's shopping list stops at the same
   number of units.
 - **Long-term average** (item pages only; deals don't use it) = an average of each day's median
   market price since tracking began, in which recent days count more: a day counts half as much

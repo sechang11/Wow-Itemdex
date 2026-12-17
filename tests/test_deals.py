@@ -108,6 +108,17 @@ class DealMathTests(unittest.TestCase):
         resale = 50_000 * (1 - 0.05)  # the average sale price, less the auction house's 5%
         self.assertEqual(deal["profit"], round((resale - 10_000) * 24 * 7))
 
+    def test_a_few_sales_cap_the_resale_price(self):
+        # four sellers at 10g (a market), two cheap ones bought at 6g during the day, then one at 7g
+        def listings(h):
+            market = [auction(100 + n, ORE, 100_000) for n in range(4)]
+            bought = [auction(300 + h, ORE, 60_000)] if h in (3, 7) else []
+            return market + bought + ([auction(900, ORE, 70_000)] if h == 12 else [])
+        self.run_hours(13, listings)
+        deal = analyze.find_deals(self.conn, self.settings, sort="profit")[0][0]
+        self.assertEqual((deal["normal"], deal["sold7"], deal["sale_price"]), (100_000, 2, 60_000))
+        self.assertEqual(deal["profit"], 0)  # resold at what it fetched (6g), not 10g: no profit at 7g
+
     def test_the_auction_house_page_agrees_with_the_deals_page(self):
         self.run_hours(13, self.sword_deal)
         cut = self.current(SWORD)["cut"]

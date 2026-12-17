@@ -232,14 +232,20 @@ def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_valu
 
 def _fill_ladder(conn, d: dict) -> None:
     """How many units sit under the deal cutoff, what they cost, and what flipping them could earn:
-    resold at the average sale price when enough sold over the week, else at the regular price,
-    for no more units than sell in a week (resell_qty, the cheapest first). Unknown (None) until
-    sales have been watched for an hour."""
+    resold at the average sale price when enough sold over the week, else at the regular price
+    or what the few sales fetched, whichever is lower, for no more units than sell in a week
+    (resell_qty, the cheapest first). Unknown (None) until sales have been watched for an hour."""
     if d["cut"] is None:
         return
     qty, cost, profit = 0, 0, 0.0
-    sells = d["sale_price"] and (d["sold7"] or 0) >= sales.MIN_SALES
-    resale = (d["sale_price"] if sells else d["normal"]) * (1 - d["ah_cut"])
+    sold, average = d["sold7"] or 0, d["sale_price"]
+    if average and sold >= sales.MIN_SALES:
+        base = average  # what buyers pay
+    elif average:
+        base = min(d["normal"], average)  # a few sales: never count on more than they fetched
+    else:
+        base = d["normal"]
+    resale = base * (1 - d["ah_cut"])
     demand = None if d["sold_day"] is None else round(d["sold_day"] * sales.WINDOW_DAYS)
     left = demand or 0
     for price, q in conn.execute(
