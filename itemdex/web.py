@@ -113,11 +113,23 @@ class Api:
             "region": s.region, "flavor": s.flavor,
             "sources": sources,
             "next_due": collect.next_due(conn),  # when Blizzard's next snapshot should be out
+            "auction_fields": self._auction_fields(conn, {src["key"] for src in sources}),
             "check": self.check.state() if self.check else None,
             "items": {"total": total, "named": named, "icons": icons},
             "defaults": {"sigma": s.deal_sigma, "discount": s.deal_discount, "gap": s.gap_discount,
                          "min_value": s.min_value, "min_samples": s.min_samples, "baseline_days": s.baseline_days},
         }
+
+    @staticmethod
+    def _auction_fields(conn, tracked: set) -> dict:
+        """{"house key:endpoint": its fields} for the houses tracked now, as Blizzard's auction data
+        last had them (collect.note_fields)."""
+        out = {}
+        for key, value in conn.execute("SELECT key, value FROM meta WHERE key LIKE 'fields:%' ORDER BY key"):
+            house, _, kind = key[len("fields:"):].rpartition(":")
+            if house in tracked:
+                out[f"{house}:{kind}"] = value
+        return out
 
     def get_check(self, conn, q):
         """The Check-now button: is a check running, what did the last one find, what's next."""

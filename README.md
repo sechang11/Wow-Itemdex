@@ -393,7 +393,9 @@ would pause the collector.
    Keep "wow", "warcraft" and "blizzard" out of the name (2m).
 5. Put the `https://` address in your Battle.net client's **Service URL**.
 6. Check on it in the service's deploy logs (or with `railway logs`). Lines starting with
-   `collector:` show each round.
+   `collector:` show each round, and the fields Blizzard's auction data has, the first time and
+   whenever they change (also at `/api/status`, under `auction_fields`). Blizzard dropped seller
+   names from this data in 2019; a field that looks like player data gets a warning line.
 
 To ship changes later, push them to GitHub, or run `railway up` again in the itemdex folder. A
 service with a volume is down for a few seconds during each deploy.

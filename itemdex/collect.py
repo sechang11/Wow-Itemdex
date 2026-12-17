@@ -236,7 +236,32 @@ def _http_time(value: str | None) -> int | None:
         return None
 
 
-def collect_source(conn, api, settings, spec: SourceSpec, *, force: bool = False) -> str:
+PLAYER_WORDS = ("owner", "seller", "bidder", "player", "character")  # field names that would mean player data
+
+
+def note_fields(conn, spec: SourceSpec, kind: str, auctions: list, log=print) -> str:
+    """Which fields Blizzard's auction data has (every auction's, the item's in brackets). Logged
+    the first time and whenever they change, and kept for /api/status: a check that the data
+    carries no player names (Blizzard dropped sellers in 2019), and a heads-up when the format
+    changes. Itemdex only ever reads the fields it prices with."""
+    top: set = set()
+    inner: set = set()
+    for auction in auctions:
+        top.update(auction)
+        inner.update(auction.get("item") or {})
+    fields = ", ".join(sorted(top - {"item"}) + ([f"item({', '.join(sorted(inner))})"] if inner else []))
+    key = f"fields:{spec.key}:{kind}"
+    if not auctions or db.meta_get(conn, key) == fields:
+        return fields
+    db.meta_set(conn, key, fields)
+    log(f"  {spec.name} {kind}: fields {fields}")
+    players = sorted(f for f in top | inner if any(word in f.lower() for word in PLAYER_WORDS))
+    if players:
+        log(f"  {spec.name} {kind}: these look like player data (not stored): {', '.join(players)}")
+    return fields
+
+
+def collect_source(conn, api, settings, spec: SourceSpec, *, force: bool = False, log=print) -> str:
     src = db.upsert_source(conn, spec.key, spec.name, spec.kind, spec.realm_id, spec.house_id,
                            spec.ruleset, spec.faction)
     since = None if force else src["last_modified"]
@@ -254,11 +279,14 @@ def collect_source(conn, api, settings, spec: SourceSpec, *, force: bool = False
     if not force and src["last_taken_at"] and taken_at <= src["last_taken_at"]:
         return "no new snapshot yet"
     auctions = list((resp.data or {}).get("auctions") or [])  # empty houses have no "auctions" at all
+    note_fields(conn, spec, "auctions", auctions, log)
     if spec.commodities_path:
         try:
-            auctions += (api.dynamic(spec.commodities_path, timeout=300, localized=False).data or {}).get("auctions") or []
+            commodities = (api.dynamic(spec.commodities_path, timeout=300, localized=False).data or {}).get("auctions") or []
         except NotFound:
-            pass  # empty houses 404 here
+            commodities = []  # empty houses 404 here
+        note_fields(conn, spec, "commodities", commodities, log)
+        auctions += commodities
     priced, flagged = ingest(conn, src["id"], auctions, taken_at, settings, last_modified=last_modified)
     return (f"{len(auctions):,} auctions, {priced:,} items priced, {flagged} flagged "
             f"({time.monotonic() - started:.0f}s)")
@@ -323,7 +351,7 @@ def check_auctions(conn, api, settings, *, force: bool = False, log=print) -> di
         report = {}
         for spec in specs:
             try:
-                report[spec.key] = collect_source(conn, api, settings, spec, force=force)
+                report[spec.key] = collect_source(conn, api, settings, spec, force=force, log=log)
             except ApiError as e:
                 report[spec.key] = f"failed: {e}"
             log(f"  {spec.name}: {report[spec.key]}")

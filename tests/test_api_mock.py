@@ -208,6 +208,24 @@ class ForeverTest(FakeApiCase):
         second = collect.collect_all(self.conn, self.api, self.settings, log=quiet)
         self.assertTrue(all(v.startswith("no new snapshot") for v in second.values()), second)
 
+    def test_logs_the_fields_blizzard_sends(self):
+        lines = []
+        collect.collect_all(self.conn, self.api, self.settings, log=lines.append)
+        self.assertIn("  Normal · Alliance auctions: fields bid, buyout, id, quantity, time_left, "
+                      "item(bonus_lists, context, id, modifiers)", lines)
+        self.assertIn("  Normal · Alliance commodities: fields id, quantity, time_left, unit_price, item(id)", lines)
+        self.assertFalse(any("player data" in line for line in lines))
+        status = web.Api(self.settings).handle("status", {})
+        self.assertEqual(status["auction_fields"]["forever:111:commodities"], "id, quantity, time_left, unit_price, item(id)")
+        again = []
+        collect.collect_all(self.conn, self.api, self.settings, log=again.append)  # nothing new, nothing logged
+        self.assertFalse(any("fields" in line for line in again))
+        spec = collect.SourceSpec("test:1", "Test house", "house", "/x")
+        warned = []
+        collect.note_fields(self.conn, spec, "auctions", [{"id": 1, "item": {"id": 2}, "owner": "Bob", "owner_realm": "X"}],
+                            warned.append)
+        self.assertEqual(warned[-1], "  Test house auctions: these look like player data (not stored): owner, owner_realm")
+
     def test_switching_rulesets_takes_the_old_houses_off_the_site(self):
         quiet = lambda *a: None  # noqa: E731
         collect.collect_all(self.conn, self.api, self.settings, log=quiet)  # Normal's three houses
