@@ -12,8 +12,12 @@ import concurrent.futures as cf
 import email.utils
 import json
 import re
+import statistics
+import threading
 import time
+import traceback
 from collections import defaultdict
+from contextlib import closing
 from dataclasses import dataclass
 
 from . import analyze, db, forever, items, retention, sales, stats
@@ -257,17 +261,105 @@ def collect_source(conn, api, settings, spec: SourceSpec, *, force: bool = False
             f"({time.monotonic() - started:.0f}s)")
 
 
-def collect_all(conn, api, settings, *, force: bool = False, item_budget: float = 120, log=print) -> dict:
-    specs = resolve_sources(conn, api, settings)
-    if not specs:
-        raise SystemExit("Nothing to collect: set WOW_REALMS in .env (and/or WOW_COMMODITIES=1 for retail).")
-    report = {}
-    for spec in specs:
+# One auction check at a time: the background collector and the website's Check-now button
+# both use it, so the two never store the same snapshot side by side.
+CHECK_LOCK = threading.Lock()
+PUBLISH_EVERY = 3600  # Blizzard publishes a snapshot about once an hour, on the same minute each hour
+
+
+def is_new(result: str) -> bool:
+    """Whether a house's line in a check's report means a new snapshot was stored."""
+    return not result.startswith(("no new", "failed"))
+
+
+def publish_interval(conn) -> int:
+    """The usual seconds between Blizzard's snapshots, from the last day of them."""
+    gaps = []
+    for (source_id,) in conn.execute("SELECT id FROM sources").fetchall():
+        times = [r[0] for r in conn.execute(
+            "SELECT taken_at FROM snapshots WHERE source_id = ? ORDER BY taken_at DESC LIMIT 25", (source_id,))]
+        gaps += [newer - older for newer, older in zip(times, times[1:])]
+    if not gaps:
+        return PUBLISH_EVERY
+    return max(300, min(int(statistics.median(gaps)), 3 * PUBLISH_EVERY))  # gaps from downtime aside
+
+
+def next_due(conn) -> int | None:
+    """When Blizzard's next snapshot should be out: the newest one plus the usual gap."""
+    newest = conn.execute("SELECT MAX(last_taken_at) FROM sources").fetchone()[0]
+    return newest + publish_interval(conn) if newest else None
+
+
+def check_auctions(conn, api, settings, *, force: bool = False, log=print) -> dict:
+    """Ask Blizzard for every house's newest snapshot and store the ones not stored yet.
+    Returns {source key: what happened}."""
+    with CHECK_LOCK:
+        specs = resolve_sources(conn, api, settings)
+        if not specs:
+            raise SystemExit("Nothing to collect: set WOW_REALMS in .env (and/or WOW_COMMODITIES=1 for retail).")
+        report = {}
+        for spec in specs:
+            try:
+                report[spec.key] = collect_source(conn, api, settings, spec, force=force)
+            except ApiError as e:
+                report[spec.key] = f"failed: {e}"
+            log(f"  {spec.name}: {report[spec.key]}")
+        return report
+
+
+class CheckNow:
+    """The website's Check-now button: one auction check right away, instead of at the background
+    collector's next round. When nothing changed it costs one request per house (If-Modified-Since).
+    One runs at a time, and however often people click, Blizzard is asked at most once a minute:
+    a click within the minute gets the last answer."""
+
+    COOLDOWN = 60  # seconds from the end of one check to the start of the next
+
+    def __init__(self, settings, make_api, *, item_budget: float = 20, log=print):
+        self.settings, self.make_api, self.item_budget, self.log = settings, make_api, item_budget, log
+        self._lock = threading.Lock()
+        self._state = {"running": False, "started_at": None, "finished_at": None,
+                       "new": False, "failed": [], "error": None}
+
+    def state(self) -> dict:
+        with self._lock:
+            return {**self._state, "failed": list(self._state["failed"])}
+
+    def start(self) -> bool:
+        """Start a check in the background, unless one is running or the last one ended under a
+        minute ago. True if it started."""
+        with self._lock:
+            ended = self._state["finished_at"]
+            if self._state["running"] or (ended and time.time() - ended < self.COOLDOWN):
+                return False
+            self._state = {"running": True, "started_at": int(time.time()), "finished_at": None,
+                           "new": False, "failed": [], "error": None}
+        threading.Thread(target=self._run, name="check-now", daemon=True).start()
+        return True
+
+    def _run(self) -> None:
+        new, failed, error = False, [], None
+        log = lambda message: self.log(f"check now: {message.strip()}")  # noqa: E731
         try:
-            report[spec.key] = collect_source(conn, api, settings, spec, force=force)
-        except ApiError as e:
-            report[spec.key] = f"failed: {e}"
-        log(f"  {spec.name}: {report[spec.key]}")
+            api = self.make_api(self.settings)
+            with closing(db.connect(self.settings.db_path)) as conn:
+                report = check_auctions(conn, api, self.settings, log=log)
+                names = dict(conn.execute("SELECT key, name FROM sources").fetchall())
+                new = any(is_new(result) for result in report.values())
+                failed = [names.get(key, key) for key, result in report.items() if result.startswith("failed")]
+                if new:  # names and icons for items listed for the first time
+                    items.sync_listed(conn, api, self.settings, budget=self.item_budget, log=log)
+        except (ApiError, SystemExit) as e:
+            error = str(e)
+        except Exception:  # noqa: BLE001 - say so on the page and in the log; the site stays up
+            self.log(traceback.format_exc().rstrip())
+            error = "unexpected error (details in the server log)"
+        with self._lock:
+            self._state.update(running=False, finished_at=int(time.time()), new=new, failed=failed, error=error)
+
+
+def collect_all(conn, api, settings, *, force: bool = False, item_budget: float = 120, log=print) -> dict:
+    report = check_auctions(conn, api, settings, force=force, log=log)
     items.sync_listed(conn, api, settings, budget=item_budget, log=log)
     items.fill_tooltips(conn, api, settings, budget=item_budget, log=log)
     items.refresh_stale(conn, api, settings, budget=item_budget, log=log)

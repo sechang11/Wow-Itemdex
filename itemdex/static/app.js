@@ -11,16 +11,18 @@ let renderSeq = 0;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-async function api(path, params = {}) {
+async function api(path, params = {}, init = undefined) {
   const url = new URL(`/api/${path}`, location.origin);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
   }
-  const res = await fetch(url);
+  const res = await fetch(url, init);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
   return body;
 }
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 function debounce(fn, ms) {
   let timer;
@@ -82,6 +84,9 @@ function ago(ts) {
   if (s < 172800) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
 }
+
+// Time of day in the viewer's own format and zone, e.g. "7:32 PM".
+const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function fmtTime(t, withTime = true) {
   const opts = withTime ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric', year: 'numeric' };
@@ -220,6 +225,8 @@ async function render() {
   document.title = 'Itemdex · Auction house tracker';
   window.scrollTo({ top: 0 });
   try {
+    live.shown = newestOf(await getStatus());
+    if (stale(seq)) return;
     if (view === 'ah') await renderAH(params, seq);
     else if (view === 'deals' || view === 'spikes') await renderDeals(params, view === 'spikes' ? 'high' : 'low', seq);
     else if (view === 'dex') await renderDex(params, seq);
@@ -241,17 +248,102 @@ async function getClasses() {
   return cache.classes;
 }
 
+// ------------------------------------------------------------------------------ freshness & Check now
+
+// live.shown: the newest snapshot when the page on screen was drawn. checking: a Check now is under way.
+// offered: the snapshot last announced as "in", so it's offered once.
+const live = { shown: 0, checking: false, offered: 0, noticeTimer: null };
+const newestOf = (s) => Math.max(0, ...s.sources.map((x) => x.last_taken_at || 0));
+
+// "~7:32 PM", or "due now" once that's under a minute away or past.
+const dueText = (due, now) => (due - now > 60 ? `~${clock(due)}` : 'due now');
+
 async function refreshStatus() {
   try {
     const s = await getStatus(true);
-    const newest = Math.max(0, ...s.sources.map((x) => x.last_taken_at || 0));
+    const newest = newestOf(s);
+    if (!live.shown) live.shown = newest;
     const houses = `${s.sources.length} auction ${s.sources.length === 1 ? 'house' : 'houses'}`;
+    const due = s.check && s.next_due ? ` · next ${dueText(s.next_due, s.now)}` : '';
+    const title = newest && s.check && s.next_due
+      ? `${houses}. Blizzard's snapshot from ${clock(newest)}; Blizzard publishes a new one about every hour, the next around ${clock(s.next_due)}.`
+      : houses;
     $('#status').innerHTML = `${s.demo ? '<span class="badge" title="Made-up prices for trying out the UI">DEMO</span>' : ''}`
-      + `<span class="hide-md">${esc(s.region.toUpperCase())} · ${houses} · snapshot ${esc(ago(newest))}</span>`;
+      + `<span class="hide-md" title="${esc(title)}">${esc(s.region.toUpperCase())} · snapshot ${esc(ago(newest))}${esc(due)}</span>`;
+    $('#check-now').hidden = !s.check;
     if (s.demo) $('#data-note').textContent = 'Demo: made-up prices for real Classic items (details from Wowhead, icons from Blizzard).';
+    if (newest > live.shown && newest > live.offered && !live.checking) {
+      live.offered = newest;
+      notice(`Blizzard's ${esc(clock(newest))} snapshot is in.`, { action: 'Show it', onAction: render, hold: 0 });
+    }
   } catch {
     $('#status').textContent = 'server offline';
   }
+}
+
+function hideNotice() {
+  clearTimeout(live.noticeTimer);
+  $('#notice').hidden = true;
+}
+
+// A message under the top bar. hold: ms before it goes by itself (0 = stays until closed).
+function notice(html, { action = '', onAction = null, error = false, hold = 12_000 } = {}) {
+  const box = $('#notice');
+  clearTimeout(live.noticeTimer);
+  box.classList.toggle('error', error);
+  box.innerHTML = `<span class="notice-text">${html}</span>`
+    + `${action ? `<button type="button" class="primary" data-act>${esc(action)}</button>` : ''}`
+    + '<button type="button" class="ghost notice-close" aria-label="Dismiss" data-close>×</button>';
+  box.hidden = false;
+  if (action) box.querySelector('[data-act]').addEventListener('click', () => { hideNotice(); onAction(); });
+  box.querySelector('[data-close]').addEventListener('click', hideNotice);
+  if (hold) live.noticeTimer = setTimeout(hideNotice, hold);
+}
+
+// Check now: ask the server to check Blizzard for a newer snapshot, wait for the answer, and
+// redraw the page if there's newer data than it shows (from this check or the collector's).
+async function checkNow() {
+  if (live.checking) return;
+  const button = $('#check-now');
+  live.checking = true;
+  button.disabled = true;
+  button.textContent = 'Checking…';
+  notice('Asking Blizzard for a newer snapshot…', { hold: 0 });
+  try {
+    let st = await api('check', {}, { method: 'POST' });
+    for (const until = Date.now() + 5 * 60_000; st.running && Date.now() < until;) {
+      await sleep(1500);
+      st = await api('check');
+    }
+    showCheck(st);
+  } catch (err) {
+    notice(`Couldn't check: ${esc(err.message)}`, { error: true });
+  } finally {
+    live.checking = false;
+    button.disabled = false;
+    button.textContent = 'Check now';
+    refreshStatus();
+  }
+}
+
+function showCheck(st) {
+  if (st.running) return notice('Still storing the new snapshot. It will show up in a minute or two.');
+  if (st.error) return notice(`Couldn't reach Blizzard: ${esc(st.error)}`, { error: true });
+  const failed = st.failed.length ? ` Couldn't check ${esc(st.failed.join(', '))}: try again in a minute.` : '';
+  if (!st.newest) return notice(`Blizzard has no snapshot of these auction houses yet.${failed}`);
+  if (st.newest > live.shown) {
+    live.offered = st.newest;
+    notice(`Loaded Blizzard's ${esc(clock(st.newest))} snapshot.${failed}`, { error: !!failed });
+    cache.status = null;
+    render();
+    return undefined;
+  }
+  const minutes = Math.round((st.next_due - st.now) / 60);
+  const next = st.next_due && minutes >= 1
+    ? `The next one is due around ${esc(clock(st.next_due))}, in ${minutes} min.`
+    : 'The next one is due any minute now: try again shortly.';
+  return notice(`You have Blizzard's newest snapshot, from ${esc(clock(st.newest))}. Blizzard publishes one an hour. ${next}${failed}`,
+    { error: !!failed, hold: 20_000 });
 }
 
 // ------------------------------------------------------------------------------ deals & spikes
@@ -1491,6 +1583,7 @@ $('#search').addEventListener('submit', (e) => {
   location.hash = hashFor('dex', { q: $('#search-input').value.trim() });
 });
 window.addEventListener('hashchange', render);
+$('#check-now').addEventListener('click', checkNow);
 window.addEventListener('resize', debounce(() => {
   const el = $('#chart');
   if (el && el._history) drawChart(el, el._history);

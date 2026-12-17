@@ -91,8 +91,8 @@ log out, and only for your own faction's house.
    ```powershell
    python dex.py serve --open
    ```
-8. Leave a collector running so history builds up. It checks every 10 minutes and ingests each
-   new hourly snapshot:
+8. Leave a collector running so history builds up. It checks every 10 minutes, and a minute after
+   Blizzard's next hourly snapshot is due, and ingests each new one:
    ```powershell
    python dex.py watch
    ```
@@ -133,6 +133,13 @@ python dex.py serve --demo --open
   [in-game addon](#in-game-addon). It isn't in the menu: open `/#/addon`.
 - **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the
   long-term average price, estimated sales, the cheapest listings, and deal history.
+- **Check now:** the top bar shows how old the snapshot is and when Blizzard's next one is due
+  ("snapshot 8m ago · next ~7:32 PM"). *Check now* asks Blizzard right away instead of waiting for
+  the collector, and redraws the page if there's a newer snapshot; otherwise it says when the next
+  is due. Blizzard publishes once an hour (on WoW: Forever, at the same minute every hour), so it
+  can't fetch anything sooner than that. It asks at most once a minute, however many people click,
+  and a page left open offers to show a new snapshot when the collector brings one in. The button
+  only appears when the site collects (not in the demo).
 - **Tooltips:** hover an item anywhere for its in-game tooltip: armor, stats, equip effects,
   requirements, sell price. A random suffix adds the stats it gives ("Random bonus: Agility,
   Strength"); its amounts depend on the item and aren't in Blizzard's data. Items whose details
@@ -276,7 +283,7 @@ What Itemdex does for you:
 | 2(r) Keep API data no longer than 30 days | Deletes price history, estimated sales, the deal log and listings at 29 days. Re-fetches item and pet details (tooltips included) after 25 days and clears any it couldn't. Recalculates long-term averages daily and deletes any not recalculated for 29 days. Runs after every collect, before `deals`, and hourly while the site is running. |
 | 2(o) Post a privacy policy | The site has one at `/privacy`, linked in the footer. |
 | 2(m) Name Blizzard as the source, don't imply endorsement, no Blizzard trademarks in your app's name | The website and HTML reports carry a source and not-affiliated note. The app is called Itemdex. |
-| 2(q) At most 36,000 requests an hour | The client caps itself at 34,000 an hour and 50 a second. Normal use is a few dozen an hour, plus lookups for newly listed items and their tooltips (at most 2 minutes' worth of each per hour). |
+| 2(q) At most 36,000 requests an hour | The client caps itself at 34,000 an hour and 50 a second. Normal use is a few dozen an hour, plus lookups for newly listed items and their tooltips (at most 2 minutes' worth of each per hour). *Check now* adds at most 3 a minute (one per house). |
 | 2(l) Keep your API key confidential | Keys live only in `.env`, which `.gitignore` keeps out of git. |
 
 What's on you:
@@ -316,8 +323,10 @@ registered, and websites count as apps (section 2). Before it goes live:
 - **Keep the secret on the server:** in Railway's variables, or in `.env` on your own server,
   readable only by you. Visitors' browsers never see it.
 
-Visitors never call Blizzard's API: the site only reads the database, so more visitors don't mean
-more API requests. The site is read-only, sets no cookies and keeps no record of visits.
+Visitors don't call Blizzard's API: the site reads the database, so more visitors don't mean more
+API requests. The one exception is *Check now*, which asks the server to check for a new snapshot
+at once: one request per house, at most once a minute however many people click, and nothing is
+downloaded when nothing changed. The site sets no cookies and keeps no record of visits.
 
 `python dex.py serve --collect` runs the collector and the website in one process, sharing one
 database file. That's how a host runs it.
@@ -386,7 +395,9 @@ From a PC at home, a tunnel such as Cloudflare Tunnel does the same job without 
 
 ## Limits and caveats
 
-- **Snapshots are hourly**, so a cheap listing may be gone by the time you log in.
+- **Snapshots are hourly**, so a cheap listing may be gone by the time you log in. An auction you
+  just posted shows up with Blizzard's next snapshot, not before: *Check now* can't fetch one
+  Blizzard hasn't published.
 - **Sales are estimates.** Blizzard's data doesn't say what sold; see
   [Estimated sales](#estimated-sales) for how they're inferred and where that goes wrong.
 - If an endpoint answers differently from what's expected, `collect` reports it per house and
@@ -407,7 +418,8 @@ python -m unittest discover -s tests
 dex.py               launcher (python dex.py <command>)
 itemdex/forever.py   WoW: Forever rulesets and auction houses
 itemdex/api.py       Battle.net client: OAuth, rate limiting, retries, If-Modified-Since
-itemdex/collect.py   fetch snapshots, group auctions into variants, store stats and auctions
+itemdex/collect.py   fetch snapshots, group auctions into variants, store stats and auctions;
+                     when the next snapshot is due; the site's Check now
 itemdex/stats.py     price math: market price, robust baseline, deviations
 itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
 itemdex/sales.py     estimated sales: what changed between two snapshots

@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, db, retention, stats, suffixes
+from . import addon, analyze, collect, db, retention, stats, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -87,9 +87,10 @@ def _choice(q: dict, key: str, options: tuple, default: str) -> str:
 
 
 class Api:
-    def __init__(self, settings):
+    def __init__(self, settings, check=None):
         self.settings = settings
         self.db_path = Path(settings.db_path)
+        self.check = check  # collect.CheckNow when this process collects, else None (no Check-now button)
         db.connect(self.db_path).close()  # create the schema once
 
     def handle(self, route: str, q: dict):
@@ -114,10 +115,28 @@ class Api:
             "demo": db.meta_get(conn, "demo") == "1",
             "region": s.region, "flavor": s.flavor,
             "sources": sources,
+            "next_due": collect.next_due(conn),  # when Blizzard's next snapshot should be out
+            "check": self.check.state() if self.check else None,
             "items": {"total": total, "named": named, "icons": icons},
             "defaults": {"sigma": s.deal_sigma, "discount": s.deal_discount, "gap": s.gap_discount,
                          "min_value": s.min_value, "min_samples": s.min_samples, "baseline_days": s.baseline_days},
         }
+
+    def get_check(self, conn, q):
+        """The Check-now button: is a check running, what did the last one find, what's next."""
+        if self.check is None:
+            raise Missing("this site isn't collecting auction data, so there's nothing to check")
+        newest = conn.execute("SELECT MAX(last_taken_at) FROM sources").fetchone()[0]
+        return {**self.check.state(), "now": int(time.time()), "newest": newest, "next_due": collect.next_due(conn)}
+
+    def check_now(self) -> dict:
+        """Start a check for new snapshots (POST /api/check). A click within a minute of the last
+        check gets that check's answer instead: started is False."""
+        if self.check is None:
+            raise Missing("this site isn't collecting auction data, so there's nothing to check")
+        started = self.check.start()
+        with closing(db.connect(self.db_path, init=False)) as conn:
+            return {**self.get_check(conn, {}), "started": started}
 
     def get_classes(self, conn, q):
         return [dict(r) for r in conn.execute(
@@ -704,8 +723,18 @@ def make_handler(api: Api):
                 self.wfile.write(body)
 
         def do_POST(self):
-            """The one thing the site makes on request: the addon's data file for a shopping list."""
-            if urlsplit(self.path).path != "/api/addon/data":
+            """What the site does on request: check Blizzard for a new snapshot now, and make the
+            addon's data file for a shopping list."""
+            path = urlsplit(self.path).path
+            if path == "/api/check":
+                try:
+                    return self._json(200, api.check_now())
+                except Missing as e:
+                    return self._json(404, {"error": str(e)})
+                except Exception:  # noqa: BLE001 - report, don't kill the server
+                    traceback.print_exc()
+                    return self._json(500, {"error": "internal error (details in the server console)"})
+            if path != "/api/addon/data":
                 return self._json(404, {"error": "not found"})
             length = int(self.headers.get("Content-Length") or 0)
             if not 0 < length <= MAX_POST:
@@ -773,8 +802,9 @@ def _enforce_retention(db_path: Path, settings) -> None:
         time.sleep(600)
 
 
-def serve(settings, *, host: str = "127.0.0.1", port: int = 8787, open_browser: bool = False) -> None:
-    api = Api(settings)
+def serve(settings, *, host: str = "127.0.0.1", port: int = 8787, open_browser: bool = False,
+          check=None) -> None:
+    api = Api(settings, check=check)
     threading.Thread(target=_enforce_retention, args=(api.db_path, settings), daemon=True).start()
     httpd = ThreadingHTTPServer((host, port), make_handler(api))
     httpd.daemon_threads = True

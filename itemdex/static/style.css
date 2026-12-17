@@ -48,9 +48,20 @@ code { background: var(--surface-2); border: 1px solid var(--line); border-radiu
 .nav a { text-decoration: none; color: var(--text-2); padding: 6px 12px; border-radius: 6px; font-weight: 500; white-space: nowrap; }
 .nav a:hover { color: var(--text); background: var(--hover); }
 .nav a.active { color: var(--text); background: var(--surface-2); }
-.search { margin-left: auto; }
-.search input { width: 230px; }
-.status { color: var(--text-2); font-size: 12.5px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+.search { margin-left: auto; flex: 0 1 230px; min-width: 130px; }  /* gives way first when the bar is tight */
+.search input { width: 100%; }
+.status { color: var(--text-2); font-size: 12.5px; white-space: nowrap; display: flex; align-items: center; gap: 10px; }
+.status-text { display: flex; align-items: center; gap: 8px; }
+button.check-now { padding: 3px 10px; font-size: 12.5px; white-space: nowrap; }
+/* what Check now found, or that a new snapshot is in: under the top bar, top right */
+.notice { position: fixed; top: 64px; right: 24px; z-index: 30; max-width: 440px; display: flex; align-items: center;
+  gap: 10px; padding: 10px 8px 10px 14px; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); font-size: 13.5px; }
+.notice[hidden] { display: none; }
+.notice.error { border-color: var(--serious); }
+.notice-text { flex: 1; }
+.notice button { flex: none; padding: 4px 10px; font-size: 13px; }
+.notice button.notice-close { padding: 0 8px; font-size: 18px; line-height: 1.2; }
 .badge { color: var(--accent); background: rgba(240, 197, 82, 0.12); border: 1px solid rgba(240, 197, 82, 0.35); border-radius: 999px; padding: 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; }
 
 .page { width: 100%; max-width: 1240px; margin: 0 auto; padding: 28px 24px 48px; flex: 1; outline: none; }
@@ -252,14 +263,14 @@ table.compact th, table.compact td { padding: 5px 10px; font-size: 13px; }
 table.compact td .pill + .pill { margin-left: 4px; }
 @media (max-width: 1100px) {
   /* categories become wrapping chips above the results so the table keeps the full width */
-  .ah { grid-template-columns: 1fr; }
+  .ah { grid-template-columns: minmax(0, 1fr); }  /* the table scrolls sideways, the page doesn't */
   .ah-side { position: static; max-height: none; overflow: visible; display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; }
   .cat { width: auto; border: 1px solid var(--line); border-radius: 999px; padding: 3px 11px; gap: 6px; font-size: 13px; }
   .cat.sub { padding-left: 11px; border-style: dashed; }
   .cat.unknown { margin-top: 0; border-top: 1px solid var(--line); }
   .cat[aria-current="true"] { box-shadow: none; border-color: var(--accent); }
   .hide-md { display: none; }
-  .search input { width: 180px; }
+  .search { flex-basis: 180px; }
   .listings { padding-left: 16px; }
 }
 
@@ -273,6 +284,7 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
   .topbar-inner { flex-wrap: wrap; gap: 10px 16px; padding: 10px 16px; }
   .search { margin-left: 0; flex: 1 1 100%; order: 3; }
   .search input { width: 100%; }
+  .notice { top: auto; bottom: 16px; left: 16px; right: 16px; max-width: none; }  /* the top bar wraps here */
   .page { padding: 20px 16px 40px; }
   .hide-sm { display: none; }
 }

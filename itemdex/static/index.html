@@ -20,9 +20,13 @@
     <form class="search" id="search" role="search">
       <input id="search-input" type="search" placeholder="Search items" aria-label="Search items" autocomplete="off">
     </form>
-    <div class="status" id="status" aria-live="polite"></div>
+    <div class="status">
+      <span class="status-text" id="status"></span>
+      <button type="button" class="check-now" id="check-now" title="Ask Blizzard for a newer auction house snapshot now" hidden>Check now</button>
+    </div>
   </div>
 </header>
+<div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
 <main id="app" class="page" tabindex="-1"></main>
 <footer class="foot"><span id="data-note">Auction and item data from the Blizzard Developer API, provided as is and refreshed or deleted within 30 days.</span>
   Itemdex is a fan project, not affiliated with or endorsed by Blizzard Entertainment.

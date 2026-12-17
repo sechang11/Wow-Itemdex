@@ -19,6 +19,21 @@ def _api(s: Settings) -> BlizzardAPI:
     return BlizzardAPI.from_settings(s)
 
 
+def shared_api(make_api=None):
+    """A maker that builds one Battle.net client and then keeps handing out that one, so the
+    collector and the site's Check-now button share its token and its rate limit. If building it
+    fails (no keys yet), the next call tries again."""
+    make_api = make_api or _api
+    lock, made = threading.Lock(), []
+
+    def make(s: Settings) -> BlizzardAPI:
+        with lock:
+            if not made:
+                made.append(make_api(s))
+            return made[0]
+    return make
+
+
 def _counts(conn) -> str:
     total, named, icons = conn.execute(
         "SELECT COUNT(*), COUNT(name), COALESCE(SUM(icon IS NOT NULL AND icon != ''), 0) FROM items").fetchone()
@@ -115,10 +130,27 @@ def cmd_collect(args, s: Settings) -> None:
         print(report.text_table(deals, total))
 
 
+CHASE_MINUTES = 10  # a snapshot that's late gets looked for every minute, this long
+
+
+def next_round_in(every: float, due: int | None, now: float) -> float:
+    """Seconds until the collector's next round: `every` minutes, or sooner so that a round lands
+    a minute after Blizzard's next snapshot is due. If it's late, one each minute for a while."""
+    wait = every * 60
+    if due:
+        until = due + 60 - now
+        if until > 0:
+            wait = min(wait, until)
+        elif until > -CHASE_MINUTES * 60:
+            wait = min(wait, 60)
+    return wait
+
+
 def run_collector(s: Settings, *, every: float, item_budget: float, top: int = 0, log=print,
                   stop: threading.Event | None = None, rounds: int | None = None, make_api=None) -> None:
-    """Collect, wait `every` minutes, repeat. A round that fails is logged and retried next time.
-    `stop` and `rounds` end it early (for tests); `make_api` replaces the real Battle.net client."""
+    """Collect, wait up to `every` minutes (less when Blizzard's next snapshot is due sooner), repeat.
+    A round that fails is logged and retried next time. `stop` and `rounds` end it early (for tests);
+    `make_api` replaces the real Battle.net client."""
     stop = stop or threading.Event()
     api = (make_api or _api)(s)
     conn = db.connect(s.db_path)
@@ -128,8 +160,7 @@ def run_collector(s: Settings, *, every: float, item_budget: float, top: int = 0
             log(f"[{time.strftime('%H:%M')}] checking...")
             try:
                 results = collect.collect_all(conn, api, s, item_budget=item_budget, log=log)
-                fresh = any(not (v.startswith("no new") or v.startswith("failed")) for v in results.values())
-                if fresh and top:
+                if top and any(collect.is_new(v) for v in results.values()):
                     deals, total = analyze.find_deals(conn, s, limit=top)
                     log(report.text_table(deals, total))
             except ApiError as e:
@@ -140,7 +171,7 @@ def run_collector(s: Settings, *, every: float, item_budget: float, top: int = 0
             done += 1
             if rounds is not None and done >= rounds:
                 break
-            stop.wait(every * 60)
+            stop.wait(next_round_in(every, collect.next_due(conn), time.time()))
     finally:
         conn.close()
 
@@ -252,13 +283,16 @@ def cmd_serve(args, s: Settings) -> None:
             cmd_demo(argparse.Namespace(days=10), s)
         elif not args.collect:
             raise SystemExit("No data yet. Run `python dex.py collect` first, or try `python dex.py serve --demo`.")
+    check = None  # the site's Check-now button: only when this process collects
     if args.collect:
         if os.environ.get("RAILWAY_ENVIRONMENT_NAME") and not os.environ.get("RAILWAY_VOLUME_MOUNT_PATH") \
                 and not os.environ.get("ITEMDEX_DB"):
             print("WARNING: this service has no volume, so the database is lost on every deploy. "
                   "Add one (README: Hosting on Railway).", flush=True)
-        collect_in_background(s, every=args.every, item_budget=args.item_budget)
-    web.serve(s, host=args.host, port=serve_port(args), open_browser=args.open)
+        make_api = shared_api()
+        collect_in_background(s, every=args.every, item_budget=args.item_budget, make_api=make_api)
+        check = collect.CheckNow(s, make_api, log=lambda message: print(message, flush=True))
+    web.serve(s, host=args.host, port=serve_port(args), open_browser=args.open, check=check)
 
 
 def cmd_suffixes(args, s: Settings) -> None:
@@ -304,7 +338,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_collect)
 
     p = sub.add_parser("watch", parents=[common], help="keep collecting; check every few minutes")
-    p.add_argument("--every", type=float, default=10, help="minutes between checks (default 10)")
+    p.add_argument("--every", type=float, default=10,
+                   help="minutes between checks (default 10; sooner when Blizzard's next snapshot is due)")
     p.add_argument("--item-budget", type=float, default=300, help="seconds per round for item details")
     p.add_argument("--top", type=int, default=15, help="deals to print after each new snapshot")
     p.set_defaults(func=cmd_watch)
@@ -337,7 +372,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--open", action="store_true", help="open it in your browser")
     p.add_argument("--collect", action="store_true",
                    help="also run the collector in this process, as `watch` does (for hosting, e.g. on Railway)")
-    p.add_argument("--every", type=float, default=10, help="with --collect: minutes between checks (default 10)")
+    p.add_argument("--every", type=float, default=10,
+                   help="with --collect: minutes between checks (default 10; sooner when a snapshot is due)")
     p.add_argument("--item-budget", type=float, default=300,
                    help="with --collect: seconds per round for item details (default 300)")
     p.set_defaults(func=cmd_serve)
