@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS items (
   purchase_price INTEGER,
   stackable INTEGER,
   max_count INTEGER,
+  tooltip TEXT,      -- the in-game tooltip as JSON lines (items.tooltip_lines); '[]' when Blizzard has none
   icon TEXT,
   missing INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER
@@ -168,6 +169,10 @@ CREATE TABLE IF NOT EXISTS current (
   discount REAL,
   gap_ref INTEGER,
   gap REAL,
+  seen INTEGER NOT NULL DEFAULT 0,  -- hourly snapshots it was listed in over the regular-price window
+  sold7 INTEGER,                    -- units sold over the last 7 days (estimated, see sales)
+  sold_day REAL,                    -- the same per day, over the hours actually watched
+  sale_price INTEGER,               -- average price those sold at, per unit
   PRIMARY KEY (source_id, variant_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS current_item ON current(item_id);
@@ -187,6 +192,17 @@ CREATE TABLE IF NOT EXISTS deal_log (
   PRIMARY KEY (source_id, variant_id, taken_at)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS deal_log_time ON deal_log(taken_at);
+
+-- Estimated sales: auctions that were gone, or held fewer units, at the next snapshot (sales.py).
+-- The API doesn't say what sold, so this is an estimate. Deleted before 30 days (retention.py).
+CREATE TABLE IF NOT EXISTS sales (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,  -- the snapshot that showed them gone
+  quantity INTEGER NOT NULL,
+  value INTEGER NOT NULL,     -- what they cost in all, in copper
+  PRIMARY KEY (source_id, variant_id, taken_at)
+) WITHOUT ROWID;
 """
 
 
@@ -210,15 +226,17 @@ def _exp(x):
 
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that newer versions expect to databases made by older ones."""
-    have = {row[1] for row in conn.execute("PRAGMA table_info(sources)")}
-    has_suffix = any(row[1] == "suffix" for row in conn.execute("PRAGMA table_info(variants)"))
+    columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+               for table in ("sources", "variants", "items", "current")}
+    added = [("sources", "ruleset TEXT"), ("sources", "faction TEXT"), ("variants", "suffix TEXT"),
+             ("items", "tooltip TEXT"), ("current", "seen INTEGER NOT NULL DEFAULT 0"), ("current", "sold7 INTEGER"),
+             ("current", "sold_day REAL"), ("current", "sale_price INTEGER")]
     with conn:
-        for column in ("ruleset", "faction"):
-            if column not in have:
-                conn.execute(f"ALTER TABLE sources ADD COLUMN {column} TEXT")
-        if not has_suffix:
+        for table, column in added:
+            if column.split()[0] in columns[table]:
+                continue
             try:
-                conn.execute("ALTER TABLE variants ADD COLUMN suffix TEXT")
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
             except sqlite3.OperationalError as e:  # the collector and the website start together
                 if "duplicate column" not in str(e):
                     raise

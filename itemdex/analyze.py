@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import time
 
-from . import stats, suffixes
+from . import sales, stats, suffixes
 
 AH_CUT = 0.05  # the auction house keeps 5% of a sale...
 NEUTRAL_CUT = 0.15  # ...or 15% at a neutral (Blackwater) house
@@ -24,31 +24,61 @@ def ah_cut(faction: str | None) -> float:
     return NEUTRAL_CUT if faction == "blackwater" else AH_CUT
 
 
-def compute_baselines(conn, source_id: int, start: int, end: int, min_samples: int, wanted: set) -> dict:
-    """Stream one source's hourly market prices (ordered by variant) into robust baselines."""
+def compute_baselines(conn, source_id: int, start: int, end: int, min_samples: int, wanted: set,
+                      seen: dict | None = None) -> dict:
+    """Stream one source's hourly market prices (ordered by variant) into robust baselines.
+    `seen`, if given, gets how many hourly snapshots each wanted variant had in the window."""
     out = {}
     current, prices = None, []
     rows = conn.execute(
         "SELECT variant_id, market FROM stats "
         "WHERE source_id = ? AND taken_at >= ? AND taken_at < ? ORDER BY variant_id",
         (source_id, start, end))
+
+    def close():
+        if current in wanted:
+            if seen is not None:
+                seen[current] = len(prices)
+            if len(prices) >= min_samples:
+                out[current] = stats.robust_baseline(prices)
+
     for vid, market in rows:
         if vid != current:
-            if current in wanted and len(prices) >= min_samples:
-                out[current] = stats.robust_baseline(prices)
+            close()
             current, prices = vid, []
         prices.append(market)
-    if current in wanted and len(prices) >= min_samples:
-        out[current] = stats.robust_baseline(prices)
+    close()
     return out
+
+
+def sales_by_variant(conn, source_id: int, taken_at: int) -> tuple[dict, float]:
+    """({variant_id: (units, copper)} estimated sold over the last week, days of that watched).
+    Watched time is the gaps between snapshots that sales.detect could read: a collector that was
+    down for days doesn't water the rate down."""
+    times = [t for (t,) in conn.execute(
+        "SELECT taken_at FROM snapshots WHERE source_id = ? AND taken_at > ? AND taken_at <= ? ORDER BY taken_at",
+        (source_id, taken_at - sales.WINDOW_DAYS * 86400, taken_at))]
+    if len(times) < 2:
+        return {}, 0.0
+    watched = sum(b - a for a, b in zip(times, times[1:]) if b - a <= sales.MAX_GAP)
+    sold = {vid: (units, value) for vid, units, value in conn.execute(
+        "SELECT variant_id, SUM(quantity), SUM(value) FROM sales WHERE source_id = ? AND taken_at > ? AND taken_at <= ? "
+        "GROUP BY variant_id", (source_id, times[0], taken_at))}
+    return sold, watched / 86400
 
 
 def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settings) -> int:
     """summaries: {variant_id: (item_id, stats.Summary)} for the snapshot just stored."""
     start = taken_at - settings.baseline_days * 86400
-    baselines = compute_baselines(conn, source_id, start, taken_at, settings.min_samples, set(summaries))
+    seen: dict = {}  # earlier hourly snapshots listing each variant; +1 for this one
+    baselines = compute_baselines(conn, source_id, start, taken_at, settings.min_samples, set(summaries), seen)
+    sold, days = sales_by_variant(conn, source_id, taken_at)
     rows, flagged = [], []
     for vid, (item_id, s) in summaries.items():
+        units, value = sold.get(vid, (0, 0))
+        watched = days >= 1 / 24  # sales need two snapshots an hour or more apart
+        sales_cols = (units if watched else None, round(units / days, 2) if watched else None,
+                      round(value / units) if units else None)
         normal = spread = z = discount = None
         samples = 0
         base = baselines.get(vid)
@@ -59,7 +89,7 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
             discount = 1.0 - s.min_price / normal
         gap = 1.0 - s.min_price / s.gap_ref if s.gap_ref else None
         rows.append((source_id, vid, item_id, taken_at, s.min_price, s.market, s.quantity, s.auctions,
-                     normal, spread, samples, z, discount, s.gap_ref, gap))
+                     normal, spread, samples, z, discount, s.gap_ref, gap, seen.get(vid, 0) + 1) + sales_cols)
 
         cut = None
         if (normal is not None and normal >= settings.min_value and z <= -settings.deal_sigma
@@ -72,17 +102,21 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
             flagged.append((source_id, vid, taken_at, s.min_price, normal, s.gap_ref, z, discount, gap, deal_qty))
     with conn:
         conn.execute("DELETE FROM current WHERE source_id = ?", (source_id,))
-        conn.executemany("INSERT INTO current VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        conn.executemany("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, "
+                         "auctions, normal, spread, samples, z, discount, gap_ref, gap, seen, sold7, sold_day, sale_price) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
         conn.executemany("INSERT OR REPLACE INTO deal_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", flagged)
     return len(flagged)
 
 
 def compact(conn, settings, now: int | None = None) -> int:
-    """Roll hourly stats older than the retention window into one row per UTC day.
+    """Roll hourly stats older than the retention window into one row per UTC day, and drop
+    estimated sales older than the week they're averaged over.
     (retention.prune deletes the daily rows and the deal log once they're 29 days old.)"""
     now = int(now or time.time())
     cutoff = ((now - settings.hourly_retention_days * 86400) // 86400) * 86400
     with conn:
+        conn.execute("DELETE FROM sales WHERE taken_at < ?", (now - sales.KEEP_DAYS * 86400,))
         conn.execute("""
             INSERT OR REPLACE INTO daily (source_id, variant_id, day, min_price, market, median, quantity, samples)
             SELECT source_id, variant_id, (taken_at / 86400) * 86400, MIN(min_price),
@@ -150,15 +184,18 @@ def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_valu
         "z": r["z"], "gap": r["gap"], "samples": r["samples"], "quantity": r["quantity"],
         "auctions": r["auctions"], "signal": signal, "taken_at": r["taken_at"], "cut": cut,
         "ah_cut": ah_cut(r["source_faction"]), "deal_qty": None, "deal_cost": None, "profit": None,
+        "seen": r["seen"], "sold7": r["sold7"], "sold_day": r["sold_day"], "sale_price": r["sale_price"],
     }
 
 
 def _fill_ladder(conn, d: dict) -> None:
-    """How many units sit under the deal cutoff, what they cost, and what flipping them could earn."""
+    """How many units sit under the deal cutoff, what they cost, and what flipping them could earn:
+    resold at the average sale price when enough sold over the week, else at the regular price."""
     if d["cut"] is None:
         return
     qty, cost, profit = 0, 0, 0.0
-    resale = d["normal"] * (1 - d["ah_cut"])
+    sells = d["sale_price"] and (d["sold7"] or 0) >= sales.MIN_SALES
+    resale = (d["sale_price"] if sells else d["normal"]) * (1 - d["ah_cut"])
     for price, q in conn.execute(
             "SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? AND price <= ? ORDER BY price",
             (d["source_id"], d["variant_id"], d["cut"])):

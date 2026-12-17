@@ -345,5 +345,1409 @@
   "13782": "of Shadow Protection",
   "13783": "of Nature's Wrath",
   "13784": "of the Knight"
+ },
+ "stats": {
+  "12688": [
+   "Intellect"
+  ],
+  "12689": [
+   "Spirit"
+  ],
+  "12690": [
+   "Stamina"
+  ],
+  "12691": [
+   "Intellect",
+   "Spirit"
+  ],
+  "12718": [
+   "Intellect",
+   "Stamina"
+  ],
+  "12719": [
+   "Spirit",
+   "Stamina"
+  ],
+  "12720": [
+   "Intellect",
+   "Spirit"
+  ],
+  "12721": [
+   "Agility",
+   "Stamina"
+  ],
+  "12722": [
+   "Stamina",
+   "Strength"
+  ],
+  "12723": [
+   "Intellect",
+   "Strength"
+  ],
+  "12724": [
+   "Agility",
+   "Intellect"
+  ],
+  "12725": [
+   "Spirit",
+   "Strength"
+  ],
+  "12726": [
+   "Agility",
+   "Spirit"
+  ],
+  "12727": [
+   "Agility",
+   "Strength"
+  ],
+  "12728": [
+   "Agility"
+  ],
+  "12729": [
+   "Intellect"
+  ],
+  "12730": [
+   "Spirit"
+  ],
+  "12731": [
+   "Stamina"
+  ],
+  "12732": [
+   "Strength"
+  ],
+  "12733": [
+   "Attack Power"
+  ],
+  "12734": [
+   "Spell Power"
+  ],
+  "12735": [
+   "Spell Damage",
+   "Healing"
+  ],
+  "12736": [
+   "Defense"
+  ],
+  "12737": [
+   "Health Regen"
+  ],
+  "12738": [
+   "Mana Regen"
+  ],
+  "12739": [
+   "Agility"
+  ],
+  "12740": [
+   "Arcane Resistance",
+   "Stamina"
+  ],
+  "12741": [
+   "Fire Resistance",
+   "Stamina"
+  ],
+  "12742": [
+   "Frost Resistance",
+   "Stamina"
+  ],
+  "12743": [
+   "Nature Resistance",
+   "Stamina"
+  ],
+  "12744": [
+   "Shadow Resistance",
+   "Stamina"
+  ],
+  "12745": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "12746": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "12747": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "12748": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "12749": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "12750": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "12751": [
+   "Agility",
+   "Attack Power",
+   "Stamina"
+  ],
+  "12752": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "12753": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "12754": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "12755": [
+   "Spell Power",
+   "Stamina",
+   "Strength"
+  ],
+  "12756": [
+   "Arcane Spell Damage"
+  ],
+  "12757": [
+   "Fire Spell Damage"
+  ],
+  "12758": [
+   "Frost Spell Damage"
+  ],
+  "12759": [
+   "Holy Spell Damage"
+  ],
+  "12760": [
+   "Nature Spell Damage"
+  ],
+  "12761": [
+   "Shadow Spell Damage"
+  ],
+  "12905": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "12906": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "12907": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "12908": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "12909": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "12910": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "12911": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "12912": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "12913": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "12914": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "12915": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "12916": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "12917": [
+   "Intellect",
+   "Spell Power"
+  ],
+  "12918": [
+   "Intellect",
+   "Spell Power"
+  ],
+  "12919": [
+   "Intellect",
+   "Spell Damage",
+   "Healing"
+  ],
+  "12920": [
+   "Intellect",
+   "Spell Damage",
+   "Healing"
+  ],
+  "12923": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "12924": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "12925": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "12926": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "12927": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "12928": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "12929": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "12930": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "12931": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "12932": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "12933": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "12934": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "12935": [
+   "Agility",
+   "Attack Power",
+   "Stamina"
+  ],
+  "12936": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "12937": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "12938": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "12939": [
+   "Spell Power",
+   "Stamina",
+   "Strength"
+  ],
+  "12940": [
+   "Agility",
+   "Attack Power",
+   "Stamina"
+  ],
+  "12941": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "12942": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "12943": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "12944": [
+   "Spell Power",
+   "Stamina",
+   "Strength"
+  ],
+  "12945": [
+   "Intellect",
+   "Stamina"
+  ],
+  "12946": [
+   "Spirit",
+   "Stamina"
+  ],
+  "12947": [
+   "Intellect",
+   "Spirit"
+  ],
+  "12948": [
+   "Agility",
+   "Stamina"
+  ],
+  "12949": [
+   "Stamina",
+   "Strength"
+  ],
+  "12950": [
+   "Intellect",
+   "Strength"
+  ],
+  "12951": [
+   "Agility",
+   "Intellect"
+  ],
+  "12952": [
+   "Spirit",
+   "Strength"
+  ],
+  "12953": [
+   "Agility",
+   "Spirit"
+  ],
+  "12954": [
+   "Agility",
+   "Strength"
+  ],
+  "12955": [
+   "Intellect"
+  ],
+  "12956": [
+   "Agility"
+  ],
+  "12957": [
+   "Spirit"
+  ],
+  "12958": [
+   "Stamina"
+  ],
+  "12959": [
+   "Strength"
+  ],
+  "12960": [
+   "Attack Power"
+  ],
+  "12961": [
+   "Spell Power"
+  ],
+  "12962": [
+   "Spell Damage",
+   "Healing"
+  ],
+  "12963": [
+   "Arcane Resistance",
+   "Stamina"
+  ],
+  "12964": [
+   "Fire Resistance",
+   "Stamina"
+  ],
+  "12965": [
+   "Frost Resistance",
+   "Stamina"
+  ],
+  "12966": [
+   "Nature Resistance",
+   "Stamina"
+  ],
+  "12967": [
+   "Shadow Resistance",
+   "Stamina"
+  ],
+  "12968": [
+   "Holy Spell Damage"
+  ],
+  "12969": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "12970": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "12971": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "12972": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "12973": [
+   "Spell Power",
+   "Stamina",
+   "Strength"
+  ],
+  "12974": [
+   "Defense"
+  ],
+  "12975": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "12976": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "12977": [
+   "Arcane Spell Damage"
+  ],
+  "12978": [
+   "Fire Spell Damage"
+  ],
+  "12979": [
+   "Frost Spell Damage"
+  ],
+  "12980": [
+   "Shadow Spell Damage"
+  ],
+  "12981": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "12982": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "12983": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "12984": [
+   "Nature Spell Damage"
+  ],
+  "12985": [
+   "Agility",
+   "Attack Power",
+   "Stamina"
+  ],
+  "12986": [
+   "Frost Resistance"
+  ],
+  "12987": [
+   "Nature Resistance"
+  ],
+  "12988": [
+   "Shadow Resistance"
+  ],
+  "12989": [
+   "Fire Resistance"
+  ],
+  "12992": [
+   "Arcane Resistance"
+  ],
+  "12993": [
+   "Frost Resistance"
+  ],
+  "12994": [
+   "Nature Resistance"
+  ],
+  "12995": [
+   "Shadow Resistance"
+  ],
+  "12996": [
+   "Fire Resistance"
+  ],
+  "12997": [
+   "Arcane Resistance"
+  ],
+  "12998": [
+   "Frost Resistance"
+  ],
+  "12999": [
+   "Nature Resistance"
+  ],
+  "13000": [
+   "Shadow Resistance"
+  ],
+  "13001": [
+   "Fire Resistance"
+  ],
+  "13002": [
+   "Arcane Resistance"
+  ],
+  "13003": [
+   "Frost Resistance"
+  ],
+  "13004": [
+   "Nature Resistance"
+  ],
+  "13005": [
+   "Shadow Resistance"
+  ],
+  "13006": [
+   "Fire Resistance"
+  ],
+  "13007": [
+   "Arcane Resistance"
+  ],
+  "13008": [
+   "Frost Resistance"
+  ],
+  "13009": [
+   "Shadow Resistance"
+  ],
+  "13010": [
+   "Nature Resistance"
+  ],
+  "13011": [
+   "Fire Resistance"
+  ],
+  "13012": [
+   "Intellect",
+   "Stamina"
+  ],
+  "13013": [
+   "Spirit",
+   "Stamina"
+  ],
+  "13014": [
+   "Agility",
+   "Stamina"
+  ],
+  "13015": [
+   "Stamina",
+   "Strength"
+  ],
+  "13016": [
+   "Spirit",
+   "Strength"
+  ],
+  "13017": [
+   "Agility",
+   "Spirit"
+  ],
+  "13018": [
+   "Agility",
+   "Strength"
+  ],
+  "13019": [
+   "Agility"
+  ],
+  "13020": [
+   "Stamina"
+  ],
+  "13021": [
+   "Strength"
+  ],
+  "13022": [
+   "Attack Power"
+  ],
+  "13023": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "13024": [
+   "Agility",
+   "Attack Power",
+   "Stamina"
+  ],
+  "13025": [
+   "Holy Spell Damage"
+  ],
+  "13026": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "13027": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "13028": [
+   "Intellect",
+   "Stamina"
+  ],
+  "13029": [
+   "Spirit",
+   "Stamina"
+  ],
+  "13030": [
+   "Agility",
+   "Stamina"
+  ],
+  "13031": [
+   "Stamina",
+   "Strength"
+  ],
+  "13032": [
+   "Spirit",
+   "Strength"
+  ],
+  "13033": [
+   "Agility",
+   "Spirit"
+  ],
+  "13034": [
+   "Agility",
+   "Strength"
+  ],
+  "13035": [
+   "Agility"
+  ],
+  "13036": [
+   "Stamina"
+  ],
+  "13037": [
+   "Strength"
+  ],
+  "13038": [
+   "Attack Power"
+  ],
+  "13039": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "13040": [
+   "Agility",
+   "Attack Power",
+   "Stamina"
+  ],
+  "13041": [
+   "Holy Spell Damage"
+  ],
+  "13042": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "13043": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "13044": [
+   "Intellect",
+   "Spirit"
+  ],
+  "13045": [
+   "Intellect"
+  ],
+  "13046": [
+   "Spirit"
+  ],
+  "13047": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "13048": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "13049": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "13050": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "13051": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "13052": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "13053": [
+   "Spell Power"
+  ],
+  "13054": [
+   "Spell Damage",
+   "Healing"
+  ],
+  "13055": [
+   "Spell Power"
+  ],
+  "13056": [
+   "Spell Damage",
+   "Healing"
+  ],
+  "13057": [
+   "Arcane Spell Damage"
+  ],
+  "13058": [
+   "Fire Spell Damage"
+  ],
+  "13059": [
+   "Frost Spell Damage"
+  ],
+  "13060": [
+   "Holy Spell Damage"
+  ],
+  "13061": [
+   "Nature Spell Damage"
+  ],
+  "13062": [
+   "Shadow Spell Damage"
+  ],
+  "13063": [
+   "Health Regen"
+  ],
+  "13064": [
+   "Mana Regen"
+  ],
+  "13065": [
+   "Intellect",
+   "Stamina"
+  ],
+  "13066": [
+   "Spirit",
+   "Stamina"
+  ],
+  "13067": [
+   "Intellect",
+   "Spirit"
+  ],
+  "13068": [
+   "Intellect"
+  ],
+  "13069": [
+   "Spirit"
+  ],
+  "13070": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "13071": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "13072": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "13073": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "13074": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "13075": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "13076": [
+   "Spell Power"
+  ],
+  "13077": [
+   "Spell Damage",
+   "Healing"
+  ],
+  "13078": [
+   "Arcane Spell Damage"
+  ],
+  "13079": [
+   "Fire Spell Damage"
+  ],
+  "13080": [
+   "Frost Spell Damage"
+  ],
+  "13081": [
+   "Holy Spell Damage"
+  ],
+  "13082": [
+   "Nature Spell Damage"
+  ],
+  "13083": [
+   "Shadow Spell Damage"
+  ],
+  "13084": [
+   "Arcane Spell Damage"
+  ],
+  "13085": [
+   "Fire Spell Damage"
+  ],
+  "13086": [
+   "Frost Spell Damage"
+  ],
+  "13087": [
+   "Nature Spell Damage"
+  ],
+  "13088": [
+   "Shadow Spell Damage"
+  ],
+  "13089": [
+   "Intellect",
+   "Spirit"
+  ],
+  "13090": [
+   "Spirit"
+  ],
+  "13091": [
+   "Intellect"
+  ],
+  "13092": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "13093": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "13094": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "13095": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "13096": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "13097": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "13098": [
+   "Arcane Resistance"
+  ],
+  "13099": [
+   "Intellect",
+   "Strength"
+  ],
+  "13100": [
+   "Agility",
+   "Intellect"
+  ],
+  "13101": [
+   "Intellect",
+   "Spell Power"
+  ],
+  "13102": [
+   "Intellect",
+   "Spell Damage",
+   "Healing"
+  ],
+  "13103": [
+   "Defense"
+  ],
+  "13104": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "13105": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "13106": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "13107": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "13108": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "13109": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "13110": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "13111": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "13112": [
+   "Defense"
+  ],
+  "13113": [
+   "Intellect",
+   "Stamina"
+  ],
+  "13114": [
+   "Spirit",
+   "Stamina"
+  ],
+  "13115": [
+   "Intellect",
+   "Spirit"
+  ],
+  "13116": [
+   "Intellect"
+  ],
+  "13117": [
+   "Spirit"
+  ],
+  "13118": [
+   "Stamina"
+  ],
+  "13119": [
+   "Arcane Resistance",
+   "Stamina"
+  ],
+  "13120": [
+   "Fire Resistance",
+   "Stamina"
+  ],
+  "13121": [
+   "Frost Resistance",
+   "Stamina"
+  ],
+  "13122": [
+   "Nature Resistance",
+   "Stamina"
+  ],
+  "13123": [
+   "Shadow Resistance",
+   "Stamina"
+  ],
+  "13124": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "13125": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "13126": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "13127": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "13128": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "13129": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "13130": [
+   "Spell Power"
+  ],
+  "13131": [
+   "Spell Damage",
+   "Healing"
+  ],
+  "13132": [
+   "Arcane Spell Damage"
+  ],
+  "13133": [
+   "Fire Spell Damage"
+  ],
+  "13134": [
+   "Frost Spell Damage"
+  ],
+  "13135": [
+   "Holy Spell Damage"
+  ],
+  "13136": [
+   "Nature Spell Damage"
+  ],
+  "13137": [
+   "Shadow Spell Damage"
+  ],
+  "13138": [
+   "Intellect",
+   "Stamina"
+  ],
+  "13139": [
+   "Spirit",
+   "Stamina"
+  ],
+  "13140": [
+   "Intellect",
+   "Spirit"
+  ],
+  "13141": [
+   "Agility",
+   "Stamina"
+  ],
+  "13142": [
+   "Stamina",
+   "Strength"
+  ],
+  "13143": [
+   "Agility",
+   "Intellect"
+  ],
+  "13144": [
+   "Intellect",
+   "Strength"
+  ],
+  "13145": [
+   "Spirit",
+   "Strength"
+  ],
+  "13146": [
+   "Agility",
+   "Spirit"
+  ],
+  "13147": [
+   "Agility",
+   "Strength"
+  ],
+  "13148": [
+   "Agility"
+  ],
+  "13149": [
+   "Intellect"
+  ],
+  "13150": [
+   "Spirit"
+  ],
+  "13151": [
+   "Stamina"
+  ],
+  "13152": [
+   "Strength"
+  ],
+  "13153": [
+   "Attack Power"
+  ],
+  "13154": [
+   "Spell Power"
+  ],
+  "13155": [
+   "Spell Damage",
+   "Healing"
+  ],
+  "13156": [
+   "Defense"
+  ],
+  "13157": [
+   "Arcane Resistance",
+   "Stamina"
+  ],
+  "13158": [
+   "Fire Resistance",
+   "Stamina"
+  ],
+  "13159": [
+   "Frost Resistance",
+   "Stamina"
+  ],
+  "13160": [
+   "Nature Resistance",
+   "Stamina"
+  ],
+  "13161": [
+   "Shadow Resistance",
+   "Stamina"
+  ],
+  "13162": [
+   "Arcane Spell Damage"
+  ],
+  "13163": [
+   "Nature Spell Damage"
+  ],
+  "13164": [
+   "Intellect",
+   "Stamina",
+   "Spell Power"
+  ],
+  "13165": [
+   "Intellect",
+   "Spell Power",
+   "Spirit"
+  ],
+  "13166": [
+   "Spell Power",
+   "Spirit",
+   "Stamina"
+  ],
+  "13167": [
+   "Spell Damage",
+   "Healing",
+   "Intellect",
+   "Stamina"
+  ],
+  "13168": [
+   "Intellect",
+   "Spell Damage",
+   "Healing",
+   "Spirit"
+  ],
+  "13169": [
+   "Spell Damage",
+   "Healing",
+   "Spirit",
+   "Stamina"
+  ],
+  "13170": [
+   "Agility",
+   "Attack Power",
+   "Stamina"
+  ],
+  "13171": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "13172": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "13177": [
+   "Arcane Resistance",
+   "Stamina"
+  ],
+  "13178": [
+   "Fire Resistance",
+   "Stamina"
+  ],
+  "13179": [
+   "Frost Resistance",
+   "Stamina"
+  ],
+  "13180": [
+   "Nature Resistance",
+   "Stamina"
+  ],
+  "13181": [
+   "Shadow Resistance",
+   "Stamina"
+  ],
+  "13182": [
+   "Spell Power",
+   "Stamina",
+   "Strength"
+  ],
+  "13188": [
+   "Intellect",
+   "Stamina"
+  ],
+  "13189": [
+   "Spirit",
+   "Stamina"
+  ],
+  "13190": [
+   "Agility",
+   "Stamina"
+  ],
+  "13191": [
+   "Stamina",
+   "Strength"
+  ],
+  "13192": [
+   "Intellect",
+   "Strength"
+  ],
+  "13193": [
+   "Spirit",
+   "Strength"
+  ],
+  "13194": [
+   "Agility",
+   "Strength"
+  ],
+  "13195": [
+   "Agility",
+   "Stamina",
+   "Strength"
+  ],
+  "13196": [
+   "Spell Power",
+   "Stamina",
+   "Strength"
+  ],
+  "13197": [
+   "Defense"
+  ],
+  "13198": [
+   "Defense",
+   "Stamina",
+   "Strength"
+  ],
+  "13199": [
+   "Defense",
+   "Spell Power",
+   "Stamina"
+  ],
+  "13200": [
+   "Intellect",
+   "Stamina"
+  ],
+  "13201": [
+   "Spirit",
+   "Stamina"
+  ],
+  "13202": [
+   "Intellect",
+   "Spirit"
+  ],
+  "13203": [
+   "Intellect"
+  ],
+  "13204": [
+   "Spirit"
+  ],
+  "13205": [
+   "Agility"
+  ],
+  "13777": [
+   "Intellect",
+   "Strength"
+  ],
+  "13778": [
+   "Agility",
+   "Intellect"
+  ],
+  "13779": [
+   "Fire Resistance",
+   "Stamina"
+  ],
+  "13780": [
+   "Frost Resistance",
+   "Stamina"
+  ],
+  "13781": [
+   "Nature Resistance",
+   "Stamina"
+  ],
+  "13782": [
+   "Shadow Resistance",
+   "Stamina"
+  ],
+  "13783": [
+   "Nature Spell Damage"
+  ],
+  "13784": [
+   "Spell Power",
+   "Stamina",
+   "Strength"
+  ]
  }
 }

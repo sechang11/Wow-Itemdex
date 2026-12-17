@@ -147,6 +147,18 @@ def _house_auctions(rng, ids, catalog, phases, house, hour, hours):
     return out
 
 
+def _sell_some(conn, rng, source_id: int, taken_at: int) -> None:
+    """Made-up sales for the hour before a snapshot: busy items sell more, near their market price."""
+    rows = []
+    for vid, market, quantity in conn.execute("SELECT variant_id, market, quantity FROM current WHERE source_id = ?",
+                                              (source_id,)):
+        if rng.random() < min(0.6, 0.03 + quantity / 400):
+            units = max(1, int(rng.expovariate(1 / max(1.0, quantity / 25))))
+            rows.append((source_id, vid, taken_at, units, int(units * market * rng.uniform(0.95, 1.1))))
+    with conn:
+        conn.executemany("INSERT OR REPLACE INTO sales VALUES (?, ?, ?, ?, ?)", rows)
+
+
 def _seed_longterm(conn, rng, catalog, phases, sources, first_day, settings) -> None:
     """Long-term averages as if the houses had been tracked since launch, when prices were higher.
     Only the averages exist for those days, as in a real database after a couple of months."""
@@ -192,8 +204,11 @@ def build(path: Path, settings, *, days: int = 10, seed: int = 7, log=print) -> 
     for hour in range(hours + 1):
         taken_at = end - (hours - hour) * 3600
         for house in HOUSES:
+            _sell_some(conn, rng, sources[house[0]], taken_at)
             auctions = _house_auctions(rng, ids, catalog, phases, house, hour, hours)
-            collect.ingest(conn, sources[house[0]], auctions, taken_at, settings, fetched_at=taken_at + 300)
+            # every demo snapshot has new auction ids, so comparing them would call everything sold
+            collect.ingest(conn, sources[house[0]], auctions, taken_at, settings, fetched_at=taken_at + 300,
+                           detect_sales=False)
         if hour % 48 == 0 and hour < hours:
             log(f"  demo: day {hour // 24 + 1}/{days}")
     with conn:  # the brand-new Forever items stay unknown, like they are in Blizzard's item data today

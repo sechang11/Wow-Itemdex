@@ -121,14 +121,22 @@ python dex.py serve --demo --open
   - **Below vendor price**: buy, then sell to a vendor for profit
 
   Columns sort on click, and you can share the filtered view by URL. Click an auction to open the
-  item's price history. In the one-row-per-item view, click a row to see every auction for that
-  item: stack size, bid, buyout each, buyout total and time left.
-- **Deals / Price spikes:** listings far below or above their regular price, across all tracked houses.
+  item's price history. Prices show as gold, silver and copper coins, every coin down to copper as
+  the in-game auction house does. In the one-row-per-item view, each item also shows its regular
+  price with how much history it stands on ("8 d of data"), and its **sales**: units sold per day
+  and their average price over the last 7 days ([estimated](#estimated-sales)). Click a row to see
+  every auction for that item: stack size, bid, buyout each, buyout total and time left.
+- **Deals / Price spikes:** listings far below or above their regular price, across all tracked
+  houses, with the same history and sales columns.
 - **Itemdex:** search every known item.
-- **Addon:** pick deals for a shopping list, cap it to a budget, and download it for the
-  [in-game addon](#in-game-addon).
+- **Addon** (unlisted): pick deals for a shopping list, cap it to a budget, and download it for the
+  [in-game addon](#in-game-addon). It isn't in the menu: open `/#/addon`.
 - **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the
-  long-term average price, the cheapest listings, and deal history.
+  long-term average price, estimated sales, the cheapest listings, and deal history.
+- **Tooltips:** hover an item anywhere for its in-game tooltip: armor, stats, equip effects,
+  requirements, sell price. A random suffix adds the stats it gives ("Random bonus: Agility,
+  Strength"); its amounts depend on the item and aren't in Blizzard's data. Items whose details
+  haven't been fetched yet show what's known: slot, item level and required level.
 
 ## Commands
 
@@ -158,7 +166,9 @@ auction house. Blizzard only lets an addon buy or post as the direct result of a
 press, so it's one click per auction: it can't run on its own, and nothing should (that's
 botting, against the game's terms and Blizzard's API terms).
 
-Addons can't reach the internet. The website's **Addon** page makes a `Data.lua` file instead:
+Addons can't reach the internet. The website's **Addon** page makes a `Data.lua` file instead.
+The page is unlisted: it's not in the menu, but anyone with the address (`/#/addon`) can open it,
+and the download (`/downloads/Itemdex.zip`) isn't password-protected.
 1. Download the addon there (`/downloads/Itemdex.zip`) and extract it into your WoW: Forever
    folder's `Interface\AddOns`.
 2. Pick deals for the shopping list: filter by name, category and discount, untick what you don't
@@ -182,9 +192,11 @@ item by item. *Post next* posts the next one (24-hour auctions by default).
 | Everyone else is more than 10% above average | posts 1 copper under the cheapest |
 | No average price yet | doesn't post |
 
-The **average price** is the item's regular price on that auction house: the median of its
-hourly market price (the average of the cheapest 15% listed) over the last 14 days. Items without
-one yet use the long-term average. Each random suffix has its own. The addon never posts below
+The **average price** is what the item sold for on that auction house over the last 7 days,
+when at least 5 sold ([estimated](#estimated-sales)): what buyers pay counts for more than what
+sellers ask. Otherwise it's the regular price, the median of its hourly market price (the average
+of the cheapest 15% listed) over the last 14 days, or the long-term average when there's no regular
+price yet. Each random suffix has its own. The addon never posts below
 what a vendor pays, and your own auctions don't count as others. Change the numbers with
 `/itemdex high 150`, `/itemdex band 10`, `/itemdex undercut 1` and `/itemdex duration 12|24|48`.
 `/itemdex reset` forgets what you bought from the current list.
@@ -209,7 +221,9 @@ per unit: commodities report a unit price, and item auctions are buyout ÷ stack
   the current listings. New installs and newly listed items get results from the very first
   snapshot. An item needs 12 hourly snapshots before it gets a regular price.
 - **Spikes** are the mirror image: lowest price ≥ 3σ and 25% *above* regular.
-- **Est. profit** = (regular price − AH cut − deal price) × units under the deal cutoff.
+- **Est. profit** = (resale price − AH cut − deal price) × units under the deal cutoff. The
+  resale price is the average sale price when at least 5 sold over the last 7 days, else the
+  regular price.
 - **Long-term average** (item pages only; deals don't use it) = an average of each day's median
   market price since tracking began, in which recent days count more: a day counts half as much
   after 60 days (`DEX_LONGTERM_HALF_LIFE_DAYS`). It averages ln(price), so a few days of silly
@@ -220,12 +234,34 @@ All thresholds can be changed per query (CLI flags, or the website's filters), a
 can be set in `.env`. Items with different bonus IDs (random enchants, sockets) are priced
 separately.
 
+### Estimated sales
+
+Blizzard's API lists what's for sale, never what sold. Itemdex compares each snapshot with the
+one before: an auction that's gone, or a commodity listing holding fewer units, counts as bought
+at its price. Two things look the same and are left out:
+
+- **Expired:** Blizzard gives time left only in bands (under 30 minutes, 30 minutes to 2 hours,
+  2 to 12 hours, over 12 hours). An auction whose band starts below the time between the
+  snapshots may just have run out. With hourly snapshots that's anything under 2 hours left,
+  which is where every unsold auction is last seen, so auctions bought in their last 2 hours
+  aren't counted either.
+- **Cancelled:** buyers take the cheapest first, so an auction that went while a cheaper one of
+  the same item stayed was cancelled, not bought.
+
+From those come **sold per day** (units sold over the last 7 days ÷ the time actually watched, so
+a collector that was down doesn't drag it down) and the **average sale price** (what they cost ÷
+units). They're estimates: a cancel at the bottom of the list still counts as a sale, and an
+auction listed and bought between two snapshots is never seen. Snapshots more than 2 days apart
+are skipped. Sales need two snapshots an hour or more apart, so a fresh install shows "–" for its
+first hour.
+
 ## Storage
 
 One SQLite file: `data/itemdex.db`. It keeps hourly stats for 21 days, then one row per day, and
 deletes everything before it is 30 days old (see below), so price charts go back about a month.
 Beyond that there is only the long-term average: one number per item and house. It also keeps every auction of the latest snapshot per house, which the Auction House page
-browses. Tracking one ruleset's three houses is 6 requests an hour. Developers report the busiest
+browses and the next snapshot is compared with to estimate sales. Estimated sales are kept per
+item, house and snapshot, and deleted at 29 days like the rest. Tracking one ruleset's three houses is 6 requests an hour. Developers report the busiest
 houses at roughly 9 MB of JSON each, so expect a few tens of MB per hourly snapshot.
 
 ## Blizzard API terms
@@ -237,10 +273,10 @@ What Itemdex does for you:
 
 | Term | How Itemdex handles it |
 |---|---|
-| 2(r) Keep API data no longer than 30 days | Deletes price history, the deal log and listings at 29 days. Re-fetches item and pet details after 25 days and clears any it couldn't. Recalculates long-term averages daily and deletes any not recalculated for 29 days. Runs after every collect, before `deals`, and hourly while the site is running. |
+| 2(r) Keep API data no longer than 30 days | Deletes price history, estimated sales, the deal log and listings at 29 days. Re-fetches item and pet details (tooltips included) after 25 days and clears any it couldn't. Recalculates long-term averages daily and deletes any not recalculated for 29 days. Runs after every collect, before `deals`, and hourly while the site is running. |
 | 2(o) Post a privacy policy | The site has one at `/privacy`, linked in the footer. |
 | 2(m) Name Blizzard as the source, don't imply endorsement, no Blizzard trademarks in your app's name | The website and HTML reports carry a source and not-affiliated note. The app is called Itemdex. |
-| 2(q) At most 36,000 requests an hour | The client caps itself at 34,000 an hour and 50 a second. Normal use is a few dozen an hour, plus lookups for newly listed items. |
+| 2(q) At most 36,000 requests an hour | The client caps itself at 34,000 an hour and 50 a second. Normal use is a few dozen an hour, plus lookups for newly listed items and their tooltips (at most 2 minutes' worth of each per hour). |
 | 2(l) Keep your API key confidential | Keys live only in `.env`, which `.gitignore` keeps out of git. |
 
 What's on you:
@@ -351,10 +387,11 @@ From a PC at home, a tunnel such as Cloudflare Tunnel does the same job without 
 ## Limits and caveats
 
 - **Snapshots are hourly**, so a cheap listing may be gone by the time you log in.
-- **Not yet run against the live API.** The full collector passes tests against a local fake
-  of Blizzard's API that reproduces the quirks developers report, in `tests/test_api_mock.py`.
-  The first real run is the real test. If an endpoint answers differently, `collect` reports
-  it per house and keeps going.
+- **Sales are estimates.** Blizzard's data doesn't say what sold; see
+  [Estimated sales](#estimated-sales) for how they're inferred and where that goes wrong.
+- If an endpoint answers differently from what's expected, `collect` reports it per house and
+  keeps going. `tests/test_api_mock.py` runs the full collector against a local fake of Blizzard's
+  API that reproduces the quirks developers report.
 - The Forever endpoints are undocumented and have already changed once (the trailing slash).
 - Retail and Classic flavors still work: set `WOW_FLAVOR` and `WOW_REALMS`.
 
@@ -373,12 +410,13 @@ itemdex/api.py       Battle.net client: OAuth, rate limiting, retries, If-Modifi
 itemdex/collect.py   fetch snapshots, group auctions into variants, store stats and auctions
 itemdex/stats.py     price math: market price, robust baseline, deviations
 itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
+itemdex/sales.py     estimated sales: what changed between two snapshots
 itemdex/retention.py the 30-day limit from Blizzard's API terms
 itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily
 itemdex/suffixes.py  random suffix names for WoW: Forever bonus IDs (suffixes.json)
 itemdex/addon.py     the in-game addon's Data.lua (prices + shopping list) and its zip download
 itemdex/addon/Itemdex/ the in-game addon (Lua): buying and selling at the auction house
-itemdex/items.py     itemdex: item details, icons, namespace fallback, full-game crawl
+itemdex/items.py     itemdex: item details, icons, tooltips, namespace fallback, full-game crawl
 itemdex/web.py       local web server + JSON API (auction house browser, deals, history)
 itemdex/static/      the website (plain HTML/CSS/JS, SVG charts)
 itemdex/demo.py      demo data generator (demo_items.json: Classic item data for the demo)

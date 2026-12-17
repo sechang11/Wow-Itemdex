@@ -10,6 +10,7 @@ refresh_stale() re-fetches details older than 25 days: Blizzard's API terms allo
 from __future__ import annotations
 
 import concurrent.futures as cf
+import json
 import time
 
 from . import db
@@ -19,7 +20,7 @@ from .config import REFRESH_AFTER_DAYS
 META_COLUMNS = [
     "name", "quality", "item_level", "required_level", "class_id", "class_name",
     "subclass_id", "subclass_name", "inventory_type", "sell_price", "purchase_price",
-    "stackable", "max_count",
+    "stackable", "max_count", "tooltip",
 ]
 
 
@@ -30,7 +31,54 @@ def localized(value, locale: str):
     return value
 
 
-def parse_item(d: dict, locale: str) -> dict:
+def tooltip_lines(preview, locale: str) -> list[list]:
+    """The tooltip the game shows, from an item's preview_item: [left, right, color] rows, where
+    color is "" (white), "green" (equip and use effects), "yellow" (flavor text, sets) or "grey"."""
+    if not isinstance(preview, dict):
+        return []
+    rows: list[list] = []
+
+    def text(node, *path):
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+        return localized(node, locale) if isinstance(node, (str, dict)) else None
+
+    def add(left, right=None, color=""):
+        left, right = localized(left, locale), localized(right, locale)
+        if isinstance(left, str) and left or isinstance(right, str) and right:
+            rows.append([left or "", right or "", color])
+
+    add(text(preview, "binding", "name"))
+    add(text(preview, "unique_equipped"))
+    inventory = preview.get("inventory_type") or {}
+    if inventory.get("type") and inventory.get("type") != "NON_EQUIP":
+        add(text(inventory, "name"), None if preview.get("is_subclass_hidden") else text(preview, "item_subclass", "name"))
+    weapon = preview.get("weapon") or {}
+    if weapon:
+        add(text(weapon, "damage", "display_string"), text(weapon, "attack_speed", "display_string"))
+        add(text(weapon, "dps", "display_string"))
+    add(text(preview, "armor", "display", "display_string"))
+    for stat in preview.get("stats") or []:
+        add(text(stat, "display", "display_string"), None, "green" if stat.get("is_equip_bonus") else "")
+    add(text(preview, "container_slots", "display_string"))
+    for spell in preview.get("spells") or []:
+        add(text(spell, "description"), None, "green")
+    add(text(preview, "durability", "display_string"))
+    for key in ("level", "skill", "playable_classes", "reputation"):
+        add(text(preview, "requirements", key, "display_string"))
+    add(text(preview, "level", "display_string"))
+    item_set = preview.get("set") or {}
+    if item_set:
+        add(text(item_set, "display_string"), None, "yellow")
+        for effect in item_set.get("effects") or []:
+            add(text(effect, "display_string"), None, "grey")
+    if text(preview, "description"):
+        add(f'"{text(preview, "description")}"', None, "yellow")
+    return rows
+
+
+def parse_item(d: dict, locale: str, full: bool = False) -> dict:
+    """full: d is a whole item (/data/wow/item/{id}), which carries the tooltip; search results don't."""
     quality = d.get("quality") or {}
     item_class = d.get("item_class") or {}
     subclass = d.get("item_subclass") or {}
@@ -50,6 +98,7 @@ def parse_item(d: dict, locale: str) -> dict:
         "purchase_price": d.get("purchase_price"),
         "stackable": int(bool(d["is_stackable"])) if "is_stackable" in d else None,
         "max_count": d.get("max_count"),
+        "tooltip": json.dumps(tooltip_lines(d.get("preview_item"), locale), separators=(",", ":")) if full else None,
     }
 
 
@@ -66,6 +115,8 @@ def save_items(conn, items: list[dict]) -> None:
         return
     cols = ["id"] + META_COLUMNS
     placeholders = ", ".join("?" for _ in range(len(cols) + 2))
+    # A search result has no tooltip, so saving one clears it and fill_tooltips() fetches it again:
+    # keeping the old one would let it outlive updated_at, and Blizzard's 30-day limit with it.
     updates = ", ".join(f"{c} = excluded.{c}" for c in META_COLUMNS)
     sql = (f"INSERT INTO items ({', '.join(cols)}, missing, updated_at) VALUES ({placeholders}) "
            f"ON CONFLICT(id) DO UPDATE SET {updates}, missing = 0, updated_at = excluded.updated_at")
@@ -85,7 +136,7 @@ def _fetch_item(api, locale: str, item_id: int, need_meta: bool, need_icon: bool
             except NotFound:
                 continue
             if data is not None:
-                out["meta"] = parse_item(data, locale)
+                out["meta"] = parse_item(data, locale, full=True)
             if need_icon:
                 try:
                     out["icon"] = icon_from_media(api.get(f"/data/wow/media/item/{item_id}", namespace).data) or ""
@@ -154,6 +205,22 @@ def sync_listed(conn, api, settings, *, limit: int = 20_000, budget: float | Non
         return 0
     log(f"  itemdex: fetching details for {len(todo):,} items")
     return _fetch_all(conn, api, settings, [(r["id"], bool(r["need_meta"]), bool(r["need_icon"])) for r in todo],
+                      budget=budget, workers=workers, log=log)
+
+
+def fill_tooltips(conn, api, settings, *, limit: int = 20_000, budget: float | None = 120,
+                  workers: int = 8, log=print) -> int:
+    """Fetch the tooltip of items whose details came without one (stored before tooltips, or from
+    the item search), deals and busiest first. Only the item itself: icons are there already."""
+    todo = [r[0] for r in conn.execute("""
+        SELECT i.id FROM items i
+        LEFT JOIN (SELECT item_id, SUM(auctions) AS n FROM current GROUP BY item_id) c ON c.item_id = i.id
+        WHERE i.missing = 0 AND i.name IS NOT NULL AND i.tooltip IS NULL
+        ORDER BY c.item_id IS NULL, COALESCE(c.n, 0) DESC, i.id LIMIT ?""", (limit,))]
+    if not todo:
+        return 0
+    log(f"  itemdex: fetching tooltips for {len(todo):,} items")
+    return _fetch_all(conn, api, settings, [(item_id, True, False) for item_id in todo],
                       budget=budget, workers=workers, log=log)
 
 

@@ -222,6 +222,34 @@ class Api:
         markets.sort(key=lambda m: (not m["listed"], -(m["quantity"] or 0)))
         return {"item": item, "markets": markets[:500], "total_markets": len(markets)}
 
+    def get_tooltip(self, conn, q):
+        """An item's tooltip as the game shows it: Blizzard's lines when the itemdex has them, else
+        what it knows (slot, levels). A random suffix adds its name and the stats it gives."""
+        item_id = _int(q, "item")
+        if item_id is None:
+            raise BadRequest("item is required")
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise Missing(f"item {item_id} is not in the itemdex")
+        bonus_key = ""
+        vid = _int(q, "variant")
+        if vid is not None:
+            v = conn.execute("SELECT bonus_key FROM variants WHERE id = ? AND item_id = ?", (vid, item_id)).fetchone()
+            bonus_key = v["bonus_key"] if v else ""
+        lines = json.loads(row["tooltip"]) if row["tooltip"] else []
+        if not lines:
+            slot = SLOTS.get(SLOT_ALIASES.get(row["inventory_type"] or "", row["inventory_type"] or ""))
+            kind = row["subclass_name"] or row["class_name"]
+            if slot or kind:
+                lines.append([slot or kind, kind if slot else "", ""])
+            if row["item_level"]:
+                lines.append([f"Item Level {row['item_level']}", "", ""])
+            if (row["required_level"] or 0) > 1:
+                lines.append([f"Requires Level {row['required_level']}", "", ""])
+        return {"id": item_id, "name": analyze.display_name(row["name"], item_id, bonus_key=bonus_key),
+                "quality": row["quality"], "icon": row["icon"], "lines": lines,
+                "suffix_stats": suffixes.stats_of(bonus_key), "sell_price": row["sell_price"]}
+
     def get_history(self, conn, q):
         sid, vid = _int(q, "source"), _int(q, "variant")
         if sid is None or vid is None:
@@ -346,7 +374,7 @@ class Api:
         s = self.settings
         source = self._source_id(conn, q)
         page, per = _int(q, "page", 1, 1), _int(q, "per", 50, 1, 200)
-        sort = _choice(q, "sort", ("name", "price", "qty", "level", "ilvl", "quality", "deal", "vendor"), "name")
+        sort = _choice(q, "sort", ("name", "price", "qty", "level", "ilvl", "quality", "deal", "vendor", "sold"), "name")
         desc = _choice(q, "dir", ("asc", "desc"), "asc") == "desc"
         p = self._deal_params(source)
         where = self._ah_where(q, p, item="v.item_id", price="g.min_price")
@@ -380,6 +408,8 @@ class Api:
             # biggest discount first (asc) or biggest markup first (desc)
             "deal": f"COALESCE(c.normal, c.gap_ref) IS NULL OR g.min_price IS NULL, "
                     f"g.min_price * 1.0 / COALESCE(c.normal, c.gap_ref) {way}",
+            # best sellers first (desc)
+            "sold": f"c.sold_day IS NULL, c.sold_day {way}, g.quantity DESC",
             # most vendor profit first (asc)
             "vendor": "i.sell_price IS NULL OR g.min_price IS NULL, "
                       f"(i.sell_price - g.min_price) {'ASC' if desc else 'DESC'}",
@@ -388,7 +418,8 @@ class Api:
         rows = conn.execute(f"""
             SELECT g.*, v.item_id, v.bonus_key, v.pet_species, i.name, i.quality, i.icon, i.class_name, i.subclass_name,
                    i.inventory_type, i.item_level, i.required_level, i.sell_price, pt.name AS pet_name,
-                   pt.icon AS pet_icon, c.normal, c.spread, c.z, c.discount, c.gap, c.gap_ref
+                   pt.icon AS pet_icon, c.normal, c.spread, c.z, c.discount, c.gap, c.gap_ref, c.seen, c.sold7,
+                   c.sold_day, c.sale_price
             {body} ORDER BY {order} LIMIT :limit OFFSET :offset""", p).fetchall()
         results = []
         for r in rows:
@@ -411,6 +442,7 @@ class Api:
                 "z": r["z"], "change": (r["min_price"] / ref - 1) if ref and r["min_price"] else None,
                 "deal": "history" if history_deal else ("gap" if gap_deal else None),
                 "below_vendor": bool(r["sell_price"] and r["min_price"] and r["min_price"] < r["sell_price"]),
+                "seen": r["seen"], "sold7": r["sold7"], "sold_day": r["sold_day"], "sale_price": r["sale_price"],
             })
         return {"source": source, "total": total, "page": page, "per": per, "results": results}
 

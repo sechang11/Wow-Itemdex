@@ -1,7 +1,7 @@
 """Blizzard's API terms, section 2(r): nothing from the API may be kept longer than 30 days.
 
 prune() enforces that on the database:
-  * hourly and daily price stats, snapshot records and the deal log are deleted;
+  * hourly and daily price stats, estimated sales, snapshot records and the deal log are deleted;
   * long-term averages that haven't been recalculated in that time are deleted (longterm.py);
   * a house that hasn't been collected for that long loses its listings too;
   * item and pet details that weren't re-fetched in time are cleared. items.refresh_stale()
@@ -29,7 +29,7 @@ EVERY = 3600  # seconds between runs
 # lets SQLite use each table's (source_id, variant_id, ...) index instead of scanning it.
 _IN_USE = " OR ".join(
     f"EXISTS (SELECT 1 FROM {table} x WHERE x.source_id IN (SELECT id FROM sources) AND x.variant_id = variants.id)"
-    for table in ("current", "stats", "daily", "auctions", "ladder", "deal_log", "longterm"))
+    for table in ("current", "stats", "daily", "auctions", "ladder", "deal_log", "longterm", "sales"))
 
 
 def prune(conn, *, now: int | None = None) -> dict[str, int]:
@@ -57,6 +57,7 @@ def prune(conn, *, now: int | None = None) -> dict[str, int]:
         run("snapshots", "DELETE FROM snapshots WHERE taken_at < ?", cutoff)
         run("deal log rows", "DELETE FROM deal_log WHERE taken_at < ?", cutoff)
         run("long-term averages", "DELETE FROM longterm WHERE last_day < ?", cutoff)
+        run("estimated sales", "DELETE FROM sales WHERE taken_at < ?", cutoff)
         for table in ("current", "ladder", "auctions"):
             run("old listings", f"DELETE FROM {table} WHERE source_id IN ({stale_houses})", cutoff)
         # forget when those houses were last fetched, so the next collect downloads them again

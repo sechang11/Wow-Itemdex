@@ -16,7 +16,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 
-from . import analyze, db, forever, items, retention, stats
+from . import analyze, db, forever, items, retention, sales, stats
 from .api import ApiError, NotFound
 
 LADDER_LEVELS = 25  # cheapest price levels kept per item for the "current listings" view
@@ -74,8 +74,10 @@ def group_auctions(auctions) -> dict[tuple, list[tuple[int, int]]]:
 
 
 def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
-           last_modified: str | None = None, fetched_at: int | None = None) -> tuple[int, int]:
-    """Store one snapshot. Returns (variants priced, deals flagged)."""
+           last_modified: str | None = None, fetched_at: int | None = None,
+           detect_sales: bool = True) -> tuple[int, int]:
+    """Store one snapshot. Returns (variants priced, deals flagged). Comparing it with the one
+    stored before estimates what sold in between (sales.py)."""
     groups = group_auctions(auctions)
     valid = [a for a in auctions if (a.get("item") or {}).get("id") and int(a.get("quantity") or 1) > 0]
     vids = db.variant_ids(conn, {variant_key(a["item"]) for a in valid} | set(groups))
@@ -93,7 +95,13 @@ def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
         summaries[vid] = (key[0], s)
         stat_rows.append((source_id, vid, taken_at, s.min_price, s.market, s.median, s.quantity, s.auctions))
         ladder_rows.extend((source_id, vid, price, qty, n) for price, qty, n in s.levels[:LADDER_LEVELS])
+    sold: dict = {}
+    previous = conn.execute("SELECT last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
+    if detect_sales and previous and previous[0] and taken_at > previous[0]:
+        sold = sales.detect(conn, source_id, {r[1]: r[4] for r in raw_rows if r[1] > 0}, taken_at - previous[0])
     with conn:
+        conn.executemany("INSERT OR REPLACE INTO sales VALUES (?, ?, ?, ?, ?)",
+                         [(source_id, vid, taken_at, units, value) for vid, (units, value) in sold.items()])
         conn.executemany("INSERT OR IGNORE INTO items (id) VALUES (?)", [(i,) for i in {r[3] for r in raw_rows}])
         conn.executemany("INSERT OR IGNORE INTO pets (species_id) VALUES (?)",
                          [(sp,) for sp in {k[2] for k in groups if k[2]}])
@@ -261,6 +269,7 @@ def collect_all(conn, api, settings, *, force: bool = False, item_budget: float 
             report[spec.key] = f"failed: {e}"
         log(f"  {spec.name}: {report[spec.key]}")
     items.sync_listed(conn, api, settings, budget=item_budget, log=log)
+    items.fill_tooltips(conn, api, settings, budget=item_budget, log=log)
     items.refresh_stale(conn, api, settings, budget=item_budget, log=log)
     items.sync_pets(conn, api, settings, log=log)
     removed = retention.enforce(conn, settings)

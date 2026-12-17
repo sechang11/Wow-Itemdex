@@ -93,6 +93,15 @@ class AuctionHouseApiTest(unittest.TestCase):
         self.assertEqual(self.names(sort="vendor")[0], "Shiny Helm")
         self.assertEqual(self.names(sort="deal")[0], "Shiny Helm")
 
+    def test_sales_and_history(self):
+        # each hour's auctions have new ids, so each one gone looks bought, unless it had under 2 hours
+        # left and may have run out: the 20 at 700 (long) count, the 5 at 750 (medium) don't
+        herb = self.browse(q="Peacebloom")["results"][0]
+        self.assertEqual((herb["seen"], herb["sold7"], herb["sold_day"], herb["sale_price"]), (6, 100, 480, 700))
+        self.assertEqual(self.names(sort="sold", dir="desc")[0], "Peacebloom")
+        helm = self.api.handle("deals", {"source": str(self.sid)})["deals"][0]
+        self.assertEqual((helm["name"], helm["seen"], helm["sold7"], helm["sale_price"]), ("Shiny Helm", 6, 5, 600_000))
+
     def test_row_details(self):
         axe = self.browse(q="Big Axe")["results"][0]
         self.assertEqual((axe["price"], axe["min_bid"], axe["auctions"], axe["slot"]), (1_000_000, 500_000, 2, "Two-Hand"))

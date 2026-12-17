@@ -3,8 +3,9 @@
 Addons can't reach the internet, so the website writes the file and you put it in the addon's
 folder; the game reads it when you log in or type /reload. It holds:
   prices    the average price of every item on one auction house, for the addon's selling rules:
-            the regular price (median of the hourly market price over 14 days), or the long-term
-            average when there's no regular price yet. Keyed "itemID" or "itemID:suffixBonusID".
+            the average sale price over the last 7 days when at least 5 sold (estimated, sales.py),
+            else the regular price (median of the hourly market price over 14 days), else the
+            long-term average. Keyed "itemID" or "itemID:suffixBonusID".
   shopping  the list you picked on the website: what to buy, at most at what price each, how many
   budget    the most to spend on the whole list, in copper (0 = no cap)
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
@@ -16,7 +17,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import analyze, suffixes
+from . import analyze, sales, suffixes
 
 ADDON_DIR = Path(__file__).with_name("addon") / "Itemdex"
 MAX_ITEMS = 2000  # most entries one shopping list may have
@@ -44,18 +45,20 @@ def price_key(item_id: int, bonus_key: str | None) -> str:
 
 
 def price_table(conn, source_id: int) -> dict[str, int]:
-    """Average price per item key on one house: the regular price, else the long-term average."""
+    """Average price per item key on one house: what it sold for over the week when enough sold,
+    else the regular price, else the long-term average."""
     out: dict[str, int] = {}
-    for item_id, bonus_key, normal, longterm in conn.execute("""
-            SELECT v.item_id, v.bonus_key, c.normal, l.price
+    for item_id, bonus_key, normal, longterm, sale_price, sold in conn.execute("""
+            SELECT v.item_id, v.bonus_key, c.normal, l.price, c.sale_price, c.sold7
             FROM variants v
             LEFT JOIN current c ON c.source_id = :source AND c.variant_id = v.id
             LEFT JOIN longterm l ON l.source_id = :source AND l.variant_id = v.id
-            WHERE v.pet_species = 0 AND (c.normal IS NOT NULL OR l.price IS NOT NULL)
+            WHERE v.pet_species = 0 AND (c.normal IS NOT NULL OR l.price IS NOT NULL OR c.sale_price IS NOT NULL)
             ORDER BY c.normal IS NULL""", {"source": source_id}):
+        average = sale_price if sale_price and (sold or 0) >= sales.MIN_SALES else (normal or longterm)
         key = price_key(item_id, bonus_key)
-        if key not in out:  # several variants can share a key (bonus IDs that aren't suffixes): the first wins
-            out[key] = int(normal or longterm)
+        if average and key not in out:  # several variants can share a key (non-suffix bonus IDs): the first wins
+            out[key] = int(average)
     return out
 
 

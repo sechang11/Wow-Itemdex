@@ -19,16 +19,36 @@ PATH = Path(__file__).with_name("suffixes.json")
 WAGO = "https://wago.tools"
 PRODUCT = "wowf"    # WoW: Forever's client on wago.tools
 SUFFIX_TYPE = "5"   # ItemBonus.Type of a name suffix; its Value_0 is an ItemNameDescription id
+STAT_TYPE = "2"     # ItemBonus.Type of a stat the bonus adds; Value_0 is the stat
+# The stats random suffixes use, by the game's stat ids (checked against the suffix names: "of the
+# Tiger" adds 3 and 4, Agility and Strength; "of Fire Resistance" adds 51).
+STAT_NAMES = {
+    3: "Agility", 4: "Strength", 5: "Intellect", 6: "Spirit", 7: "Stamina", 12: "Defense", 38: "Attack Power",
+    41: "Healing", 42: "Spell Damage", 43: "Mana Regen", 45: "Spell Power", 46: "Health Regen",
+    51: "Fire Resistance", 52: "Frost Resistance", 53: "Holy Resistance", 54: "Shadow Resistance",
+    55: "Nature Resistance", 56: "Arcane Resistance", 84: "Holy Spell Damage", 85: "Fire Spell Damage",
+    86: "Nature Spell Damage", 87: "Frost Spell Damage", 88: "Shadow Spell Damage", 89: "Arcane Spell Damage",
+}
+
+
+@lru_cache(maxsize=1)
+def _data() -> dict:
+    try:
+        return json.loads(PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 @lru_cache(maxsize=1)
 def names() -> dict[str, str]:
     """Bonus ID (a string, as in variant keys) -> suffix name."""
-    try:
-        data = json.loads(PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {str(k): str(v) for k, v in (data.get("suffixes") or {}).items()}
+    return {str(k): str(v) for k, v in (_data().get("suffixes") or {}).items()}
+
+
+def stats_of(bonus_key: str | None) -> list[str]:
+    """The stats a variant's random suffix adds ("of the Tiger": Agility, Strength)."""
+    table = _data().get("stats") or {}
+    return next((list(table[part]) for part in (bonus_key or "").split(":") if part in table), [])
 
 
 def of_key(bonus_key: str | None) -> str | None:
@@ -68,14 +88,23 @@ def rebuild(*, path: Path = PATH, fetch=_get, log=print) -> int:
         return list(csv.DictReader(io.StringIO(text)))
 
     texts = {r["ID"]: r["Description_lang"] for r in rows("ItemNameDescription")}
+    bonuses = rows("ItemBonus")
     found = {}
-    for r in rows("ItemBonus"):
+    for r in bonuses:
         text = texts.get(r["Value_0"], "")
         if r["Type"] == SUFFIX_TYPE and text.lower().startswith("of "):  # skips placeholders such as "Test"
             found[int(r["ParentItemBonusListID"])] = text
+    stats: dict[int, list] = {}
+    for r in sorted(bonuses, key=lambda r: int(r["OrderIndex"] or 0)):
+        bonus = int(r["ParentItemBonusListID"])
+        if r["Type"] == STAT_TYPE and bonus in found:
+            stat = int(r["Value_0"])
+            stats.setdefault(bonus, []).append(STAT_NAMES.get(stat, f"stat {stat}"))
     data = {"source": f"wago.tools, WoW: Forever client {build}: ItemBonus type {SUFFIX_TYPE} -> ItemNameDescription",
-            "suffixes": {str(k): found[k] for k in sorted(found)}}
+            "suffixes": {str(k): found[k] for k in sorted(found)},
+            "stats": {str(k): stats[k] for k in sorted(stats)}}
     path.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    _data.cache_clear()
     names.cache_clear()
     log(f"{len(found)} suffix bonus IDs ({len(set(found.values()))} names) from client build {build}, written to {path}")
     return len(found)

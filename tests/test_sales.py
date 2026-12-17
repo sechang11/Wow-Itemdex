@@ -1,0 +1,125 @@
+"""Estimated sales (sales.py) and what they feed: the current table, deals and the addon's prices."""
+import re
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from itemdex import addon, analyze, collect, db, items  # noqa: E402
+from itemdex.config import Settings  # noqa: E402
+
+HOUR = 3600
+T0 = 1_800_000_000 // HOUR * HOUR
+
+
+def auction(aid, item, price, qty=1, left="LONG", commodity=False):
+    a = {"id": aid, "item": {"id": item}, "quantity": qty, "time_left": left}
+    if commodity:
+        a["unit_price"] = price
+    else:
+        a["buyout"] = price * qty
+    return a
+
+
+class SalesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.settings = Settings(db_path=Path(self.tmp.name) / "s.db", min_samples=3)
+        self.conn = db.connect(self.settings.db_path)
+        items.save_items(self.conn, [{"id": 1, "name": "Bolt of Silk"}, {"id": 2, "name": "Linen Cloth"}])
+        self.source = db.upsert_source(self.conn, "forever:111", "Normal · Alliance", "house")["id"]
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def snap(self, hour, auctions):
+        collect.ingest(self.conn, self.source, auctions, T0 + hour * HOUR, self.settings)
+
+    def sold(self):
+        return [tuple(r) for r in self.conn.execute("SELECT quantity, value FROM sales ORDER BY taken_at")]
+
+    def test_bought_from_the_cheapest_up(self):
+        self.snap(0, [auction(1, 1, 10), auction(2, 1, 20), auction(3, 1, 30)])
+        self.snap(1, [auction(2, 1, 20)])  # the 10 was bought; the 30 went while the 20 stayed: cancelled
+        self.assertEqual(self.sold(), [(1, 10)])
+
+    def test_expiry_is_not_a_sale(self):
+        self.snap(0, [auction(1, 1, 10, left="SHORT"), auction(2, 1, 20, left="MEDIUM"), auction(3, 1, 50, left="LONG")])
+        self.snap(1, [])  # under 2 hours left an hour ago: they may simply have run out
+        self.assertEqual(self.sold(), [(1, 50)])
+
+    def test_a_longer_gap_lets_more_run_out(self):
+        self.snap(0, [auction(1, 1, 10, left="LONG"), auction(2, 2, 5, qty=20, left="LONG", commodity=True)])
+        self.snap(3, [auction(2, 2, 5, qty=15, left="LONG", commodity=True)])
+        # 2 to 12 hours left three hours ago: the auction may have run out; the 5 units taken from
+        # the commodity listing that's still there were bought
+        self.assertEqual(self.sold(), [(5, 25)])
+
+    def test_part_of_a_commodity_listing(self):
+        self.snap(0, [auction(1, 2, 5, qty=200, commodity=True), auction(2, 2, 6, qty=100, commodity=True)])
+        self.snap(1, [auction(1, 2, 5, qty=150, commodity=True), auction(2, 2, 6, qty=100, commodity=True)])
+        self.assertEqual(self.sold(), [(50, 250)])
+
+    def test_downtime_does_not_water_the_rate_down(self):
+        self.snap(0, [auction(1, 1, 10), auction(2, 1, 20)])
+        self.snap(1, [auction(2, 1, 20)])         # one sold in the first hour
+        self.snap(61, [auction(2, 1, 20)])        # the collector was down for two and a half days
+        self.snap(62, [auction(2, 1, 20), auction(3, 1, 30)])
+        row = self.conn.execute("SELECT sold7, sold_day FROM current").fetchone()
+        self.assertEqual(row["sold7"], 1)
+        self.assertEqual(row["sold_day"], 12)     # 1 over the 2 hours watched, not over 62
+
+    def test_an_older_database_gets_the_new_columns(self):
+        path = Path(self.tmp.name) / "old.db"
+        older = "\n".join(line for line in db.SCHEMA.splitlines()
+                           if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price) ", line))
+        raw = sqlite3.connect(path)
+        raw.executescript(older)
+        raw.execute("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, auctions) "
+                    "VALUES (1, 1, 1, 0, 5, 5, 1, 1)")
+        raw.commit()
+        raw.close()
+        conn = db.connect(path)
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(current)")}
+        row = conn.execute("SELECT seen, sold7, sold_day, sale_price FROM current").fetchone()
+        has_tooltip = "tooltip" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}
+        conn.close()
+        self.assertLessEqual({"seen", "sold7", "sold_day", "sale_price"}, columns)
+        self.assertEqual(tuple(row), (0, None, None, None))
+        self.assertTrue(has_tooltip)
+
+    def test_only_the_last_week_is_kept(self):
+        self.snap(0, [auction(1, 1, 10)])
+        self.snap(1, [])
+        analyze.compact(self.conn, self.settings, now=T0 + 8 * 86400)
+        self.assertEqual(self.sold(), [(1, 10)])  # 8 days: still kept
+        analyze.compact(self.conn, self.settings, now=T0 + 9 * 86400)
+        self.assertEqual(self.sold(), [])
+
+    def test_a_long_gap_tells_nothing(self):
+        self.snap(0, [auction(1, 1, 10)])
+        self.snap(49, [])  # over two days later: anything could have run out
+        self.assertEqual(self.sold(), [])
+
+    def test_current_and_the_addon_use_them(self):
+        # every hour two Silk Bolts are listed at 100 and bought, while twenty at 150 sit there
+        sitting = [auction(aid, 1, 150) for aid in range(1, 21)]
+        for hour in range(6):
+            fresh = [auction(100 + 2 * hour, 1, 100), auction(101 + 2 * hour, 1, 100)]
+            self.snap(hour, sitting + fresh)
+        row = self.conn.execute("SELECT seen, sold7, sold_day, sale_price, normal FROM current").fetchone()
+        self.assertEqual(row["seen"], 6)        # listed in all six hourly snapshots
+        self.assertEqual(row["sold7"], 10)      # 2 an hour for 5 hours
+        self.assertEqual(row["sold_day"], 48)   # 10 over 5 hours
+        self.assertEqual(row["sale_price"], 100)
+        self.assertGreater(row["normal"], 110)  # the cheapest 15% listed includes some at 150
+        prices = addon.price_table(self.conn, self.source)
+        self.assertEqual(prices["1"], 100)      # the addon's average follows the sales
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -45,11 +45,24 @@ function coinParts(copper, short) {
   return parts.length ? parts : [[0, 'c']];
 }
 
+// A gold, silver or copper coin like the game's; the letter stays in the text for copying and screen readers.
+const coinIcon = (u) => `<span class="coin ${u}"><span class="sr">${u}</span></span>`;
+
 function money(copper, short = true) {
   if (copper === null || copper === undefined) return '<span class="muted">–</span>';
   const sign = copper < 0 ? '−' : '';
-  const parts = coinParts(copper, short).map(([n, u]) => `${fmtInt(n)}<span class="coin ${u}">${u}</span>`);
+  const parts = coinParts(copper, short).map(([n, u]) => `${fmtInt(n)}${coinIcon(u)}`);
   return `<span class="money">${sign}${parts.join(' ')}</span>`;
+}
+
+// As the auction house shows prices: every coin from the largest down, zeros included.
+function coins(copper) {
+  if (copper === null || copper === undefined) return '<span class="muted">–</span>';
+  const c = Math.round(Math.abs(copper));
+  const g = Math.floor(c / 10000);
+  const s = Math.floor((c % 10000) / 100);
+  const parts = g ? [[g, 'g'], [s, 's'], [c % 100, 'c']] : s ? [[s, 's'], [c % 100, 'c']] : [[c, 'c']];
+  return `<span class="money">${copper < 0 ? '−' : ''}${parts.map(([n, u]) => `${fmtInt(n)}${coinIcon(u)}`).join(' ')}</span>`;
 }
 
 function moneyText(copper, short = true) {
@@ -97,6 +110,88 @@ function numberField(name, label, value, step, min) {
 function textField(name, label, value, cls = '') {
   return `<label class="field"><span>${esc(label)}</span><input type="search" name="${name}" value="${esc(value)}" class="${cls}" autocomplete="off"></label>`;
 }
+
+// ------------------------------------------------------------------------------ item tooltips
+
+// Hovering an item shows its tooltip as the game draws it (stats, effects, requirements).
+const tips = { cache: new Map(), key: '', timer: 0, x: 0, y: 0, el: null };
+
+function tipAttr(r) {
+  if (!r.item_id || r.variant === 'battle pet') return '';
+  return ` data-tip="${r.item_id}${r.variant_id ? `:${r.variant_id}` : ''}"`;
+}
+
+function tipHtml(t) {
+  const lines = t.lines.map(([left, right, color]) => `<div class="tip-line${color ? ` ${color}` : ''}"><span>${esc(left)}</span>`
+    + `${right ? `<span>${esc(right)}</span>` : ''}</div>`).join('');
+  const bonus = t.suffix_stats.length
+    ? `<div class="tip-line green"><span>Random bonus: ${esc(t.suffix_stats.join(', '))}</span></div>` : '';
+  const sell = t.sell_price ? `<div class="tip-line"><span>Sell price: ${money(t.sell_price, false)}</span></div>` : '';
+  return `<div class="tip-name ${qClass(t.quality)}">${esc(t.name)}</div>${lines}${bonus}${sell}`;
+}
+
+function placeTip() {
+  const el = tips.el;
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  let left = tips.x + 18;
+  let top = tips.y + 18;
+  if (left + w > window.innerWidth - 8) left = Math.max(8, tips.x - w - 18);
+  if (top + h > window.innerHeight - 8) top = Math.max(8, tips.y - h - 12);
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+}
+
+function showTip(key) {
+  const t = tips.cache.get(key);
+  if (tips.key !== key || !t) return;
+  tips.el.innerHTML = tipHtml(t);
+  tips.el.hidden = false;
+  placeTip();
+}
+
+function hideTip() {
+  tips.key = '';
+  clearTimeout(tips.timer);
+  if (tips.el) tips.el.hidden = true;
+}
+
+document.addEventListener('mouseover', (e) => {
+  const el = e.target.closest('[data-tip]');
+  if (!el || el.dataset.tip === tips.key) return;
+  if (!tips.el) {
+    tips.el = document.createElement('div');
+    tips.el.className = 'tip';
+    tips.el.hidden = true;
+    document.body.appendChild(tips.el);
+  }
+  const key = el.dataset.tip;
+  tips.key = key;
+  tips.x = e.clientX;
+  tips.y = e.clientY;
+  clearTimeout(tips.timer);
+  if (tips.cache.has(key)) {
+    showTip(key);
+    return;
+  }
+  tips.timer = setTimeout(() => {  // a short wait, so sweeping the mouse over a list doesn't fetch every row
+    const [item, variant] = key.split(':');
+    api('tooltip', { item, variant }).then((t) => {
+      tips.cache.set(key, t);
+      showTip(key);
+    }).catch(() => {});
+  }, 120);
+});
+document.addEventListener('mouseout', (e) => {
+  const el = e.target.closest('[data-tip]');
+  if (el && !el.contains(e.relatedTarget)) hideTip();
+});
+document.addEventListener('mousemove', (e) => {
+  tips.x = e.clientX;
+  tips.y = e.clientY;
+  if (tips.el && !tips.el.hidden) placeTip();
+});
+window.addEventListener('hashchange', hideTip);
 
 // ------------------------------------------------------------------------------ routing
 
@@ -234,11 +329,12 @@ function dealsTable({ deals, total }, direction, status) {
       ? '<span class="pill" title="No price history yet: compared with the other listings right now">gap</span>'
       : sigma(d.z);
     return `<tr class="link" data-href="${esc(href)}">
-      <td><div class="itemcell">${icon(d.icon, d.quality)}<div class="meta">
+      <td><div class="itemcell"${tipAttr(d)}>${icon(d.icon, d.quality)}<div class="meta">
         <a class="name ${qClass(d.quality)}" href="${esc(href)}">${esc(d.name)}</a>
         <div class="sub">${esc(d.source)}${variant}</div></div></div></td>
       <td class="num">${money(d.price)}</td>
-      <td class="num">${money(d.normal)}${d.ref_kind === 'listings' ? '<div class="sub">vs other listings</div>' : ''}</td>
+      <td class="num">${regularCell(d)}</td>
+      <td class="num">${salesCell(d)}</td>
       <td class="num ${low ? 'down' : 'up'}">${pct(d.change)}</td>
       <td class="num">${dev}</td>
       ${low ? `<td class="num">${fmtInt(d.deal_qty)}</td><td class="num">${d.profit ? money(d.profit) : '–'}</td>` : `<td class="num">${fmtInt(d.quantity)}</td>`}
@@ -246,11 +342,13 @@ function dealsTable({ deals, total }, direction, status) {
   }).join('');
   const noun = low ? (total === 1 ? 'deal' : 'deals') : (total === 1 ? 'spike' : 'spikes');
   const tail = low
-    ? '<th class="num">Deal qty</th><th class="num" title="(regular price − 5% AH cut − deal price) × units under the deal cutoff">Est. profit</th>'
+    ? '<th class="num">Deal qty</th><th class="num" title="(resale price − AH cut − deal price) × units under the deal cutoff">Est. profit</th>'
     : '<th class="num">Listed</th>';
   return `<div class="results-head">${fmtInt(total)} ${noun}${total > deals.length ? `, showing the top ${deals.length}` : ''}</div>
     <div class="table-scroll"><table class="grid">
-      <thead><tr><th>Item</th><th class="num">Now</th><th class="num">Regular</th><th class="num">Change</th><th class="num">Deviation</th>${tail}<th class="num">Seen</th></tr></thead>
+      <thead><tr><th>Item</th><th class="num">Now</th><th class="num" title="${HISTORY_HELP}">Regular</th>
+        <th class="num" title="${SALE_HELP}">Sales (7 d)</th><th class="num">Change</th><th class="num">Deviation</th>${tail}
+        <th class="num">Snapshot</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
 }
 
@@ -271,7 +369,9 @@ function howItWorks(d) {
     <p><b>Regular price</b> is the median of an item's hourly market price (the average of the cheapest 15% of units listed) over the last ${d.baseline_days} days.</p>
     <p><b>Deviation (σ)</b> says how unusual the cheapest listing is compared with how much that item's price normally moves. It is measured on a log scale with the median absolute deviation, so a single troll listing can't skew it. To count as a deal a listing must be at least ${d.sigma}σ and ${Math.round(d.discount * 100)}% below regular.</p>
     <p><b>Gap</b> needs no history: the cheapest listing is at least ${Math.round(d.gap * 100)}% below the rest of the current listings. An item needs ${d.min_samples} hourly snapshots before it gets a regular price.</p>
-    <p><b>Est. profit</b> is (regular price − 5% auction house cut − deal price) × units under the deal cutoff. Snapshots are about an hour old, so a deal may already be gone.</p>
+    <p><b>Sales (7 d)</b>, units sold per day and their average price, are estimates: an auction that's gone at the next hourly snapshot (or a stack with fewer units) counts as sold, unless it could have run out or a cheaper one was still there, which means it was cancelled. Blizzard's data doesn't say what sold, so a cancel at the bottom of the list still counts.</p>
+    <p><b>"10 d of data"</b> under a regular price is how many hourly snapshots the item was listed in over the last 14 days: the more, the firmer the price.</p>
+    <p><b>Est. profit</b> is (resale price − auction house cut − deal price) × units under the deal cutoff. The resale price is the average sale price when at least 5 sold over the last 7 days, else the regular price. Snapshots are about an hour old, so a deal may already be gone.</p>
   </div></details>`;
 }
 
@@ -285,10 +385,10 @@ const AH_VIEWS = { auctions: 'Every auction', items: 'One row per item' };
 const AH_SORTS = {
   auctions: [['name', 'Name'], ['quality', 'Rarity'], ['level', 'Level'], ['time', 'Time left'], ['price', 'Price per unit'],
     ['ilvl', 'Item level'], ['deal', 'Discount']],
-  items: [['name', 'Name'], ['price', 'Buyout'], ['qty', 'Available'], ['level', 'Level'], ['ilvl', 'Item level'],
-    ['quality', 'Rarity'], ['deal', 'Discount'], ['vendor', 'Vendor profit']],
+  items: [['name', 'Name'], ['price', 'Buyout'], ['qty', 'Available'], ['sold', 'Sold per day'], ['level', 'Level'],
+    ['ilvl', 'Item level'], ['quality', 'Rarity'], ['deal', 'Discount'], ['vendor', 'Vendor profit']],
 };
-const AH_DIR = { name: 'asc', price: 'asc', qty: 'desc', level: 'desc', ilvl: 'desc', quality: 'desc', deal: 'asc', vendor: 'asc', time: 'asc' };
+const AH_DIR = { name: 'asc', price: 'asc', qty: 'desc', level: 'desc', ilvl: 'desc', quality: 'desc', deal: 'asc', vendor: 'asc', time: 'asc', sold: 'desc' };
 const AH_KEYS = ['source', 'view', 'q', 'exact', 'class', 'subclass', 'slot', 'quality', 'lmin', 'lmax', 'imin', 'imax',
   'pmin', 'pmax', 'deals', 'vendor', 'sort', 'dir', 'page'];
 const ARMORY_CLASSES = ['Weapon', 'Armor'];
@@ -520,11 +620,12 @@ function resultsHead(data, view) {
 
 function sortHeads(columns) {
   const { st } = ah;
-  return columns.map(([key, label, cls]) => {
-    if (!key) return `<th class="${cls}">${label}</th>`;
+  return columns.map(([key, label, cls, help]) => {
+    const title = help ? ` title="${esc(help)}"` : '';
+    if (!key) return `<th class="${cls}"${title}>${label}</th>`;
     const on = st.sort === key;
     const arrow = on ? (st.dir === 'asc' ? ' ▲' : ' ▼') : '';
-    return `<th class="${cls}" aria-sort="${on ? (st.dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort" data-sort="${key}">${label}${arrow}</button></th>`;
+    return `<th class="${cls}"${title} aria-sort="${on ? (st.dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort" data-sort="${key}">${label}${arrow}</button></th>`;
   }).join('');
 }
 
@@ -554,12 +655,12 @@ function auctionsTable(data) {
     ['price', 'Price per unit', 'num'], ['deal', 'vs regular', 'num']]);
   const rows = data.results.map((r) => {
     const href = `#/item/${r.item_id}?source=${st.source}&variant=${r.variant_id}`;
-    const bid = r.bid_each !== null ? `<div class="bid"><span class="lbl">Bid</span>${money(r.bid_each, false)}</div>` : '';
+    const bid = r.bid_each !== null ? `<div class="bid"><span class="lbl">Bid</span>${coins(r.bid_each)}</div>` : '';
     const buyout = r.unit_price !== null
-      ? `<div class="buyout"><span class="lbl">Buyout</span>${money(r.unit_price, false)}</div>`
+      ? `<div class="buyout"><span class="lbl">Buyout</span>${coins(r.unit_price)}</div>`
       : '<div class="muted">no buyout</div>';
     return `<tr class="link auc-row${r.deal ? ' hit' : ''}" data-href="${esc(href)}">
-      <td><div class="itemcell">${stackIcon(r.icon, r.quality, r.quantity)}<div class="meta">
+      <td><div class="itemcell"${tipAttr(r)}>${stackIcon(r.icon, r.quality, r.quantity)}<div class="meta">
         <a class="name ${qClass(r.quality)}" href="${esc(href)}">${esc(r.name)}</a>
         <div class="sub">${esc(ahSubline(r))}</div></div></div></td>
       <td class="num">${r.known ? Math.max(1, r.required_level || 0) : ''}</td>
@@ -573,17 +674,18 @@ function auctionsTable(data) {
 
 function itemsTable(data) {
   const head = sortHeads([['name', 'Item', ''], ['level', 'Lvl', 'num'], ['ilvl', 'iLvl', 'num'], ['qty', 'Available', 'num'],
-    [null, 'Bid each', 'num'], ['price', 'Buyout each', 'num'], [null, 'Regular', 'num'], ['deal', 'vs regular', 'num']]);
+    ['price', 'Buyout each', 'num'], [null, 'Regular', 'num', HISTORY_HELP], ['sold', 'Sales (7 d)', 'num', SALE_HELP],
+    ['deal', 'vs regular', 'num']]);
   const rows = data.results.map((r) => `<tr class="link ah-row" data-variant="${r.variant_id}" data-item="${r.item_id}">
-      <td><div class="itemcell">${icon(r.icon, r.quality)}<div class="meta">
+      <td><div class="itemcell"${tipAttr(r)}>${icon(r.icon, r.quality)}<div class="meta">
         <button type="button" class="linkbtn name ${qClass(r.quality)}" aria-expanded="${ah.open.has(r.variant_id)}">${esc(r.name)}</button>
         <div class="sub">${esc(ahSubline(r))}</div></div></div></td>
       <td class="num">${r.required_level > 1 ? r.required_level : ''}</td>
       <td class="num">${r.item_level ?? ''}</td>
       <td class="num">${fmtInt(r.quantity)}<div class="sub">${fmtInt(r.auctions)} ${r.auctions === 1 ? 'auction' : 'auctions'}</div></td>
-      <td class="num">${r.min_bid !== null ? money(r.min_bid) : '<span class="muted">–</span>'}</td>
-      <td class="num">${r.price !== null ? money(r.price) : '<span class="muted">bid only</span>'}</td>
-      <td class="num">${money(r.normal)}${r.ref_kind === 'listings' && r.normal ? '<div class="sub">vs other listings</div>' : ''}</td>
+      <td class="num">${r.price !== null ? money(r.price) : '<span class="muted">bid only</span>'}${r.min_bid !== null ? `<div class="sub">bid ${money(r.min_bid)}</div>` : ''}</td>
+      <td class="num">${regularCell(r)}</td>
+      <td class="num">${salesCell(r)}</td>
       <td class="num">${changeCell(r)}</td>
     </tr>`).join('');
   return `<div class="table-scroll"><table class="grid ah-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -656,9 +758,9 @@ async function toggleListings(tr, row, forceOpen = false) {
       const hit = data.cutoff && each !== null && each <= data.cutoff;
       const underVendor = row.sell_price && each !== null && each < row.sell_price;
       return `<tr class="${hit ? 'hit' : ''}"><td class="num">${fmtInt(l.quantity)}</td>`
-        + `<td class="num">${l.bid ? money(Math.ceil(l.bid / l.quantity), false) : '<span class="muted">–</span>'}</td>`
-        + `<td class="num">${each !== null ? money(each, false) : '<span class="muted">no buyout</span>'}</td>`
-        + `<td class="num">${l.buyout ? money(l.buyout, false) : '<span class="muted">–</span>'}</td>`
+        + `<td class="num">${l.bid ? coins(Math.ceil(l.bid / l.quantity)) : '<span class="muted">–</span>'}</td>`
+        + `<td class="num">${each !== null ? coins(each) : '<span class="muted">no buyout</span>'}</td>`
+        + `<td class="num">${l.buyout ? coins(l.buyout) : '<span class="muted">–</span>'}</td>`
         + `<td>${esc(l.time_left_label || '')}</td>`
         + `<td>${hit ? '<span class="pill deal">deal</span>' : ''}${underVendor ? '<span class="pill vendor">under vendor</span>' : ''}</td></tr>`;
     }).join('');
@@ -718,9 +820,10 @@ async function renderAddon(params, seq) {
     <div class="sub" id="shop-error"></div>
     <h2 class="section-title">How the addon prices your bags</h2>
     <div class="panel rules">
-      <p><b>Average price</b> is an item's regular price on that auction house: the median of its hourly market price
-        (the average of the cheapest 15% listed) over the last 14 days. Items without one yet use their long-term
-        average. Each random suffix has its own.</p>
+      <p><b>Average price</b> is what the item sold for on that auction house over the last 7 days, when at least 5
+        sold (sales are estimated from the snapshots). Otherwise it's the regular price: the median of the hourly
+        market price (the average of the cheapest 15% listed) over the last 14 days, or the long-term average when
+        there's no regular price yet. Each random suffix has its own.</p>
       <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
         <tr><td>Nobody else is selling it</td><td>posts at 150% of average</td></tr>
         <tr><td>Someone sells at average or cheaper (up to 10% above average counts as average)</td><td>doesn't post</td></tr>
@@ -808,19 +911,21 @@ function drawShop() {
         : r.units < r.deal_qty ? `${fmtInt(r.units)} of ${fmtInt(r.deal_qty)}` : fmtInt(r.units);
     return `<tr class="${picked ? (r.units ? '' : 'over') : 'off'}">
       <td><input type="checkbox" data-pick="${r.variant_id}" aria-label="Buy ${esc(r.name)}"${picked ? ' checked' : ''}></td>
-      <td><div class="itemcell">${icon(r.icon, r.quality)}<div class="meta">
+      <td><div class="itemcell"${tipAttr(r)}>${icon(r.icon, r.quality)}<div class="meta">
         <a class="name ${qClass(r.quality)}" href="${esc(itemHref(r))}">${esc(r.name)}</a>
         <div class="sub">${esc([r.subclass_name || r.class_name, r.signal === 'gap' ? 'far below other listings' : 'far below its regular price'].filter(Boolean).join(' · '))}</div></div></div></td>
       <td class="num">${money(Math.floor(r.cut), false)}</td>
       <td class="num">${unitsCell}</td>
       <td class="num">${money(picked ? r.spend : r.deal_cost)}</td>
       <td class="num">${money(r.profit)}</td>
+      <td class="num">${salesCell(r)}</td>
       <td class="num">${changeCell(r)}</td></tr>`;
   }).join('');
   box.innerHTML = `<div class="results-head ah-head"><span>${fmtInt(rows.length)} deals · ${fmtInt(rows.filter((r) => shop.picked.has(r.variant_id)).length)} picked</span>
       <button type="button" class="ghost" data-all="1">Pick all</button><button type="button" class="ghost" data-all="0">Pick none</button></div>
     <div class="table-scroll"><table class="grid shop"><thead><tr><th></th><th>Item</th><th class="num">Buy up to (each)</th>
-      <th class="num">Units</th><th class="num">Cost</th><th class="num">Est. profit</th><th class="num">vs regular</th></tr></thead>
+      <th class="num">Units</th><th class="num">Cost</th><th class="num">Est. profit</th><th class="num" title="${SALE_HELP}">Sales (7 d)</th>
+      <th class="num">vs regular</th></tr></thead>
       <tbody>${body}</tbody></table></div>`;
   $$('[data-pick]', box).forEach((c) => c.addEventListener('change', () => {
     if (c.checked) shop.picked.add(Number(c.dataset.pick)); else shop.picked.delete(Number(c.dataset.pick));
@@ -914,7 +1019,7 @@ async function loadDex(form, page) {
 
 function card(it) {
   const detail = [it.subclass_name || it.class_name, it.item_level ? `ilvl ${it.item_level}` : ''].filter(Boolean).join(' · ');
-  return `<a class="card" href="#/item/${it.id}">
+  return `<a class="card" href="#/item/${it.id}"${tipAttr({ item_id: it.id })}>
     ${icon(it.icon, it.quality, 40)}
     <div class="meta"><span class="name ${qClass(it.quality)}">${esc(it.name || `Item #${it.id}`)}</span>
       <div class="sub">${esc(detail || (it.name ? '' : 'details not loaded yet'))}</div></div>
@@ -1008,6 +1113,43 @@ async function loadMarket(item, m, range) {
   }
 }
 
+const SALE_HELP = 'Estimated from auctions that are gone (or smaller) at the next hourly snapshot. Cancels can look like sales.';
+const HISTORY_HELP = 'How many hourly snapshots the item was listed in over the last 14 days: the more, the firmer its regular price.';
+
+// How much there is to go on: hourly snapshots the item was listed in, as hours or days.
+function historyText(seen) {
+  const n = seen || 0;
+  return n >= 48 ? `${(n / 24).toFixed(n >= 240 ? 0 : 1)} d of data` : `${n} h of data`;
+}
+
+// The regular price, and under it how much history it stands on. A price taken from the other
+// listings has under a day of history by definition, so it says that instead.
+function regularCell(r) {
+  const sub = r.normal && r.ref_kind === 'listings' ? 'vs other listings' : (r.seen ? historyText(r.seen) : '');
+  const title = r.seen ? ` title="Listed in ${fmtInt(r.seen)} hourly snapshots over the last 14 days"` : '';
+  return `${money(r.normal)}${sub ? `<div class="sub"${title}>${sub}</div>` : ''}`;
+}
+
+function soldText(perDay) {
+  if (perDay === 0) return '0';
+  return perDay < 10 ? perDay.toFixed(1) : fmtInt(Math.round(perDay));
+}
+
+// Sold per day, and under it the average price they sold at.
+function salesCell(r) {
+  if (r.sold_day === null || r.sold_day === undefined) return '<span class="muted" title="Needs two snapshots an hour apart">–</span>';
+  return `<span title="${fmtInt(r.sold7 || 0)} sold over the last 7 days (estimated)">${soldText(r.sold_day)} / day</span>`
+    + `${r.sale_price ? `<div class="sub">avg ${money(r.sale_price)}</div>` : ''}`;
+}
+
+function salesTile(c) {
+  if (c.sold_day === null || c.sold_day === undefined) {
+    return tile('Sold (est.)', '<span class="muted">watching…</span>', 'needs two snapshots an hour apart', SALE_HELP);
+  }
+  return tile('Sold (est.)', `${soldText(c.sold_day)} <span class="sub">/ day</span>`,
+    c.sale_price ? `avg sale ${money(c.sale_price)} · last 7 days` : 'none seen sold this week', SALE_HELP);
+}
+
 function tile(label, value, note = '', title = '') {
   return `<div class="tile"${title ? ` title="${esc(title)}"` : ''}><div class="label">${esc(label)}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
 }
@@ -1037,6 +1179,7 @@ function renderTiles(m, h) {
     tile('Regular price', c.normal ? money(c.normal) : '<span class="muted">building…</span>',
       c.normal ? `median of ${fmtInt(c.samples)} hourly snapshots` : `needs ${h.min_samples} hourly snapshots`),
     longTermTile(h, c.min_price),
+    salesTile(c),
     tile('Deviation', c.z === null ? '<span class="muted">–</span>' : sigma(c.z), swing ? `1σ is about ±${(swing * 100).toFixed(0)}% for this item` : ''),
     tile('Market', money(c.market), 'average of the cheapest 15%'),
     tile('Listed', `${fmtInt(c.quantity)} <span class="sub">units</span>`, `${fmtInt(c.auctions)} auctions · ${esc(ago(c.taken_at))}`),
@@ -1067,7 +1210,7 @@ function renderLadder(h) {
   }
   const rows = h.ladder.map((l) => {
     const hit = h.cutoff && l.price <= h.cutoff;
-    return `<tr class="${hit ? 'hit' : ''}"><td class="num">${money(l.price, false)}</td><td class="num">${fmtInt(l.quantity)}</td>`
+    return `<tr class="${hit ? 'hit' : ''}"><td class="num">${coins(l.price)}</td><td class="num">${fmtInt(l.quantity)}</td>`
       + `<td class="num">${fmtInt(l.auctions)}</td><td>${hit ? '<span class="pill deal">deal</span>' : ''}</td></tr>`;
   }).join('');
   box.innerHTML = `<div class="table-scroll"><table class="grid"><thead><tr><th class="num">Price each</th><th class="num">Units</th><th class="num">Auctions</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
