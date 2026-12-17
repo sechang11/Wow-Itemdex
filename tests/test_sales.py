@@ -36,8 +36,8 @@ class SalesTests(unittest.TestCase):
         self.conn.close()
         self.tmp.cleanup()
 
-    def snap(self, hour, auctions):
-        collect.ingest(self.conn, self.source, auctions, T0 + hour * HOUR, self.settings)
+    def snap(self, hour, auctions, detect=True):
+        collect.ingest(self.conn, self.source, auctions, T0 + hour * HOUR, self.settings, detect_sales=detect)
 
     def sold(self):
         return [tuple(r) for r in self.conn.execute("SELECT quantity, value FROM sales ORDER BY taken_at")]
@@ -73,24 +73,39 @@ class SalesTests(unittest.TestCase):
         self.assertEqual(row["sold7"], 1)
         self.assertEqual(row["sold_day"], 12)     # 1 over the 2 hours watched, not over 62
 
+    def test_the_rate_counts_only_hours_sales_were_tracked(self):
+        for hour in range(10):  # a day of snapshots before sales tracking existed
+            self.snap(hour, [auction(1, 1, 10), auction(2, 1, 20)], detect=False)
+        self.snap(10, [auction(2, 1, 20)])  # one sold
+        self.snap(11, [auction(2, 1, 20)])  # a quiet hour still counts as watched
+        row = self.conn.execute("SELECT sold7, sold_day FROM current").fetchone()
+        self.assertEqual((row["sold7"], row["sold_day"]), (1, 12))  # 1 over 2 hours, not over 11
+
     def test_an_older_database_gets_the_new_columns(self):
         path = Path(self.tmp.name) / "old.db"
         older = "\n".join(line for line in db.SCHEMA.splitlines()
-                           if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price) ", line))
+                           if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price|proven|cut|signal|sales_gap) ",
+                                           line))
         raw = sqlite3.connect(path)
         raw.executescript(older)
         raw.execute("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, auctions) "
                     "VALUES (1, 1, 1, 0, 5, 5, 1, 1)")
+        # three snapshots an hour apart; sales were estimated for the last two (the second sold nothing at all,
+        # so only the third shows in the sales table)
+        raw.executemany("INSERT INTO snapshots VALUES (1, ?, ?, 1, 1)", [(t, t) for t in (T0, T0 + HOUR, T0 + 2 * HOUR)])
+        raw.execute("INSERT INTO sales VALUES (1, 1, ?, 1, 5)", (T0 + 2 * HOUR,))
         raw.commit()
         raw.close()
         conn = db.connect(path)
         columns = {r[1] for r in conn.execute("PRAGMA table_info(current)")}
-        row = conn.execute("SELECT seen, sold7, sold_day, sale_price FROM current").fetchone()
+        row = conn.execute("SELECT seen, sold7, sold_day, sale_price, proven, cut, signal FROM current").fetchone()
         has_tooltip = "tooltip" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}
+        gaps = [r[0] for r in conn.execute("SELECT sales_gap FROM snapshots ORDER BY taken_at")]
         conn.close()
-        self.assertLessEqual({"seen", "sold7", "sold_day", "sale_price"}, columns)
-        self.assertEqual(tuple(row), (0, None, None, None))
+        self.assertLessEqual({"seen", "sold7", "sold_day", "sale_price", "proven", "cut", "signal"}, columns)
+        self.assertEqual(tuple(row), (0, None, None, None, 0, None, None))
         self.assertTrue(has_tooltip)
+        self.assertEqual(gaps, [None, None, HOUR])  # filled in where sales were stored
 
     def test_only_the_last_week_is_kept(self):
         self.snap(0, [auction(1, 1, 10)])

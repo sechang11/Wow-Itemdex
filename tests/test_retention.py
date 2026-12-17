@@ -49,7 +49,8 @@ class PruneTests(unittest.TestCase):
                           [(live, v10, ago(35)), (live, v20, ago(25))])
             c.executemany("INSERT INTO deal_log (source_id, variant_id, taken_at, price) VALUES (?, ?, ?, 50)",
                           [(live, v10, ago(1)), (live, v10, ago(35))])
-            c.executemany("INSERT INTO snapshots VALUES (?, ?, ?, 1, 1)",
+            c.executemany("INSERT INTO snapshots (source_id, taken_at, fetched_at, auctions, variants) "
+                          "VALUES (?, ?, ?, 1, 1)",
                           [(live, ago(1), ago(1)), (live, ago(35), ago(35))])
             for source, vid, item_id, taken_at in [(live, v10, 10, ago(0.1)), (live, pet, 82800, ago(0.1)),
                                                    (dropped, v40, 40, ago(31))]:

@@ -79,9 +79,10 @@ def group_auctions(auctions) -> dict[tuple, list[tuple[int, int]]]:
 
 def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
            last_modified: str | None = None, fetched_at: int | None = None,
-           detect_sales: bool = True) -> tuple[int, int]:
+           detect_sales: bool = True, sales_gap: int | None = None) -> tuple[int, int]:
     """Store one snapshot. Returns (variants priced, deals flagged). Comparing it with the one
-    stored before estimates what sold in between (sales.py)."""
+    stored before estimates what sold in between (sales.py). Without that comparison, sales_gap
+    says how many seconds sales stored some other way cover (the demo writes made-up ones)."""
     groups = group_auctions(auctions)
     valid = [a for a in auctions if (a.get("item") or {}).get("id") and int(a.get("quantity") or 1) > 0]
     vids = db.variant_ids(conn, {variant_key(a["item"]) for a in valid} | set(groups))
@@ -101,16 +102,18 @@ def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
         ladder_rows.extend((source_id, vid, price, qty, n) for price, qty, n in s.levels[:LADDER_LEVELS])
     sold: dict = {}
     previous = conn.execute("SELECT last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
-    if detect_sales and previous and previous[0] and taken_at > previous[0]:
-        sold = sales.detect(conn, source_id, {r[1]: r[4] for r in raw_rows if r[1] > 0}, taken_at - previous[0])
+    if detect_sales and previous and previous[0] and 0 < taken_at - previous[0] <= sales.MAX_GAP:
+        sales_gap = taken_at - previous[0]  # what the estimate covers
+        sold = sales.detect(conn, source_id, {r[1]: r[4] for r in raw_rows if r[1] > 0}, sales_gap)
     with conn:
         conn.executemany("INSERT OR REPLACE INTO sales VALUES (?, ?, ?, ?, ?)",
                          [(source_id, vid, taken_at, units, value) for vid, (units, value) in sold.items()])
         conn.executemany("INSERT OR IGNORE INTO items (id) VALUES (?)", [(i,) for i in {r[3] for r in raw_rows}])
         conn.executemany("INSERT OR IGNORE INTO pets (species_id) VALUES (?)",
                          [(sp,) for sp in {k[2] for k in groups if k[2]}])
-        conn.execute("INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?, ?, ?)",
-                     (source_id, taken_at, fetched_at or int(time.time()), len(auctions), len(groups)))
+        conn.execute("INSERT OR REPLACE INTO snapshots (source_id, taken_at, fetched_at, auctions, variants, sales_gap) "
+                     "VALUES (?, ?, ?, ?, ?, ?)",
+                     (source_id, taken_at, fetched_at or int(time.time()), len(auctions), len(groups), sales_gap))
         conn.executemany("INSERT OR REPLACE INTO stats VALUES (?, ?, ?, ?, ?, ?, ?, ?)", stat_rows)
         conn.execute("DELETE FROM ladder WHERE source_id = ?", (source_id,))
         conn.executemany("INSERT INTO ladder VALUES (?, ?, ?, ?, ?)", ladder_rows)
@@ -316,6 +319,7 @@ def check_auctions(conn, api, settings, *, force: bool = False, log=print) -> di
         if not specs:
             raise SystemExit("Nothing to collect: set WOW_REALMS in .env (and/or WOW_COMMODITIES=1 for retail).")
         retire_untracked(conn, [spec.key for spec in specs], log=log)
+        analyze.rebuild_current(conn, settings, log=log)  # once, after the deal rules change
         report = {}
         for spec in specs:
             try:

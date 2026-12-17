@@ -225,19 +225,30 @@ price** (average of the cheapest 15% of units listed), the median and the quanti
 per unit: commodities report a unit price, and item auctions are buyout ÷ stack size.
 
 - **Regular price** = the median of the item's hourly market price over the last 14 days.
-- **Spread** = how much that item's price normally moves: 1.4826 × the median absolute
-  deviation of ln(price), with a 5% floor. A log scale treats a 10g → 12g move the same as
-  100g → 120g. The median-based spread ignores one-off troll listings.
+- **Proven**: a regular price only counts for deals and spikes when there's a market behind it,
+  meaning three or more listings at a time (the median over those 14 days), or sales this week
+  that averaged at least 75% of it. Otherwise it may be one seller's asking price that nobody
+  pays: a 6g 87s listing that sat unsold all day would make every 1s listing look like a
+  −130σ deal. Those items show "unproven".
+- **Spread** = how much that item's price normally moves: the larger of 1.4826 × the median
+  absolute deviation of ln(price) and the interquartile range ÷ 1.349, with a 5% floor. A log
+  scale treats a 10g → 12g move the same as 100g → 120g. Both measures ignore one-off troll
+  listings; the quartiles also catch a price that swings between two levels, which the median
+  deviation reads as zero once more than half the hours sat at one of them.
 - **Deviation (σ)** = (ln(lowest price) − ln(regular price)) ÷ spread.
-- A **deal** is a listing at least **3σ** *and* **25%** below regular, on an item normally
-  worth at least **1g**.
-- A **gap** deal needs no history: the cheapest listing is at least **50%** below the rest of
-  the current listings. New installs and newly listed items get results from the very first
-  snapshot. An item needs 12 hourly snapshots before it gets a regular price.
-- **Spikes** are the mirror image: lowest price ≥ 3σ and 25% *above* regular.
-- **Est. profit** = (resale price − AH cut − deal price) × units under the deal cutoff. The
-  resale price is the average sale price when at least 5 sold over the last 7 days, else the
-  regular price.
+- A **deal** is a listing at least **3σ** *and* **25%** below a proven regular price, on an item
+  normally worth at least **1g**.
+- A **gap** deal is for items too new to have a regular price (that takes 12 hourly snapshots):
+  the cheapest listing is at least **50%** below where the rest of the current listings sit. New
+  installs and newly listed items get results from the very first snapshot. When most units are
+  listed at the cheapest price, that price is the market and there's no gap: 67,000 arrows at 1c
+  and one stack at 28g isn't a 99.99% deal.
+- **Spikes** are the mirror image: lowest price ≥ 3σ and 25% *above* a proven regular price.
+- **Est. profit** = (resale price − AH cut − deal price) for the cheapest units under the deal
+  cutoff, but no more of them than sold over the last week: units nobody buys aren't profit, and
+  an item not seen selling earns nothing. The resale price is the average sale price when at least
+  5 sold over the last 7 days, else the regular price. The addon's shopping list stops at the same
+  number of units.
 - **Long-term average** (item pages only; deals don't use it) = an average of each day's median
   market price since tracking began, in which recent days count more: a day counts half as much
   after 60 days (`DEX_LONGTERM_HALF_LIFE_DAYS`). It averages ln(price), so a few days of silly
@@ -262,8 +273,9 @@ at its price. Two things look the same and are left out:
 - **Cancelled:** buyers take the cheapest first, so an auction that went while a cheaper one of
   the same item stayed was cancelled, not bought.
 
-From those come **sold per day** (units sold over the last 7 days ÷ the time actually watched, so
-a collector that was down doesn't drag it down) and the **average sale price** (what they cost ÷
+From those come **sold per day** (units sold over the last 7 days ÷ the time actually watched: each
+snapshot records the hour its sales were estimated over, so a collector that was down, or the time
+before sales tracking began, doesn't drag it down) and the **average sale price** (what they cost ÷
 units). They're estimates: a cancel at the bottom of the list still counts as a sale, and an
 auction listed and bought between two snapshots is never seen. Snapshots more than 2 days apart
 are skipped. Sales need two snapshots an hour or more apart, so a fresh install shows "–" for its

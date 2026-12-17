@@ -208,7 +208,7 @@ def build(path: Path, settings, *, days: int = 10, seed: int = 7, log=print) -> 
             auctions = _house_auctions(rng, ids, catalog, phases, house, hour, hours)
             # every demo snapshot has new auction ids, so comparing them would call everything sold
             collect.ingest(conn, sources[house[0]], auctions, taken_at, settings, fetched_at=taken_at + 300,
-                           detect_sales=False)
+                           detect_sales=False, sales_gap=3600 if hour else None)  # _sell_some covers the hour
         if hour % 48 == 0 and hour < hours:
             log(f"  demo: day {hour // 24 + 1}/{days}")
     with conn:  # the brand-new Forever items stay unknown, like they are in Blizzard's item data today

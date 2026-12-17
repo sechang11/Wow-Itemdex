@@ -434,7 +434,7 @@ function dealsTable({ deals, total }, direction, status) {
   }).join('');
   const noun = low ? (total === 1 ? 'deal' : 'deals') : (total === 1 ? 'spike' : 'spikes');
   const tail = low
-    ? '<th class="num">Deal qty</th><th class="num" title="(resale price − AH cut − deal price) × units under the deal cutoff">Est. profit</th>'
+    ? '<th class="num">Deal qty</th><th class="num" title="(resale price − AH cut − deal price) for the units under the deal cutoff, no more than sold over the last week">Est. profit</th>'
     : '<th class="num">Listed</th>';
   return `<div class="results-head">${fmtInt(total)} ${noun}${total > deals.length ? `, showing the top ${deals.length}` : ''}</div>
     <div class="table-scroll"><table class="grid">
@@ -458,12 +458,12 @@ function emptyDeals(status) {
 
 function howItWorks(d) {
   return `<details class="panel howto"><summary>How deals are found</summary><div class="howto-body">
-    <p><b>Regular price</b> is the median of an item's hourly market price (the average of the cheapest 15% of units listed) over the last ${d.baseline_days} days.</p>
-    <p><b>Deviation (σ)</b> says how unusual the cheapest listing is compared with how much that item's price normally moves. It is measured on a log scale with the median absolute deviation, so a single troll listing can't skew it. To count as a deal a listing must be at least ${d.sigma}σ and ${Math.round(d.discount * 100)}% below regular.</p>
-    <p><b>Gap</b> needs no history: the cheapest listing is at least ${Math.round(d.gap * 100)}% below the rest of the current listings. An item needs ${d.min_samples} hourly snapshots before it gets a regular price.</p>
+    <p><b>Regular price</b> is the median of an item's hourly market price (the average of the cheapest 15% of units listed) over the last ${d.baseline_days} days. It only counts for deals once it's proven: three or more listings at a time, or sales this week at three quarters of it or more. One seller's asking price that nobody pays proves nothing, so those items show "unproven".</p>
+    <p><b>Deviation (σ)</b> says how unusual the cheapest listing is compared with how much that item's price normally moves. It is measured on a log scale with robust measures (the median absolute deviation, or the spread between the quartiles when that's wider), so a single troll listing can't skew it and a price that keeps swinging between two levels isn't taken for a steady one. To count as a deal a listing must be at least ${d.sigma}σ and ${Math.round(d.discount * 100)}% below regular.</p>
+    <p><b>Gap</b> is for items too new to have a regular price (that takes ${d.min_samples} hourly snapshots): the cheapest listing is at least ${Math.round(d.gap * 100)}% below where the rest of the current listings sit.</p>
     <p><b>Sales (7 d)</b>, units sold per day and their average price, are estimates: an auction that's gone at the next hourly snapshot (or a stack with fewer units) counts as sold, unless it could have run out or a cheaper one was still there, which means it was cancelled. Blizzard's data doesn't say what sold, so a cancel at the bottom of the list still counts.</p>
     <p><b>"10 d of data"</b> under a regular price is how many hourly snapshots the item was listed in over the last 14 days: the more, the firmer the price.</p>
-    <p><b>Est. profit</b> is (resale price − auction house cut − deal price) × units under the deal cutoff. The resale price is the average sale price when at least 5 sold over the last 7 days, else the regular price. Snapshots are about an hour old, so a deal may already be gone.</p>
+    <p><b>Est. profit</b> is (resale price − auction house cut − deal price) for the cheapest units under the deal cutoff, but no more of them than sold over the last week: units nobody buys aren't profit. The resale price is the average sale price when at least 5 sold over the last 7 days, else the regular price. Snapshots are about an hour old, so a deal may already be gone.</p>
   </div></details>`;
 }
 
@@ -891,7 +891,8 @@ async function renderAddon(params, seq) {
     <div class="panel steps"><ol>
       <li><a href="/downloads/Itemdex.zip">Download the addon</a> and extract it into your WoW: Forever folder's
         <code>Interface\\AddOns</code>, so you end up with <code>Interface\\AddOns\\Itemdex</code>.</li>
-      <li>Pick what to buy below, then <b>Download Data.lua</b>. It also carries the average prices the addon sells by.
+      <li>Pick what to buy below, then <b>Download Data.lua</b>. Each item is bought at most at its deal price, and no
+        more of it than sold there over the last week. The file also carries the average prices the addon sells by.
         Put it in <code>Interface\\AddOns\\Itemdex</code>, replacing the one there.</li>
       <li>In game, type <code>/reload</code>. The Itemdex window opens next to the auction house. Download a fresh
         Data.lua for new prices; the addon won't use one older than 29 days.</li>
@@ -974,7 +975,8 @@ function shopPlan() {
     r.spend = 0;
     if (!shop.picked.has(r.variant_id)) continue;
     const each = r.deal_cost / r.deal_qty;
-    r.units = Math.min(r.deal_qty, Math.floor(left / each));
+    // no more than sold in a week (resell_qty): more would only sit on the auction house
+    r.units = Math.min(r.deal_qty, r.resell_qty || 0, Math.floor(left / each));
     r.spend = Math.round(r.units * each);
     left -= r.spend;
   }
@@ -987,7 +989,7 @@ function drawShop() {
   const planned = rows.filter((r) => r.units > 0);
   const units = planned.reduce((n, r) => n + r.units, 0);
   const cost = planned.reduce((n, r) => n + r.spend, 0);
-  const profit = planned.reduce((n, r) => n + (r.profit || 0) * (r.units / r.deal_qty), 0);
+  const profit = planned.reduce((n, r) => n + (r.profit || 0) * (r.units / r.resell_qty), 0);
   const budget = budgetCopper();
   $('#shop-total').innerHTML = planned.length
     ? `${fmtInt(planned.length)} ${planned.length === 1 ? 'item' : 'items'} · ${fmtInt(units)} units · ${money(cost)}`
@@ -1000,9 +1002,11 @@ function drawShop() {
   }
   const body = rows.map((r) => {
     const picked = shop.picked.has(r.variant_id);
+    const capped = r.units === r.resell_qty ? 'As many as sold there over the last week' : 'As many as your budget allows';
     const unitsCell = !picked ? fmtInt(r.deal_qty)
-      : r.units === 0 ? '<span class="pill">over budget</span>'
-        : r.units < r.deal_qty ? `${fmtInt(r.units)} of ${fmtInt(r.deal_qty)}` : fmtInt(r.units);
+      : !r.resell_qty ? '<span class="pill" title="None seen selling this week: nothing to resell them to">not selling</span>'
+        : r.units === 0 ? '<span class="pill">over budget</span>'
+          : r.units < r.deal_qty ? `<span title="${capped}">${fmtInt(r.units)} of ${fmtInt(r.deal_qty)}</span>` : fmtInt(r.units);
     return `<tr class="${picked ? (r.units ? '' : 'over') : 'off'}">
       <td><input type="checkbox" data-pick="${r.variant_id}" aria-label="Buy ${esc(r.name)}"${picked ? ' checked' : ''}></td>
       <td><div class="itemcell"${tipAttr(r)}>${icon(r.icon, r.quality)}<div class="meta">
@@ -1216,12 +1220,16 @@ function historyText(seen) {
   return n >= 48 ? `${(n / 24).toFixed(n >= 240 ? 0 : 1)} d of data` : `${n} h of data`;
 }
 
+const UNPROVEN_HELP = 'Not used for deals yet: one or two listings at a time and no sales near this price this week, so it may be an asking price nobody pays.';
+
 // The regular price, and under it how much history it stands on. A price taken from the other
-// listings has under a day of history by definition, so it says that instead.
+// listings has under a day of history by definition, so it says that instead; one that isn't
+// proven yet says so, since no deals come from it.
 function regularCell(r) {
-  const sub = r.normal && r.ref_kind === 'listings' ? 'vs other listings' : (r.seen ? historyText(r.seen) : '');
-  const title = r.seen ? ` title="Listed in ${fmtInt(r.seen)} hourly snapshots over the last 14 days"` : '';
-  return `${money(r.normal)}${sub ? `<div class="sub"${title}>${sub}</div>` : ''}`;
+  const unproven = r.normal && r.ref_kind !== 'listings' && r.proven === false;
+  const sub = r.normal && r.ref_kind === 'listings' ? 'vs other listings' : unproven ? 'unproven' : (r.seen ? historyText(r.seen) : '');
+  const help = unproven ? UNPROVEN_HELP : r.seen ? `Listed in ${fmtInt(r.seen)} hourly snapshots over the last 14 days` : '';
+  return `${money(r.normal)}${sub ? `<div class="sub"${help ? ` title="${esc(help)}"` : ''}>${sub}</div>` : ''}`;
 }
 
 function soldText(perDay) {
@@ -1271,7 +1279,9 @@ function renderTiles(m, h) {
   box.innerHTML = [
     tile('Lowest now', money(c.min_price), change === null ? '' : `<span class="${change < 0 ? 'down' : 'up'}">${pct(change)}</span> vs regular`),
     tile('Regular price', c.normal ? money(c.normal) : '<span class="muted">building…</span>',
-      c.normal ? `median of ${fmtInt(c.samples)} hourly snapshots` : `needs ${h.min_samples} hourly snapshots`),
+      !c.normal ? `needs ${h.min_samples} hourly snapshots`
+        : `median of ${fmtInt(c.samples)} hourly snapshots${c.proven ? '' : ' · unproven, so no deals'}`,
+      c.normal && !c.proven ? UNPROVEN_HELP : ''),
     longTermTile(h, c.min_price),
     salesTile(c),
     tile('Deviation', c.z === null ? '<span class="muted">–</span>' : sigma(c.z), swing ? `1σ is about ±${(swing * 100).toFixed(0)}% for this item` : ''),

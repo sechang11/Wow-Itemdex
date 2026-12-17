@@ -1,7 +1,6 @@
 """SQLite storage. One file holds the itemdex, price history and current deals."""
 from __future__ import annotations
 
-import math
 import sqlite3
 from pathlib import Path
 
@@ -81,6 +80,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
   fetched_at INTEGER NOT NULL,
   auctions INTEGER,
   variants INTEGER,
+  sales_gap INTEGER,  -- seconds since the snapshot before, when sales were estimated over them (sales.py)
   PRIMARY KEY (source_id, taken_at)
 );
 
@@ -174,6 +174,9 @@ CREATE TABLE IF NOT EXISTS current (
   sold7 INTEGER,                    -- units sold over the last 7 days (estimated, see sales)
   sold_day REAL,                    -- the same per day, over the hours actually watched
   sale_price INTEGER,               -- average price those sold at, per unit
+  proven INTEGER NOT NULL DEFAULT 0, -- the regular price has a market behind it (analyze.DEEP_MARKET) or sales near it
+  cut REAL,                         -- a listing at or under this price is a deal (default thresholds), else NULL
+  signal TEXT,                      -- which test set `cut`: history or gap
   PRIMARY KEY (source_id, variant_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS current_item ON current(item_id);
@@ -213,7 +216,6 @@ def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=60, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 60000")
-    conn.create_function("exp", 1, _exp, deterministic=True)  # deal cutoffs in SQL (web.AUCTION_DEAL)
     conn.create_function("suffix", 1, suffixes.of_key, deterministic=True)  # "of the Tiger" for a bonus key
     if init:
         conn.executescript(SCHEMA)
@@ -221,18 +223,16 @@ def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
     return conn
 
 
-def _exp(x):
-    return None if x is None else math.exp(min(x, 700.0))
-
-
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that newer versions expect to databases made by older ones."""
     columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-               for table in ("sources", "variants", "items", "current")}
+               for table in ("sources", "variants", "items", "current", "snapshots")}
     added = [("sources", "ruleset TEXT"), ("sources", "faction TEXT"), ("sources", "active INTEGER NOT NULL DEFAULT 1"),
              ("variants", "suffix TEXT"),
              ("items", "tooltip TEXT"), ("current", "seen INTEGER NOT NULL DEFAULT 0"), ("current", "sold7 INTEGER"),
-             ("current", "sold_day REAL"), ("current", "sale_price INTEGER")]
+             ("current", "sold_day REAL"), ("current", "sale_price INTEGER"),
+             ("current", "proven INTEGER NOT NULL DEFAULT 0"), ("current", "cut REAL"), ("current", "signal TEXT"),
+             ("snapshots", "sales_gap INTEGER")]
     with conn:
         for table, column in added:
             if column.split()[0] in columns[table]:
@@ -242,6 +242,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
             except sqlite3.OperationalError as e:  # the collector and the website start together
                 if "duplicate column" not in str(e):
                     raise
+        if "sales_gap" not in columns["snapshots"]:
+            # sales estimated before snapshots recorded it: each snapshot with sales covered the gap before it
+            conn.execute("""
+                UPDATE snapshots SET sales_gap = taken_at - (
+                    SELECT MAX(p.taken_at) FROM snapshots p
+                    WHERE p.source_id = snapshots.source_id AND p.taken_at < snapshots.taken_at)
+                WHERE sales_gap IS NULL AND (source_id, taken_at) IN (SELECT DISTINCT source_id, taken_at FROM sales)""")
         # names for variants stored before this column existed, or before suffixes.json knew their bonus ID
         conn.execute("UPDATE variants SET suffix = suffix(bonus_key) WHERE suffix IS NULL AND bonus_key != '' "
                      "AND pet_species = 0 AND suffix(bonus_key) IS NOT NULL")

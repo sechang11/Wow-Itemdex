@@ -48,6 +48,20 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(s.gap_ref, 48_000)
         self.assertIsNone(stats.summarize([(5_000, 1)]).gap_ref)
 
+    def test_no_gap_when_the_supply_sits_at_the_cheapest_price(self):
+        # Light Shot on Horde: 67,015 units at 1c over 40 auctions, and one stack of 20 at 28g
+        s = stats.summarize([(1, 1_675)] * 40 + [(280_000, 20)])
+        self.assertEqual(s.gap_ref, 1)
+        # two at the same low price against one higher: that low price is the market
+        self.assertEqual(stats.summarize([(5_000, 1), (5_000, 1), (50_000, 1)]).gap_ref, 5_000)
+
+    def test_spread_sees_a_price_that_swings(self):
+        # Plans: Copper Chain Vest: one 6g 87s listing for 13 of 20 hours, 1s listings in the others.
+        # Over half the hours at one price makes the MAD zero; the quartiles still see the swing.
+        center, spread, _ = stats.robust_baseline([68_700] * 13 + [100] * 7)
+        self.assertEqual(round(math.exp(center)), 68_700)
+        self.assertGreater(stats.deviations(100, center, spread), -3)  # 1s is no outlier for this item
+
     def test_robust_baseline_shrugs_off_outliers(self):
         prices = [10_000] * 30 + [10_500] * 30 + [1] + [5_000_000]
         center, spread, n = stats.robust_baseline(prices)
@@ -98,8 +112,10 @@ class PipelineTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def snapshot(self, hour, price, extra=()):
+        # three listings at a time: a market, so its regular price counts without sales (analyze.DEEP_MARKET)
         auctions = [{"item": {"id": 10}, "quantity": 50, "unit_price": int(price * (1 + 0.01 * (hour % 3)))},
-                    {"item": {"id": 10}, "quantity": 50, "unit_price": int(price * 1.05)}]
+                    {"item": {"id": 10}, "quantity": 50, "unit_price": int(price * 1.05)},
+                    {"item": {"id": 10}, "quantity": 50, "unit_price": int(price * 1.08)}]
         auctions += list(extra)
         return collect.ingest(self.conn, self.source, auctions, 1_700_000_000 + hour * 3600, self.settings)
 
@@ -112,9 +128,11 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(total, 1)
         d = deals[0]
         self.assertEqual((d["item_id"], d["price"], d["deal_qty"]), (10, 30_000, 3))
-        self.assertIn(d["signal"], ("history", "both"))
+        self.assertEqual(d["signal"], "history")
         self.assertLess(d["z"], -3)
-        self.assertEqual(d["profit"], round((d["normal"] * 0.95 - 30_000) * 3))
+        self.assertTrue(d["proven"])
+        # none seen selling (these auctions have no ids to follow): nothing counts as resellable
+        self.assertEqual((d["resell_qty"], d["profit"]), (0, 0))
 
         self.snapshot(11, 250_000)  # supply dried up: price jumps
         spikes, _ = analyze.find_deals(self.conn, self.settings, direction="high")
@@ -127,6 +145,7 @@ class PipelineTests(unittest.TestCase):
         deals, _ = analyze.find_deals(self.conn, self.settings)
         self.assertEqual(deals[0]["signal"], "gap")
         self.assertIsNone(deals[0]["z"])
+        self.assertIsNone(deals[0]["profit"])  # no sales watched yet: unknown, not zero
 
     def test_min_value_filter(self):
         for hour in range(8):

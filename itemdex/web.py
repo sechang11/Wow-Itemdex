@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, categories, collect, db, retention, stats, suffixes
+from . import addon, analyze, categories, collect, db, retention, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -296,11 +296,7 @@ class Api:
         longterm = conn.execute("SELECT price, days, last_day FROM longterm WHERE source_id = ? AND variant_id = ?",
                                 (sid, vid)).fetchone()
         s = self.settings
-        cutoff = None
-        if cur is not None and cur["normal"] is not None:
-            cutoff = stats.cutoff_price(cur["normal"], cur["spread"], s.deal_sigma, s.deal_discount)
-        elif cur is not None and cur["gap_ref"]:
-            cutoff = cur["gap_ref"] * (1 - s.gap_discount)
+        cutoff = cur["cut"] if cur is not None else None  # set when refreshing `current` (analyze.deal_cutoff)
         return {"points": daily + hourly, "deals": deals, "current": dict(cur) if cur else None,
                 "ladder": ladder, "cutoff": cutoff, "start": start, "end": end,
                 "min_samples": s.min_samples, "longterm": dict(longterm) if longterm else None,
@@ -326,8 +322,9 @@ class Api:
         return {"source": source, "sigma": s.deal_sigma, "discount": s.deal_discount, "gap": s.gap_discount,
                 "min_value": s.min_value}
 
-    DEAL_CONDITION = ("((c.normal >= :min_value AND c.z <= -:sigma AND c.discount >= :discount) "
-                      "OR (c.gap_ref >= :min_value AND c.gap >= :gap))")
+    # The deal tests with the default thresholds were made when `current` was refreshed: an item is
+    # a deal when its cheapest listing is at or under its cutoff (analyze.deal_cutoff).
+    DEAL_CONDITION = "(c.cut IS NOT NULL AND c.min_price <= c.cut)"
 
     # "Abjurer's Cloak of the Tiger": the name with its random suffix, so searches find either part
     FULL_NAME = "(i.name || ' ' || v.suffix)"
@@ -384,7 +381,6 @@ class Api:
 
     def get_ah(self, conn, q):
         """Current auctions grouped per item (variant), filtered and sorted like the in-game browser."""
-        s = self.settings
         source = self._source_id(conn, q)
         page, per = _int(q, "page", 1, 1), _int(q, "per", 50, 1, 200)
         sort = _choice(q, "sort", ("name", "price", "qty", "level", "ilvl", "quality", "deal", "vendor", "sold"), "name")
@@ -432,15 +428,13 @@ class Api:
             SELECT g.*, v.item_id, v.bonus_key, v.pet_species, i.name, i.quality, i.icon, i.class_name, i.subclass_name,
                    i.inventory_type, i.item_level, i.required_level, i.sell_price, pt.name AS pet_name,
                    pt.icon AS pet_icon, c.normal, c.spread, c.z, c.discount, c.gap, c.gap_ref, c.seen, c.sold7,
-                   c.sold_day, c.sale_price
+                   c.sold_day, c.sale_price, c.proven, c.cut, c.signal
             {body} ORDER BY {order} LIMIT :limit OFFSET :offset""", p).fetchall()
         results = []
         for r in rows:
             pet = r["pet_species"]
             ref = r["normal"] or r["gap_ref"]
-            history_deal = (r["normal"] is not None and r["normal"] >= s.min_value and r["z"] is not None
-                            and r["z"] <= -s.deal_sigma and r["discount"] >= s.deal_discount)
-            gap_deal = r["gap"] is not None and r["gap_ref"] >= s.min_value and r["gap"] >= s.gap_discount
+            deal = r["cut"] is not None and r["min_price"] is not None and r["min_price"] <= r["cut"]
             results.append({
                 "item_id": r["item_id"], "variant_id": r["variant_id"],
                 "name": analyze.display_name(r["name"], r["item_id"], r["pet_name"], pet, r["bonus_key"]),
@@ -453,21 +447,20 @@ class Api:
                 "price": r["min_price"], "min_bid": r["min_bid"], "quantity": r["quantity"],
                 "auctions": r["auctions"], "normal": ref, "ref_kind": "history" if r["normal"] else "listings",
                 "z": r["z"], "change": (r["min_price"] / ref - 1) if ref and r["min_price"] else None,
-                "deal": "history" if history_deal else ("gap" if gap_deal else None),
+                "deal": r["signal"] if deal else None, "proven": bool(r["proven"]),
                 "below_vendor": bool(r["sell_price"] and r["min_price"] and r["min_price"] < r["sell_price"]),
                 "seen": r["seen"], "sold7": r["sold7"], "sold_day": r["sold_day"], "sale_price": r["sale_price"],
             })
         return {"source": source, "total": total, "page": page, "per": per, "results": results}
 
     TIME_RANK = "CASE a.time_left WHEN 'SHORT' THEN 0 WHEN 'MEDIUM' THEN 1 WHEN 'LONG' THEN 2 WHEN 'VERY_LONG' THEN 3 END"
-    # An auction is a deal when its own price is at or under the item's deal cutoff (stats.cutoff_price).
-    AUCTION_DEAL = ("((c.normal >= :min_value AND a.unit_price <= c.normal * MIN(exp(-:sigma * c.spread), 1.0 - :discount)) "
-                    "OR (c.gap_ref >= :min_value AND a.unit_price <= c.gap_ref * (1.0 - :gap)))")
+    # An auction is a deal when its own price is at or under the item's deal cutoff (analyze.deal_cutoff).
+    AUCTION_DEAL = "(c.cut IS NOT NULL AND a.unit_price <= c.cut)"
 
     AUCTION_COLUMNS = """a.auction_id, a.variant_id, v.item_id, a.quantity, a.unit_price, a.buyout, a.bid, a.time_left,
                    v.bonus_key, v.pet_species, i.name, i.quality, i.icon, i.class_name, i.subclass_name,
                    i.inventory_type, i.item_level, i.required_level, i.sell_price, pt.name AS pet_name,
-                   pt.icon AS pet_icon, c.normal, c.spread, c.gap_ref"""
+                   pt.icon AS pet_icon, c.normal, c.spread, c.gap_ref, c.cut, c.signal"""
     AUCTION_JOINS = """JOIN variants v ON v.id = a.variant_id
             LEFT JOIN items i ON i.id = v.item_id
             LEFT JOIN pets pt ON v.pet_species != 0 AND pt.species_id = v.pet_species
@@ -600,17 +593,10 @@ class Api:
             "below_vendor": bool(r["sell_price"] and price and price < r["sell_price"]),
         }
 
-    def _auction_deal(self, r, price) -> str | None:
-        """The same test as AUCTION_DEAL, for one row: which signal puts this auction under its cutoff."""
-        s = self.settings
-        if price is None:
-            return None
-        if (r["normal"] is not None and r["normal"] >= s.min_value and r["spread"] is not None
-                and price <= stats.cutoff_price(r["normal"], r["spread"], s.deal_sigma, s.deal_discount)):
-            return "history"
-        if r["gap_ref"] and r["gap_ref"] >= s.min_value and price <= r["gap_ref"] * (1 - s.gap_discount):
-            return "gap"
-        return None
+    @staticmethod
+    def _auction_deal(r, price) -> str | None:
+        """The same test as AUCTION_DEAL, for one row: the signal that puts this auction under its cutoff."""
+        return r["signal"] if price is not None and r["cut"] is not None and price <= r["cut"] else None
 
     def get_ah_facets(self, conn, q):
         """Category tree, slots and quick counts for one house's current auctions. The tree goes
@@ -681,7 +667,6 @@ class Api:
 
     def get_ah_listings(self, conn, q):
         """Every auction for one item in one house, cheapest buyout first (bid-only last)."""
-        s = self.settings
         source, vid = self._source_id(conn, q), _int(q, "variant")
         if vid is None:
             raise BadRequest("variant is required")
@@ -689,14 +674,10 @@ class Api:
             "SELECT auction_id, quantity, unit_price, buyout, bid, time_left FROM auctions "
             "WHERE source_id = ? AND variant_id = ? ORDER BY unit_price IS NULL, unit_price, quantity DESC LIMIT 300",
             (source, vid))]
-        cur = conn.execute("SELECT normal, spread, gap_ref FROM current WHERE source_id = ? AND variant_id = ?",
+        cur = conn.execute("SELECT normal, cut FROM current WHERE source_id = ? AND variant_id = ?",
                            (source, vid)).fetchone()
-        cutoff = None
-        if cur is not None and cur["normal"] is not None:
-            cutoff = stats.cutoff_price(cur["normal"], cur["spread"], s.deal_sigma, s.deal_discount)
-        elif cur is not None and cur["gap_ref"]:
-            cutoff = cur["gap_ref"] * (1 - s.gap_discount)
-        return {"listings": rows, "cutoff": cutoff, "normal": cur["normal"] if cur is not None else None}
+        return {"listings": rows, "cutoff": cur["cut"] if cur is not None else None,
+                "normal": cur["normal"] if cur is not None else None}
 
 
 def make_handler(api: Api):

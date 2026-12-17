@@ -3,9 +3,11 @@
 Two signals:
   history  the cheapest listing is `sigma` deviations below the item's regular price
            (median of its hourly market price over the last `baseline_days`), and at
-           least `discount` cheaper. Needs `min_samples` snapshots of history first.
-  gap      the cheapest listing is far below the rest of the current listings. Works
-           from the very first snapshot, so new items and fresh installs get results too.
+           least `discount` cheaper. Needs `min_samples` snapshots of history first, and a
+           proven regular price: a market behind it (several listings at a time), or sales
+           near it. A lone seller's asking price that nobody pays proves nothing.
+  gap      the cheapest listing is far below the rest of the current listings. Only for items
+           too new to have a regular price, so new items and fresh installs get results too.
 Both directions: "low" finds underpriced listings (buy), "high" finds items whose
 cheapest listing is far above normal (supply dried up: a good time to sell).
 """
@@ -14,10 +16,15 @@ from __future__ import annotations
 import math
 import time
 
-from . import categories, sales, stats, suffixes
+from . import categories, db, sales, stats, suffixes
 
 AH_CUT = 0.05  # the auction house keeps 5% of a sale...
 NEUTRAL_CUT = 0.15  # ...or 15% at a neutral (Blackwater) house
+DEEP_MARKET = 3  # listings at a time (median over the window) that make a regular price a market's...
+PROVEN_SALE = 0.75  # ...or else sales at this share of it or more, on average, over the week
+# Bump when the deal rules change: the collector then redoes `current` from the stored snapshot
+# at startup (rebuild_current), instead of waiting up to an hour for Blizzard's next one.
+CURRENT_RULES = "2"
 
 
 def ah_cut(faction: str | None) -> float:
@@ -26,12 +33,13 @@ def ah_cut(faction: str | None) -> float:
 
 def compute_baselines(conn, source_id: int, start: int, end: int, min_samples: int, wanted: set,
                       seen: dict | None = None) -> dict:
-    """Stream one source's hourly market prices (ordered by variant) into robust baselines.
-    `seen`, if given, gets how many hourly snapshots each wanted variant had in the window."""
+    """Stream one source's hourly market prices (ordered by variant) into robust baselines:
+    {variant_id: (center, spread, samples, depth)}, depth being the median number of auctions
+    listed at a time. `seen`, if given, gets how many hourly snapshots each wanted variant had."""
     out = {}
-    current, prices = None, []
+    current, prices, depths = None, [], []
     rows = conn.execute(
-        "SELECT variant_id, market FROM stats "
+        "SELECT variant_id, market, auctions FROM stats "
         "WHERE source_id = ? AND taken_at >= ? AND taken_at < ? ORDER BY variant_id",
         (source_id, start, end))
 
@@ -39,31 +47,34 @@ def compute_baselines(conn, source_id: int, start: int, end: int, min_samples: i
         if current in wanted:
             if seen is not None:
                 seen[current] = len(prices)
-            if len(prices) >= min_samples:
-                out[current] = stats.robust_baseline(prices)
+            base = stats.robust_baseline(prices) if len(prices) >= min_samples else None
+            if base:
+                out[current] = (*base, stats.median(sorted(depths)))
 
-    for vid, market in rows:
+    for vid, market, auctions in rows:
         if vid != current:
             close()
-            current, prices = vid, []
+            current, prices, depths = vid, [], []
         prices.append(market)
+        depths.append(auctions)
     close()
     return out
 
 
 def sales_by_variant(conn, source_id: int, taken_at: int) -> tuple[dict, float]:
     """({variant_id: (units, copper)} estimated sold over the last week, days of that watched).
-    Watched time is the gaps between snapshots that sales.detect could read: a collector that was
-    down for days doesn't water the rate down."""
-    times = [t for (t,) in conn.execute(
-        "SELECT taken_at FROM snapshots WHERE source_id = ? AND taken_at > ? AND taken_at <= ? ORDER BY taken_at",
-        (source_id, taken_at - sales.WINDOW_DAYS * 86400, taken_at))]
-    if len(times) < 2:
+    Watched time is what the estimates cover: each snapshot records the gap its sales were estimated
+    over, so hours before sales tracking began, or a collector that was down for days, don't water
+    the rate down, and a quiet hour with nothing sold still counts."""
+    start = taken_at - sales.WINDOW_DAYS * 86400
+    watched = conn.execute(
+        "SELECT COALESCE(SUM(sales_gap), 0) FROM snapshots WHERE source_id = ? AND taken_at > ? AND taken_at <= ?",
+        (source_id, start, taken_at)).fetchone()[0]
+    if not watched:
         return {}, 0.0
-    watched = sum(b - a for a, b in zip(times, times[1:]) if b - a <= sales.MAX_GAP)
     sold = {vid: (units, value) for vid, units, value in conn.execute(
         "SELECT variant_id, SUM(quantity), SUM(value) FROM sales WHERE source_id = ? AND taken_at > ? AND taken_at <= ? "
-        "GROUP BY variant_id", (source_id, times[0], taken_at))}
+        "GROUP BY variant_id", (source_id, start, taken_at))}
     return sold, watched / 86400
 
 
@@ -80,33 +91,64 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
         sales_cols = (units if watched else None, round(units / days, 2) if watched else None,
                       round(value / units) if units else None)
         normal = spread = z = discount = None
-        samples = 0
+        samples, proven = 0, False
         base = baselines.get(vid)
         if base:
-            center, spread, samples = base
+            center, spread, samples, depth = base
             normal = max(1, round(math.exp(center)))
             z = stats.deviations(s.min_price, center, spread)
             discount = 1.0 - s.min_price / normal
+            proven = depth >= DEEP_MARKET or bool(units and value / units >= PROVEN_SALE * normal)
         gap = 1.0 - s.min_price / s.gap_ref if s.gap_ref else None
+        cut, signal = deal_cutoff(normal, spread, proven, s.gap_ref, settings)
         rows.append((source_id, vid, item_id, taken_at, s.min_price, s.market, s.quantity, s.auctions,
-                     normal, spread, samples, z, discount, s.gap_ref, gap, seen.get(vid, 0) + 1) + sales_cols)
-
-        cut = None
-        if (normal is not None and normal >= settings.min_value and z <= -settings.deal_sigma
-                and discount >= settings.deal_discount):
-            cut = stats.cutoff_price(normal, spread, settings.deal_sigma, settings.deal_discount)
-        elif gap is not None and s.gap_ref >= settings.min_value and gap >= settings.gap_discount:
-            cut = s.gap_ref * (1 - settings.gap_discount)
-        if cut is not None:
+                     normal, spread, samples, z, discount, s.gap_ref, gap, seen.get(vid, 0) + 1)
+                    + sales_cols + (int(proven), cut, signal))
+        if cut is not None and s.min_price <= cut:
             deal_qty = sum(q for p, q, _ in s.levels if p <= cut)
             flagged.append((source_id, vid, taken_at, s.min_price, normal, s.gap_ref, z, discount, gap, deal_qty))
     with conn:
         conn.execute("DELETE FROM current WHERE source_id = ?", (source_id,))
         conn.executemany("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, "
-                         "auctions, normal, spread, samples, z, discount, gap_ref, gap, seen, sold7, sold_day, sale_price) "
-                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+                         "auctions, normal, spread, samples, z, discount, gap_ref, gap, seen, sold7, sold_day, sale_price, "
+                         "proven, cut, signal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         rows)
         conn.executemany("INSERT OR REPLACE INTO deal_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", flagged)
     return len(flagged)
+
+
+def deal_cutoff(normal, spread, proven: bool, gap_ref, settings) -> tuple[float | None, str | None]:
+    """(the price at or under which a listing is a deal, the signal) with the default thresholds,
+    or (None, None). An item with a regular price needs it proven; the gap signal is for items
+    too new to have one."""
+    if normal is not None:
+        if proven and normal >= settings.min_value:
+            return stats.cutoff_price(normal, spread, settings.deal_sigma, settings.deal_discount), "history"
+        return None, None
+    if gap_ref and gap_ref >= settings.min_value:
+        return gap_ref * (1 - settings.gap_discount), "gap"
+    return None, None
+
+
+def rebuild_current(conn, settings, log=print) -> None:
+    """Redo `current` (and that snapshot's deal log) from each house's stored latest snapshot
+    when the deal rules have changed since it was made (CURRENT_RULES)."""
+    if db.meta_get(conn, "current_rules") == CURRENT_RULES:
+        return
+    for source_id, taken_at in conn.execute(
+            "SELECT id, last_taken_at FROM sources WHERE last_taken_at IS NOT NULL").fetchall():
+        listings, item_of = {}, {}
+        for vid, item_id, qty, price in conn.execute(
+                "SELECT variant_id, item_id, quantity, unit_price FROM auctions "
+                "WHERE source_id = ? AND unit_price > 0 AND quantity > 0", (source_id,)):
+            listings.setdefault(vid, []).append((price, qty))
+            item_of[vid] = item_id
+        summaries = {vid: (item_of[vid], stats.summarize(found)) for vid, found in listings.items()}
+        with conn:
+            conn.execute("DELETE FROM deal_log WHERE source_id = ? AND taken_at = ?", (source_id, taken_at))
+        flagged = refresh_current(conn, source_id, taken_at, summaries, settings)
+        log(f"  deal rules changed: re-checked {len(summaries):,} items on house {source_id}, {flagged} flagged")
+    db.meta_set(conn, "current_rules", CURRENT_RULES)
 
 
 def compact(conn, settings, now: int | None = None) -> int:
@@ -162,14 +204,12 @@ def display_name(item_name, item_id, pet_name=None, pet_species=0, bonus_key=Non
 
 
 def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_value: int) -> dict:
-    hist_hit = (r["normal"] is not None and r["normal"] >= min_value and r["z"] is not None
-                and r["z"] <= -sigma and r["discount"] >= discount)
-    gap_hit = r["gap"] is not None and r["gap_ref"] >= min_value and r["gap"] >= gap
+    """One row of find_deals, which matched either the history test (a proven regular price) or,
+    for an item without one yet, the gap test."""
     if direction == "high":
         signal, ref, cut = "spike", r["normal"], None
-    elif hist_hit:
-        signal = "both" if gap_hit else "history"
-        ref, cut = r["normal"], stats.cutoff_price(r["normal"], r["spread"], sigma, discount)
+    elif r["normal"] is not None:
+        signal, ref, cut = "history", r["normal"], stats.cutoff_price(r["normal"], r["spread"], sigma, discount)
     else:
         signal, ref, cut = "gap", r["gap_ref"], r["gap_ref"] * (1 - gap)
     pet = r["pet_species"]
@@ -185,25 +225,34 @@ def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_valu
         "z": r["z"], "gap": r["gap"], "samples": r["samples"], "quantity": r["quantity"],
         "auctions": r["auctions"], "signal": signal, "taken_at": r["taken_at"], "cut": cut,
         "ah_cut": ah_cut(r["source_faction"]), "deal_qty": None, "deal_cost": None, "profit": None,
+        "resell_qty": None, "proven": bool(r["proven"]),
         "seen": r["seen"], "sold7": r["sold7"], "sold_day": r["sold_day"], "sale_price": r["sale_price"],
     }
 
 
 def _fill_ladder(conn, d: dict) -> None:
     """How many units sit under the deal cutoff, what they cost, and what flipping them could earn:
-    resold at the average sale price when enough sold over the week, else at the regular price."""
+    resold at the average sale price when enough sold over the week, else at the regular price,
+    for no more units than sell in a week (resell_qty, the cheapest first). Unknown (None) until
+    sales have been watched for an hour."""
     if d["cut"] is None:
         return
     qty, cost, profit = 0, 0, 0.0
     sells = d["sale_price"] and (d["sold7"] or 0) >= sales.MIN_SALES
     resale = (d["sale_price"] if sells else d["normal"]) * (1 - d["ah_cut"])
+    demand = None if d["sold_day"] is None else round(d["sold_day"] * sales.WINDOW_DAYS)
+    left = demand or 0
     for price, q in conn.execute(
             "SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? AND price <= ? ORDER BY price",
             (d["source_id"], d["variant_id"], d["cut"])):
         qty += q
         cost += price * q
-        profit += max(0.0, resale - price) * q
-    d["deal_qty"], d["deal_cost"], d["profit"] = qty, cost, round(profit)
+        take = min(q, left)
+        left -= take
+        profit += max(0.0, resale - price) * take
+    d["deal_qty"], d["deal_cost"] = qty, cost
+    d["resell_qty"] = None if demand is None else min(qty, demand)
+    d["profit"] = None if demand is None else round(profit)
 
 
 def _sort_key(sort: str, direction: str):
@@ -228,10 +277,10 @@ def find_deals(conn, settings, *, source_id: int | None = None, direction: str =
     gap = settings.gap_discount if gap is None else float(gap)
     min_value = settings.min_value if min_value is None else int(min_value)
     params: dict = {"sigma": sigma, "discount": discount, "gap": gap, "min_value": min_value}
-    history = "(c.normal >= :min_value AND c.z <= -:sigma AND c.discount >= :discount)"
-    gap_cond = "(c.gap_ref >= :min_value AND c.gap >= :gap)"
+    history = "(c.proven AND c.normal >= :min_value AND c.z <= -:sigma AND c.discount >= :discount)"
+    gap_cond = "(c.normal IS NULL AND c.gap_ref >= :min_value AND c.gap >= :gap)"  # no regular price yet
     if direction == "high":
-        cond = "(c.normal >= :min_value AND c.z >= :sigma AND c.min_price >= c.normal * (1 + :discount))"
+        cond = "(c.proven AND c.normal >= :min_value AND c.z >= :sigma AND c.min_price >= c.normal * (1 + :discount))"
     elif signal == "history":
         cond = history
     elif signal == "gap":

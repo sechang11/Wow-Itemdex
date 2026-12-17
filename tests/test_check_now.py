@@ -47,7 +47,8 @@ class DueTests(unittest.TestCase):
 
     def snapshots(self, times):
         with self.conn:
-            self.conn.executemany("INSERT INTO snapshots VALUES (?, ?, ?, 0, 0)",
+            self.conn.executemany("INSERT INTO snapshots (source_id, taken_at, fetched_at, auctions, variants) "
+                                  "VALUES (?, ?, ?, 0, 0)",
                                   [(self.sid, t, t) for t in times])
             self.conn.execute("UPDATE sources SET last_taken_at = ? WHERE id = ?", (max(times), self.sid))
 
