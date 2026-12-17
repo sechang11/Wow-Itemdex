@@ -483,7 +483,7 @@ const AH_SORTS = {
 const AH_DIR = { name: 'asc', price: 'asc', qty: 'desc', level: 'desc', ilvl: 'desc', quality: 'desc', deal: 'asc', vendor: 'asc', time: 'asc', sold: 'desc' };
 const AH_KEYS = ['source', 'view', 'q', 'exact', 'class', 'subclass', 'slot', 'quality', 'lmin', 'lmax', 'imin', 'imax',
   'pmin', 'pmax', 'deals', 'vendor', 'sort', 'dir', 'page'];
-const ARMORY_CLASSES = ['Weapon', 'Armor'];
+const ARMORY_CLASSES = [2, 4]; // Weapons and Armor: the categories the slot filter is for
 const ah = { st: null, facets: null, status: null, seq: 0, open: new Set() };
 const ahView = () => (ah.st.view === 'items' ? 'items' : 'auctions');
 
@@ -647,7 +647,7 @@ function renderCategories() {
   }));
   // the slot filter only makes sense for gear
   const cls = facets.classes.find((x) => String(x.id) === String(st.class));
-  const gear = !st.class || (cls && ARMORY_CLASSES.includes(cls.name));
+  const gear = !st.class || (cls && ARMORY_CLASSES.includes(cls.id));
   const field = $('#slot-field');
   field.hidden = !gear || !facets.slots.length;
   if (!gear) st.slot = '';
@@ -945,8 +945,10 @@ async function loadShop() {
     if (!box.isConnected || form.source.value !== shop.source) return;
     shop.deals = data.deals.filter((d) => d.cut && d.deal_qty);
     shop.picked = new Set(shop.deals.map((d) => d.variant_id));
-    const classes = [...new Set(shop.deals.map((d) => d.class_name).filter(Boolean))].sort();
-    form.cls.innerHTML = [['', 'All'], ...classes.map((c) => [c, c])].map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    const listed = new Set(shop.deals.map((d) => d.class_id));
+    const classes = (await getClasses()).filter((c) => listed.has(c.id));  // the auction house's order and names
+    if (!box.isConnected || form.source.value !== shop.source) return;
+    form.cls.innerHTML = [['', 'All'], ...classes.map((c) => [c.id, c.name])].map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
     drawShop();
   } catch (err) {
     box.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
@@ -962,7 +964,7 @@ function shopPlan() {
   const form = $('#shop-form');
   const q = form.q.value.trim().toLowerCase();
   const off = (Number(form.off.value) || 0) / 100;
-  const rows = shop.deals.filter((d) => (!q || d.name.toLowerCase().includes(q)) && (!form.cls.value || d.class_name === form.cls.value)
+  const rows = shop.deals.filter((d) => (!q || d.name.toLowerCase().includes(q)) && (!form.cls.value || String(d.class_id) === form.cls.value)
     && (!off || (d.change !== null && -d.change >= off)));
   const order = { discount: (a, b) => a.change - b.change, cost: (a, b) => a.deal_cost - b.deal_cost };
   rows.sort(order[form.sort.value] || ((a, b) => (b.profit || 0) - (a.profit || 0)));

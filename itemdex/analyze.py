@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import time
 
-from . import sales, stats, suffixes
+from . import categories, sales, stats, suffixes
 
 AH_CUT = 0.05  # the auction house keeps 5% of a sale...
 NEUTRAL_CUT = 0.15  # ...or 15% at a neutral (Blackwater) house
@@ -178,7 +178,8 @@ def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_valu
         "item_id": r["item_id"], "name": display_name(r["item_name"], r["item_id"], r["pet_name"], pet, r["bonus_key"]),
         "variant": variant_label(r["bonus_key"], pet), "quality": r["quality"],
         "icon": (r["pet_icon"] or r["item_icon"]) if pet else r["item_icon"],
-        "class_name": r["class_name"], "subclass_name": r["subclass_name"], "item_level": r["item_level"],
+        "class_id": categories.ah_class(r["class_id"]), "class_name": r["class_name"],
+        "subclass_name": r["subclass_name"], "item_level": r["item_level"],
         "price": r["min_price"], "normal": ref, "ref_kind": "listings" if signal == "gap" else "history",
         "change": (r["min_price"] / ref - 1) if ref else None,
         "z": r["z"], "gap": r["gap"], "samples": r["samples"], "quantity": r["quantity"],
@@ -242,8 +243,7 @@ def find_deals(conn, settings, *, source_id: int | None = None, direction: str =
         where.append("c.source_id = :source_id")
         params["source_id"] = source_id
     if class_id is not None:
-        where.append("i.class_id = :class_id")
-        params["class_id"] = class_id
+        where.append(categories.condition(class_id))  # the game's category: quivers count as Containers
     if text:
         where.append("(i.name LIKE :text ESCAPE '\\' OR p.name LIKE :text ESCAPE '\\' "
                      "OR (i.name || ' ' || v.suffix) LIKE :text ESCAPE '\\')")

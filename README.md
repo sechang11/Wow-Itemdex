@@ -109,9 +109,13 @@ python dex.py serve --demo --open
 - **Auction House:** browse one house like the in-game browser. Every auction gets its own row:
   stack size on the icon, level, time left, and bid and buyout per unit, cheapest first within
   each item. Or switch to one row per item. Blizzard's data doesn't include sellers. Filters:
-  - category tree (Weapon › One-Handed Swords...). Armor goes one level deeper, by slot, as in
-    game: Armor › Plate › Hands, Armor › Miscellaneous › Ring. Cloaks are under Miscellaneous
-    like in game, although Blizzard's item data calls them cloth armor.
+  - category tree laid out like WoW: Forever's own auction house (taken from the game's UI code):
+    Weapons, Armor, Containers, Consumables, Trade Goods, Projectile, Recipes, Quest Items,
+    Miscellaneous, in that order, with the game's names and its subcategory order (Weapons ›
+    One-Handed Axes...). Quivers and ammo pouches are Containers, as in game. Armor goes one level
+    deeper, by slot: Armor › Plate › Hands, Armor › Miscellaneous › Ring. Cloaks and shields are
+    under Miscellaneous like in game, although Blizzard's item data calls cloaks cloth armor.
+    Reagents and Keys, which the game has no category for, come last.
   - name or item ID, searched within the category you're in (*Exact match* for the full name)
   - rarity
   - required level range and item level range
@@ -421,6 +425,7 @@ itemdex/api.py       Battle.net client: OAuth, rate limiting, retries, If-Modifi
 itemdex/collect.py   fetch snapshots, group auctions into variants, store stats and auctions;
                      when the next snapshot is due; the site's Check now
 itemdex/stats.py     price math: market price, robust baseline, deviations
+itemdex/categories.py the in-game auction house's categories: order, names, what goes where
 itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
 itemdex/sales.py     estimated sales: what changed between two snapshots
 itemdex/retention.py the 30-day limit from Blizzard's API terms

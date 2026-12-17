@@ -117,11 +117,16 @@ class AuctionHouseApiTest(unittest.TestCase):
     def test_facets(self):
         f = self.api.handle("ah/facets", {})
         tree = {c["name"]: (c["n"], [s["name"] for s in c["subclasses"]]) for c in f["classes"]}
-        self.assertEqual(tree["Weapon"], (2, ["Guns", "Two-Handed Axes"]))
-        self.assertEqual(f["classes"][-1]["name"], "Not in item data yet")
+        self.assertEqual([c["name"] for c in f["classes"]], ["Weapons", "Armor", "Trade Goods", "Not in item data yet"])
+        self.assertEqual(tree["Weapons"], (2, ["Two-Handed Axes", "Guns"]))  # the game's order, not A to Z
         self.assertEqual([s["name"] for s in f["slots"]], ["Head", "Two-Hand", "Ranged"])
         self.assertEqual((f["counts"]["deals"], f["counts"]["below_vendor"], f["counts"]["items"]), (1, 1, 5))
         self.assertEqual(f["ah_cut"], 0.05)
+
+    def test_filters_list_categories_like_the_game(self):
+        self.assertEqual([c["name"] for c in self.api.handle("classes", {})], ["Weapons", "Armor", "Trade Goods"])
+        helm = self.api.handle("deals", {"source": str(self.sid)})["deals"][0]
+        self.assertEqual((helm["name"], helm["class_id"]), ("Shiny Helm", 4))  # the Addon page sorts by it
 
     def test_bad_input(self):
         for q in ({"slot": "NOPE"}, {"quality": "SHINY"}, {"sort": "random"}, {"lmin": "ten"}):
@@ -201,7 +206,8 @@ ARMOR = [
 
 
 class ArmorCategoryTest(unittest.TestCase):
-    """Armor's category tree goes down to slots, like the in-game auction house."""
+    """Armor's category tree goes down to slots, like the in-game auction house. The game files
+    cloaks and shields under Miscellaneous."""
 
     @classmethod
     def setUpClass(cls):
@@ -227,17 +233,96 @@ class ArmorCategoryTest(unittest.TestCase):
         facets = self.api.handle("ah/facets", {})
         armor_node = next(c for c in facets["classes"] if c["name"] == "Armor")
         subclasses = {s["name"]: (s["id"], s["n"], [x["name"] for x in s["slots"]]) for s in armor_node["subclasses"]}
-        self.assertEqual(subclasses["Miscellaneous"], (0, 3, ["Neck", "Cloak", "Ring"]))
+        self.assertEqual(subclasses["Miscellaneous"], (0, 4, ["Neck", "Cloak", "Ring", "Shield"]))
         self.assertEqual(subclasses["Cloth"], (1, 2, ["Head", "Chest"]))  # a robe is a chest piece
-        self.assertEqual(subclasses["Shield"], (6, 1, []))  # one slot: nothing to split
+        self.assertEqual(list(subclasses), ["Cloth", "Miscellaneous"])  # the game's order
 
     def test_filters_follow_the_tree(self):
-        self.assertEqual(self.names(**{"class": 4, "subclass": 0}), ["Gold Ring", "Jade Necklace", "Wool Cloak"])
+        self.assertEqual(self.names(**{"class": 4, "subclass": 0}),
+                         ["Gold Ring", "Jade Necklace", "Tower Shield", "Wool Cloak"])
         self.assertEqual(self.names(**{"class": 4, "subclass": 0, "slot": "CLOAK"}), ["Wool Cloak"])
+        self.assertEqual(self.names(**{"class": 4, "subclass": 0, "slot": "SHIELD"}), ["Tower Shield"])
         self.assertEqual(self.names(**{"class": 4, "subclass": 1}), ["Silk Robe", "Wool Hat"])
         self.assertEqual(self.names(**{"class": 4, "subclass": 1, "slot": "CHEST"}), ["Silk Robe"])
         grouped = self.api.handle("ah", {"class": "4", "subclass": "0", "view": "items"})["results"]
-        self.assertEqual(sorted(r["name"] for r in grouped), ["Gold Ring", "Jade Necklace", "Wool Cloak"])
+        self.assertEqual(sorted(r["name"] for r in grouped), ["Gold Ring", "Jade Necklace", "Tower Shield", "Wool Cloak"])
+
+
+def item(item_id, name, class_id, class_name, subclass_id=0, subclass_name="", inventory_type="NON_EQUIP"):
+    return {"id": item_id, "name": name, "quality": "COMMON", "class_id": class_id, "class_name": class_name,
+            "subclass_id": subclass_id, "subclass_name": subclass_name, "inventory_type": inventory_type,
+            "item_level": 20, "required_level": 15, "sell_price": 10}
+
+
+EVERY_CLASS = [  # one item in each of Forever's item classes, in A-to-Z order of Blizzard's names
+    item(31, "Hand Axe", 2, "Weapon", 0, "Axe", "WEAPON"),  # Blizzard calls both of these "Axe"
+    item(32, "Great Axe", 2, "Weapon", 1, "Axe", "TWOHWEAPON"),
+    item(33, "Dirk", 2, "Weapon", 15, "Dagger", "WEAPON"),
+    item(34, "Short Sword", 2, "Weapon", 7, "Sword", "WEAPON"),
+    item(35, "Linen Shirt", 4, "Armor", 1, "Cloth", "BODY"),
+    item(36, "Minor Healing Potion", 0, "Consumable", 1, "Potions"),
+    item(37, "Small Pouch", 1, "Container", 0, "Bag", "BAG"),
+    item(38, "Skeleton Key", 13, "Key", 0, "Key"),
+    item(39, "Rat Tail", 15, "Miscellaneous", 0, "Junk"),
+    item(40, "Rough Arrow", 6, "Projectile", 2, "Arrow", "AMMO"),
+    item(41, "Head of Onyxia", 12, "Quest", 0, "Quest"),
+    item(42, "Light Quiver", 11, "Quiver", 2, "Quiver", "BAG"),
+    item(43, "Symbol of Kings", 5, "Reagent", 0, "Reagent"),
+    item(44, "Recipe: Elixir of Fortitude", 9, "Recipe", 6, "Alchemy"),
+    item(45, "Copper Bar", 7, "Trade Goods", 7, "Metal & Stone"),
+    item(46, "Book of Wisdom", 9, "Recipe", 0, "Book"),
+]
+
+
+class CategoryOrderTest(unittest.TestCase):
+    """Categories come as WoW: Forever's auction house lists them, with the game's names."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        settings = Settings(db_path=Path(cls.tmp.name) / "order.db")
+        conn = db.connect(settings.db_path)
+        items.save_items(conn, EVERY_CLASS)
+        sid = db.upsert_source(conn, "forever:111", "Normal · Alliance", "house", house_id=111,
+                               ruleset="normal", faction="alliance")["id"]
+        listed = [it["id"] for it in EVERY_CLASS] + [999]  # 999: details not fetched yet
+        collect.ingest(conn, sid, [{"id": n, "item": {"id": i}, "buyout": 10_000, "quantity": 1, "time_left": "LONG"}
+                                   for n, i in enumerate(listed, 1)], 1_700_000_000, settings)
+        conn.close()
+        cls.api = Api(settings)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_top_level_order(self):
+        classes = self.api.handle("ah/facets", {})["classes"]
+        self.assertEqual([c["name"] for c in classes], [
+            "Weapons", "Armor", "Containers", "Consumables", "Trade Goods", "Projectile", "Recipes", "Quest Items",
+            "Miscellaneous", "Reagents", "Keys", "Not in item data yet"])  # the last three have no category in game
+        self.assertEqual([c["name"] for c in self.api.handle("classes", {})],
+                         [c["name"] for c in classes[:-1]])
+
+    def subclasses(self, name):
+        node = next(c for c in self.api.handle("ah/facets", {})["classes"] if c["name"] == name)
+        return [(s["id"], s["name"]) for s in node["subclasses"]]
+
+    def names(self, endpoint="ah/auctions", key="results", **q):
+        return sorted(r["name"] for r in self.api.handle(endpoint, {k: str(v) for k, v in q.items()})[key])
+
+    def test_weapons_one_handed_first_and_told_apart(self):
+        self.assertEqual(self.subclasses("Weapons"),
+                         [(0, "One-Handed Axes"), (7, "One-Handed Swords"), (15, "Daggers"), (1, "Two-Handed Axes")])
+
+    def test_quivers_are_containers(self):
+        self.assertEqual(self.subclasses("Containers"), [(0, "Bag"), (102, "Quiver")])
+        self.assertEqual(self.names(**{"class": 1}), ["Light Quiver", "Small Pouch"])
+        self.assertEqual(self.names(**{"class": 1, "subclass": 102}), ["Light Quiver"])
+        self.assertEqual(self.names(**{"class": 1, "subclass": 0}), ["Small Pouch"])
+        self.assertEqual(self.names("items", "items", **{"class": 1}), ["Light Quiver", "Small Pouch"])  # Itemdex
+
+    def test_books_last_in_recipes(self):
+        self.assertEqual(self.subclasses("Recipes"), [(6, "Alchemy"), (0, "Book")])
 
 
 if __name__ == "__main__":

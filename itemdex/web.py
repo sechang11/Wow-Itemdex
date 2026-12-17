@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, collect, db, retention, stats, suffixes
+from . import addon, analyze, categories, collect, db, retention, stats, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -26,10 +26,7 @@ SLOTS = {
     "RANGED": "Ranged", "THROWN": "Thrown", "RELIC": "Relic", "AMMO": "Ammo", "BAG": "Bag",
 }
 SLOT_ALIASES = {"ROBE": "CHEST", "RANGEDRIGHT": "RANGED"}  # same slot in game
-ARMOR = 4  # Blizzard's item class id for armor
-# The in-game auction house lists cloaks under Armor › Miscellaneous, next to rings and necklaces,
-# although Blizzard's item data calls them cloth armor. The category tree and its filter follow the game.
-AH_SUBCLASS = f"CASE WHEN i.class_id = {ARMOR} AND i.inventory_type = 'CLOAK' THEN 0 ELSE i.subclass_id END"
+ARMOR = categories.ARMOR
 TIME_LEFT = {"SHORT": "Short", "MEDIUM": "Medium", "LONG": "Long", "VERY_LONG": "Very long"}
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -139,9 +136,12 @@ class Api:
             return {**self.get_check(conn, {}), "started": started}
 
     def get_classes(self, conn, q):
-        return [dict(r) for r in conn.execute(
-            "SELECT class_id AS id, class_name AS name, COUNT(*) AS n FROM items "
-            "WHERE class_id IS NOT NULL AND missing = 0 GROUP BY class_id ORDER BY class_name")]
+        """Item categories for the filters, in the in-game auction house's order and with its names."""
+        rows = conn.execute(
+            f"SELECT {categories.CLASS_SQL} AS id, MIN(i.class_name) AS name, COUNT(*) AS n FROM items i "
+            "WHERE i.class_id IS NOT NULL AND i.missing = 0 GROUP BY 1").fetchall()
+        return sorted(({**dict(r), "name": categories.NAMES.get(r["id"]) or r["name"]} for r in rows),
+                      key=lambda c: categories.class_order(c["id"]))
 
     def get_deals(self, conn, q):
         discount, gap = _float(q, "discount"), _float(q, "gap")
@@ -176,8 +176,7 @@ class Api:
                 params.append(like)
         class_id = _int(q, "class")
         if class_id is not None:
-            where.append("i.class_id = ?")
-            params.append(class_id)
+            where.append(categories.condition(class_id))
         if q.get("listed") == "1":
             where.append("c.item_id IS NOT NULL")
         base = ("FROM items i LEFT JOIN (SELECT item_id, MIN(min_price) AS min_price, SUM(quantity) AS quantity "
@@ -355,12 +354,7 @@ class Api:
         if class_id == -1:
             where.append("i.name IS NULL")  # not in Blizzard's item data yet
         elif class_id is not None:
-            where.append("i.class_id = :class_id")
-            p["class_id"] = class_id
-            subclass = _int(q, "subclass")
-            if subclass is not None:
-                where.append(f"({AH_SUBCLASS}) = :subclass")
-                p["subclass"] = subclass
+            where.append(categories.condition(class_id, _int(q, "subclass")))
         slot = (q.get("slot") or "").upper()
         if slot:
             if slot not in SLOTS:
@@ -620,39 +614,41 @@ class Api:
 
     def get_ah_facets(self, conn, q):
         """Category tree, slots and quick counts for one house's current auctions. The tree goes
-        class › subclass, and on to slot under Armor (Miscellaneous › Ring, Cloth › Hands...) as in
-        game. Counts are items, not auctions."""
+        class › subclass, and on to slot under Armor (Miscellaneous › Ring, Cloth › Hands...), in the
+        in-game auction house's order and with its names. Counts are items, not auctions."""
         source = self._source_id(conn, q)
         tree: dict = {}
         slots: dict = {}
         for r in conn.execute(f"""
-                SELECT i.class_id, i.class_name, {AH_SUBCLASS} AS subclass_id, i.subclass_name, i.inventory_type,
-                       COUNT(*) AS n
+                SELECT {categories.CLASS_SQL} AS class_id, i.class_name, {categories.SUBCLASS_SQL} AS subclass_id,
+                       i.subclass_name, i.inventory_type, COUNT(*) AS n
                 FROM (SELECT DISTINCT variant_id FROM auctions WHERE source_id = ?) g
                 JOIN variants v ON v.id = g.variant_id
                 LEFT JOIN items i ON i.id = v.item_id AND i.name IS NOT NULL
                 GROUP BY i.class_id, subclass_id, i.inventory_type""", (source,)):
             key = r["class_id"] if r["class_id"] is not None else -1
-            node = tree.setdefault(key, {"id": key, "name": r["class_name"] if key != -1 else "Not in item data yet",
-                                         "n": 0, "subclasses": {}})
+            name = "Not in item data yet" if key == -1 else categories.NAMES.get(key) or r["class_name"]
+            node = tree.setdefault(key, {"id": key, "name": name, "n": 0, "subclasses": {}})
             node["n"] += r["n"]
             inv = SLOT_ALIASES.get(r["inventory_type"] or "", r["inventory_type"])
             if inv in SLOTS:
                 slots[inv] = slots.get(inv, 0) + r["n"]
             if key == -1 or r["subclass_id"] is None:
                 continue
-            name = "Miscellaneous" if key == ARMOR and r["subclass_id"] == 0 else r["subclass_name"]
+            name = categories.SUBCLASS_NAMES.get((key, r["subclass_id"])) or r["subclass_name"]
             sub = node["subclasses"].setdefault(r["subclass_id"], {"id": r["subclass_id"], "n": 0, "slots": {},
                                                                    "name": name or f"Type {r['subclass_id']}"})
             sub["n"] += r["n"]
             if key == ARMOR and inv in SLOTS:
                 sub["slots"][inv] = sub["slots"].get(inv, 0) + r["n"]
-        classes = sorted(tree.values(), key=lambda c: (c["id"] == -1, c["name"] or ""))
+        classes = sorted(tree.values(), key=lambda c: categories.class_order(c["id"]))
+        body = list(SLOTS)
         for c in classes:
-            c["subclasses"] = sorted(c["subclasses"].values(), key=lambda x: x["name"])
-            for s in c["subclasses"]:  # a slot level only where it splits something (not Shield, Libram...)
-                s["slots"] = [{"id": k, "name": label, "n": s["slots"][k]} for k, label in SLOTS.items()
-                              if k in s["slots"]] if len(s["slots"]) > 1 else []
+            c["subclasses"] = sorted(c["subclasses"].values(),
+                                     key=lambda x: categories.subclass_order(c["id"], x["id"]))
+            for s in c["subclasses"]:  # a slot level only where it splits something (not Libram, Totem...)
+                found = sorted(s["slots"], key=lambda slot: categories.slot_order(s["id"], slot, body))
+                s["slots"] = [{"id": k, "name": SLOTS[k], "n": s["slots"][k]} for k in found] if len(found) > 1 else []
         summary = conn.execute(
             "SELECT COUNT(*) AS auctions, COUNT(DISTINCT variant_id) AS items, COALESCE(SUM(quantity), 0) AS units "
             "FROM auctions WHERE source_id = ?", (source,)).fetchone()
