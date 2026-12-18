@@ -53,7 +53,19 @@ class LookupTests(unittest.TestCase):
             data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(found, 1)
         self.assertEqual(data["suffixes"], {"500": "of the Tiger"})
+        self.assertEqual(data["budgets"], {"500": [[3, 6666]]})  # Agility, two thirds of the item's budget
         self.assertTrue(all("build=1.60.1.2" in url for url in asked[1:]))
+
+    def test_suffixes_are_grouped_by_their_stats_not_their_name(self):
+        # "of the Eagle" comes in six sizes: 12718 adds 66.66% of the budget as Intellect and as Stamina,
+        # 12945 only 48%. Each is its own group
+        self.assertEqual(suffixes.of_key("12718"), suffixes.of_key("12945"))
+        self.assertEqual((suffixes.stat_group(12718), suffixes.stat_group(12945)), (12718, 12945))
+        # two "of the Owl" ids with the same stats and shares are one group, under the lower id
+        self.assertEqual(suffixes.stat_group(13202), 12691)
+        self.assertEqual(suffixes.twins(), {13060: 13025, 13202: 12691})
+        self.assertIsNone(suffixes.stat_group(5250))  # not a suffix
+        self.assertIsNone(suffixes.stat_group(None))
 
 
 class SiteTests(unittest.TestCase):

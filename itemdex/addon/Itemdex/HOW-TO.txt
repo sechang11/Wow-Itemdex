@@ -110,9 +110,11 @@ How Itemdex prices what you sell, in this order:
   auctions don't count as someone else's.
 
 Similar gear: green and blue gear with a random suffix ("of the Eagle") is compared with gear that
-has the same suffix name, slot, armor or weapon type and quality, within 3 required levels of it.
+has the same suffix stats, slot, armor or weapon type and quality, within 3 required levels of it.
 A Gypsy Tunic of the Eagle (leather chest, level 15) compares with a Scouting Robe of the Eagle
-(leather chest, level 17): the suffix gives the same stats, so they compete for the same buyers.
+(leather chest, level 17), but never with a cloth robe. "Same suffix stats" means more than the
+same name: "of the Eagle" comes in six sizes, some adding a third fewer stats than others, and
+only the same size counts. Then they carry about the same stats and compete for the same buyers.
 The website lists them in Data.lua. Their cheapest listing counts as a competitor for 12 hours
 after the website saw it; after that only their average counts.
 

@@ -5,6 +5,11 @@ and the API doesn't say what that suffix is called. The game client's own tables
 row of type 5 points a bonus list at an ItemNameDescription, whose text is the suffix. wago.tools
 publishes those tables for every client build. suffixes.json holds the names, and
 `python dex.py suffixes` rebuilds it from the newest WoW: Forever build when Blizzard adds more.
+
+One name comes in several sizes: "of the Eagle" is six bonus IDs, each adding Intellect and
+Stamina with its own share of the item's stat budget (rows of type 2: the stat, and its share in
+1/100 of a percent). The game scales that share by the item's level, quality and slot, so two
+items share their suffix stats only when the bonus IDs share stats and shares (stat_group).
 """
 from __future__ import annotations
 
@@ -43,6 +48,31 @@ def _data() -> dict:
 def names() -> dict[str, str]:
     """Bonus ID (a string, as in variant keys) -> suffix name."""
     return {str(k): str(v) for k, v in (_data().get("suffixes") or {}).items()}
+
+
+@lru_cache(maxsize=1)
+def _stat_groups() -> dict[int, int]:
+    """Suffix bonus ID -> the lowest one adding the same stats with the same shares."""
+    budgets = _data().get("budgets") or {}
+    first: dict = {}
+    out: dict[int, int] = {}
+    for bonus in sorted(int(k) for k in names()):
+        shares = budgets.get(str(bonus))
+        sig = tuple(sorted(tuple(s) for s in shares)) if shares else ("name", names()[str(bonus)])
+        out[bonus] = first.setdefault(sig, bonus)
+    return out
+
+
+def stat_group(bonus_id: int | None) -> int | None:
+    """The suffix bonus ID that stands for a suffix's stats: the lowest one adding the same stats with
+    the same shares of the item's budget (13202, an "of the Owl", is 12691's twin). Other sizes of the
+    same name are other groups. None for what isn't a suffix."""
+    return None if bonus_id is None else _stat_groups().get(int(bonus_id))
+
+
+def twins() -> dict[int, int]:
+    """Suffix bonus IDs whose stats a lower one already has -> that one (for the addon's Data.lua)."""
+    return {bonus: group for bonus, group in _stat_groups().items() if bonus != group}
 
 
 def stats_of(bonus_key: str | None) -> list[str]:
@@ -95,16 +125,20 @@ def rebuild(*, path: Path = PATH, fetch=_get, log=print) -> int:
         if r["Type"] == SUFFIX_TYPE and text.lower().startswith("of "):  # skips placeholders such as "Test"
             found[int(r["ParentItemBonusListID"])] = text
     stats: dict[int, list] = {}
+    budgets: dict[int, list] = {}
     for r in sorted(bonuses, key=lambda r: int(r["OrderIndex"] or 0)):
         bonus = int(r["ParentItemBonusListID"])
         if r["Type"] == STAT_TYPE and bonus in found:
             stat = int(r["Value_0"])
             stats.setdefault(bonus, []).append(STAT_NAMES.get(stat, f"stat {stat}"))
+            budgets.setdefault(bonus, []).append([stat, int(r["Value_1"] or 0)])  # its share, 1/100 of a percent
     data = {"source": f"wago.tools, WoW: Forever client {build}: ItemBonus type {SUFFIX_TYPE} -> ItemNameDescription",
             "suffixes": {str(k): found[k] for k in sorted(found)},
-            "stats": {str(k): stats[k] for k in sorted(stats)}}
+            "stats": {str(k): stats[k] for k in sorted(stats)},
+            "budgets": {str(k): budgets[k] for k in sorted(budgets)}}
     path.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     _data.cache_clear()
     names.cache_clear()
+    _stat_groups.cache_clear()
     log(f"{len(found)} suffix bonus IDs ({len(set(found.values()))} names) from client build {build}, written to {path}")
     return len(found)

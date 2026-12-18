@@ -186,7 +186,7 @@ python dex.py serve --demo --open
 | `deals --csv out.csv` / `--json` | Machine-readable output |
 | `serve [--port 8787] [--open]` | Runs the website on http://localhost:8787 |
 | `serve --collect` | Runs the website and the collector in one process, for hosting (see [Hosting it for friends](#hosting-it-for-friends)) |
-| `suffixes` | WoW: Forever: refreshes the random suffix names (`itemdex/suffixes.json`) from the newest game client tables |
+| `suffixes` | WoW: Forever: refreshes the random suffix names and their stat shares (`itemdex/suffixes.json`) from the newest game client tables |
 | `demo` | Rebuilds the demo database (`data/demo.db`) |
 
 Add `--demo` to any command to point it at the demo database, or `--db path` for another file.
@@ -235,12 +235,17 @@ shows what it was compared with.
 | Everyone else is more than 10% above average | posts 1 copper under the cheapest |
 | No average price yet | gear with a random suffix uses similar gear's average; anything else doesn't post |
 
-**Similar gear** is the same random suffix name on the same slot and armor or weapon type, same
-quality, within 3 required levels: a *Gypsy Tunic of the Eagle* (leather chest, level 15) and a
-*Scouting Robe of the Eagle* (leather chest, level 17). The suffix gives the same stats, so they
-compete for the same buyers. The website groups them in `Data.lua` with each level's average and
-cheapest listing; the cheapest counts as a competitor for 12 hours after the snapshot it came
-from, since gear auctions last at most a day.
+**Similar gear** carries the same suffix stats on the same slot and armor or weapon type (cloth and
+leather never mix), same quality, within 3 required levels: a *Gypsy Tunic of the Eagle* (leather
+chest, level 15) and a *Scouting Robe of the Eagle* (leather chest, level 17). "Same suffix stats"
+is stricter than the same name. In the game's tables a suffix name comes in several sizes: "of the
+Eagle" is six bonus IDs, each adding Intellect and Stamina at its own share of the item's stat
+budget (44.44% to 66.66%), which the game scales by item level, quality and slot. So two items match
+only when their suffixes add the same stats at the same shares, whatever the item's own name.
+Then items of about the same level carry about the same stats and compete for the same buyers.
+The website groups them in `Data.lua` with each level's average and cheapest listing. The cheapest
+counts as a competitor for 12 hours after the snapshot it came from, since gear auctions last at
+most a day.
 
 The **average price** is what the item sold for on that auction house over the last 7 days,
 when at least 5 sold ([estimated](#estimated-sales)): what buyers pay counts for more than what
@@ -260,9 +265,11 @@ does a `/reload`.
 item, the most to post at (`price`), optionally the least (`floor`) and a `note`. The site makes one
 from the Lab's experiment plans, through `POST /api/addon/data` with
 `targets: [{variant_id, price, floor, note}]` next to the shopping list's
-`items: [{variant_id, max, units}]` (`units` at least 1). Since addon 2.1 it also carries `similar`,
-`{"class:subclass:INVTYPE_slot:quality:suffix name": {required level: {n, avg, low, key, name}}}`,
-and `listed`, when the snapshot behind `low` was taken. Older addons skip both.
+`items: [{variant_id, max, units}]` (`units` at least 1). It also carries `similar`,
+`{"class:subclass:INVTYPE_slot:quality:suffix": {required level: {n, avg, low, key, name}}}`, where
+`suffix` is the lowest suffix bonus ID with those stats and shares; `same_stats`, the bonus IDs that
+share a lower one's stats (`{13202 = 12691}`); and `listed`, when the snapshot behind `low` was
+taken. Addons before 2.1 skip these; 2.1 grouped by suffix name, so it finds nothing in a newer file.
 
 `Data.lua` holds Blizzard API data, so the addon refuses one older than 29 days. The prices are
 for the auction house you picked on the website: use them at that house.

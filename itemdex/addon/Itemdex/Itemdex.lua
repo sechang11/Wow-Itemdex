@@ -10,8 +10,8 @@
 --   the sell plan has a price for it            -> that price, or `undercut` under a cheaper seller,
 --                                                  never under the plan's floor
 --   no average price for the item               -> for random-suffix gear, the average of similar gear
---                                                  (same suffix, slot, type and quality, levels near);
---                                                  without one, not posted
+--                                                  (same suffix stats, slot, type and quality, levels
+--                                                  near); without one, not posted
 --   nobody else is selling it (or similar gear) -> posted at `high`% of the average (150%)
 --   someone sells it, or similar gear, at or
 --   under average + `band`%                     -> not posted
@@ -151,17 +151,19 @@ local function Target(itemID, suffix)
   return nil
 end
 
--- Random-suffix gear like this item, from the website (Data.lua's similar table): the same suffix
--- name, slot, armor or weapon type and quality. Returns that group's levels and the item's own.
+-- Random-suffix gear like this item, from the website (Data.lua's similar table): a suffix adding
+-- the same stats with the same shares of the item's stat budget (not just the same name: "of the
+-- Eagle" comes in six sizes), the same slot, armor or weapon type and quality. Returns that
+-- group's levels and the item's own required level.
 local function SimilarGroup(row)
   local d = Data()
   if not d or type(d.similar) ~= "table" or row.commodity or not row.suffix then return nil end
-  local name = type(d.suffixes) == "table" and d.suffixes[row.suffix]
+  local stats = (type(d.same_stats) == "table" and tonumber(d.same_stats[row.suffix])) or row.suffix
   local _, _, _, equipLoc, _, classID, subclassID = C_Item.GetItemInfoInstant(row.itemID)
   local _, _, quality, _, minLevel = C_Item.GetItemInfo(row.itemID)
-  if not (name and equipLoc and equipLoc ~= "" and classID and subclassID and quality and minLevel) then return nil end
+  if not (equipLoc and equipLoc ~= "" and classID and subclassID and quality and minLevel) then return nil end
   if equipLoc == "INVTYPE_ROBE" then equipLoc = "INVTYPE_CHEST" end
-  local levels = d.similar[classID .. ":" .. subclassID .. ":" .. equipLoc .. ":" .. quality .. ":" .. name]
+  local levels = d.similar[classID .. ":" .. subclassID .. ":" .. equipLoc .. ":" .. quality .. ":" .. stats]
   if type(levels) ~= "table" then return nil end
   return levels, minLevel
 end

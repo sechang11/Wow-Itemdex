@@ -14,11 +14,13 @@ folder; the game reads it when you log in or type /reload. It holds:
             instead of using its selling rules
   cut       the share of a sale the auction house keeps, for the addon's "a vendor pays more" check
   similar   random-suffix gear grouped the way the addon compares an item with similar ones: same
-            suffix name, slot, armor or weapon type and quality (similar_table), per required level
+            suffix stats, slot, armor or weapon type and quality (similar_table), per required level
+  same_stats  suffix bonus IDs whose stats a lower one already has -> that one, for the grouping
   listed    when the house's snapshot behind `similar` was taken: its cheapest listings go stale
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
 Version 2 added targets and cut; the addon still reads version 1 files. Addon 2.1 added similar and
-listed, still version 2: older addons skip them.
+listed, still version 2: older addons skip them. Addon 2.2 groups similar gear by suffix stats
+instead of suffix name: 2.1 finds no group in a newer file, so it skips those comparisons.
 """
 from __future__ import annotations
 
@@ -86,20 +88,25 @@ def equip_slot(inventory_type: str | None) -> str | None:
     return "INVTYPE_" + {"TWOHWEAPON": "2HWEAPON", "ROBE": "CHEST"}.get(inventory_type, inventory_type)
 
 
-def similar_group(class_id, subclass_id, inventory_type, quality, suffix) -> str | None:
-    """"class:subclass:INVTYPE_slot:quality:suffix name", as the addon builds it from the game's item
-    info and the link's suffix; None for what doesn't group (no suffix, or details unknown)."""
+def similar_group(class_id, subclass_id, inventory_type, quality, suffix_id) -> str | None:
+    """"class:subclass:INVTYPE_slot:quality:suffix stats", the suffix stats being the lowest suffix
+    bonus ID with the same stats and shares (suffixes.stat_group): what the addon builds from the
+    game's item info and the link's suffix. None for what doesn't group (no suffix, details unknown)."""
     slot, q = equip_slot(inventory_type), QUALITY_IDS.get(quality or "")
-    if class_id is None or subclass_id is None or slot is None or q is None or not suffix:
+    stats_id = suffixes.stat_group(suffix_id)
+    if class_id is None or subclass_id is None or slot is None or q is None or stats_id is None:
         return None
-    return f"{class_id}:{subclass_id}:{slot}:{q}:{suffix}"
+    return f"{class_id}:{subclass_id}:{slot}:{q}:{stats_id}"
 
 
 def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dict[int, dict]]:
     """Random-suffix gear for the addon's comparisons, per group (similar_group) and required level:
     {"avg": the median of the items' average prices (price_table), "n": how many have one, "low": the
     cheapest listed at the house's last snapshot, with its "key" and "name"}. The addon pools the
-    levels near its item's. A suffix name stands for the same stats; its size grows with the level."""
+    levels near its item's. In a group the suffix adds the same stats with the same shares of the
+    item's stat budget, and the slot, armor or weapon type and quality are the same, so items of
+    about the same level carry about the same stats: a Gypsy Tunic and a Scouting Robe of the
+    Eagle, but not a cloth one, or a smaller "of the Eagle"."""
     members: dict = {}  # (group, level) -> {key: [average, cheapest listed, name]}
     for item_id, bonus_key, item_name, class_id, subclass_id, inv, quality, level, low in conn.execute(f"""
             SELECT v.item_id, v.bonus_key, i.name, i.class_id, i.subclass_id, i.inventory_type, i.quality,
@@ -112,7 +119,7 @@ def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dic
         average = prices.get(key)
         if average is None and low is None:
             continue  # nothing known on this house
-        group = similar_group(class_id, subclass_id, inv, quality, suffixes.of_key(bonus_key))
+        group = similar_group(class_id, subclass_id, inv, quality, suffixes.suffix_id(bonus_key))
         if group is None:
             continue
         cell = members.setdefault((group, int(level)), {})
@@ -233,7 +240,9 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
               for key, t in plan.items()]
     lines += [" },", " prices = {"]
     lines += [f"  [{lua_string(key)}] = {price}," for key, price in prices.items()]
-    lines += [" },", f" listed = {int(src['last_taken_at'] or 0)},", " similar = {"]
+    lines += [" },", f" listed = {int(src['last_taken_at'] or 0)},", " same_stats = {"]
+    lines += [f"  [{bonus}] = {group}," for bonus, group in sorted(suffixes.twins().items())]
+    lines += [" },", " similar = {"]
     for group, levels in sorted(similar.items()):
         cells = []
         for level, e in sorted(levels.items()):

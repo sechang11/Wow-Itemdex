@@ -934,12 +934,14 @@ async function renderAddon(params, seq) {
         <tr><td>No average price yet</td><td>gear with a random suffix uses similar gear's average; anything else
           doesn't post</td></tr>
       </tbody></table>
-      <p><b>Similar gear</b> means the same random suffix on the same slot and armor or weapon type, same quality,
+      <p><b>Similar gear</b> means the same suffix stats on the same slot and armor or weapon type, same quality,
         within 3 required levels: a <i>Gypsy Tunic of the Eagle</i> (leather chest, level 15) compares with a
-        <i>Scouting Robe of the Eagle</i> (leather chest, level 17). A suffix stands for the same stats, so these
-        compete for the same buyers. The cheapest of them counts as a competitor for 12 hours after the website saw it,
-        so download Data.lua just before you sell. <b>Hover a line</b> on the Sell tab to see what it was compared with:
-        its own listings, its other suffixes and similar gear.</p>
+        <i>Scouting Robe of the Eagle</i> (leather chest, level 17), never with a cloth robe. The same suffix name
+        isn't enough: "of the Eagle" comes in six sizes, some adding a third fewer stats, and only the same size
+        counts. So these carry about the same stats and compete for the same buyers. The cheapest of them counts
+        as a competitor for 12 hours after the website saw it, so download Data.lua just before you sell.
+        <b>Hover a line</b> on the Sell tab to see what it was compared with: its own listings, its other suffixes
+        and similar gear.</p>
       <p class="sub">It never posts below what a vendor pays after the auction house's cut, or below what the addon paid
         for the item in the last 30 days (after the cut). Your own auctions don't count as others. Weapons and armor
         start unticked, so nothing you wear goes up by mistake: <code>/itemdex gear on</code> ticks them too. Change the

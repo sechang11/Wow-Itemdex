@@ -1,7 +1,7 @@
 ## Interface: 16001, 16002
 ## Title: Itemdex
 ## Notes: Buys your Itemdex shopping list and posts your bags at the auction house, one click per auction. /itemdex
-## Version: 2.1.0
+## Version: 2.2.0
 ## SavedVariables: ItemdexSettings
 
 Data.lua
