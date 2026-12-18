@@ -44,7 +44,7 @@ The first hour of tracking agrees in direction: most auctions at or under the re
 1. On the [Addon page](#/addon), pick your auction house and click **Download Data.lua for selling** (step 2 at the top). Save it as `Data.lua` in the Itemdex folder, just before you play: similar gear's listings count for 12 hours.
 2. In game, type `/reload`, then `/itemdex gear on` once, so weapons and armor are ticked too. Untick anything you want to keep.
 3. Open the auction house. The Sell tab shows each item's price, or why it won't post. **Hover a line** to see what it was compared with: its own listings, its other suffixes and similar gear.
-4. Click **Post** for each line, and **Confirm post** if the game asks. **Skip** what you'd rather keep.
+4. Click **Post** for each line, and **Confirm post** if the game asks. **Skip** what you'd rather keep. Ticked lines the addon held back come last as **Post anyway**, with a suggested price: post them or Skip them, your call.
 5. Click **Save** when you're done.
 6. A day later, unsold auctions come back by mail, without their deposits. Get a fresh `Data.lua` and run it again: the addon re-prices them against the new market.
 

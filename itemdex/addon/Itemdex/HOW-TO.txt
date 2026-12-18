@@ -88,6 +88,13 @@ SELLING (Sell tab)
       just under the cheapest, 2g 0s 0c - deposit 1s 20c
   Click Post. Stackable goods: everything you carry of it goes up in one auction. Gear: one item
   per click.
+- Ticked lines Itemdex won't post (the line says why) come up after all the others, one by one:
+      Post anyway? 5 x Healing Potion at 79c each (24 Hours)
+      Held back (its line says why). Suggested: just under the cheapest, 80c
+  The suggestion is just under the cheapest seller (this item, or similar gear), or its average
+  when nobody sells one. Click "Post anyway" to post it at that price, or Skip to keep it. With
+  nothing to base a price on, "Post anyway" stays off: post it from the auction house's own Sell
+  tab if you like. Hovering the line shows the suggestion too.
 - Sometimes the game asks you to confirm a post (before the weekly maintenance it warns that
   unsold auctions come back early and you lose the deposit). The button then says "Confirm post":
   click it to post anyway, or Skip.
@@ -158,6 +165,10 @@ MESSAGES
                                               the average, a similar one sells near the average,
                                               or there's no average price yet, for it or
                                               anything similar. Hover the line for the details.
+                                              Ticked, it comes up last as "Post anyway?".
+  "Posted ... posted anyway"                  Done: you posted a line Itemdex had held back.
+  "Itemdex has no price to suggest for ..."   Post it from the auction house's own Sell tab, or
+                                              Skip it.
   "You have 15 x ... now. Check the line above, then click Post again."
         Your bags changed since the scan. Nothing was posted.
   "The price for ... is over 10 minutes old; checking it again"   Click Post once it shows a price.

@@ -952,8 +952,11 @@ async function renderAddon(params, seq) {
         as a competitor for 12 hours after the website saw it, so download Data.lua just before you sell.
         <b>Hover a line</b> on the Sell tab to see what it was compared with: its own listings, its other suffixes
         and similar gear.</p>
-      <p class="sub">It never posts below what a vendor pays after the auction house's cut, or below what the addon paid
-        for the item in the last 30 days (after the cut). Your own auctions don't count as others. Weapons and armor
+      <p><b>Your call wins.</b> A ticked line the addon won't post comes up after all the others as <b>Post
+        anyway</b>, with a price: 1 copper under the cheapest seller (this item or similar gear), or its average when
+        nobody sells one. Click it to post at that price, or <b>Skip</b> to keep the item.</p>
+      <p class="sub">On its own it never posts below what a vendor pays after the auction house's cut, or below what the
+        addon paid for the item in the last 30 days (after the cut): only your Post anyway click can. Your own auctions don't count as others. Weapons and armor
         start unticked, so nothing you wear goes up by mistake: <code>/itemdex gear on</code> ticks them too. Change the
         numbers in game: <code>/itemdex high 150</code>, <code>/itemdex band 10</code>, <code>/itemdex undercut 1</code>,
         <code>/itemdex duration 24</code> (2, 8 or 24 hours). <code>/itemdex help</code> lists the rest.</p>

@@ -17,7 +17,9 @@
 --   under average + `band`%                     -> not posted
 --   everyone else is above that                 -> posted `undercut` copper under the cheapest of them
 -- Never at a price that earns less than a vendor pays, or than Itemdex paid, after the cut.
--- Hovering a line on the Sell tab shows what it was compared with.
+-- Hovering a line on the Sell tab shows what it was compared with. A ticked line it won't post
+-- comes up after the rest, for you to post anyway (just under the cheapest, or at its average) or
+-- skip: your call, one click as always.
 
 local ADDON = ...
 local DATA_VERSION = 2            -- the newest Data.lua this addon reads; version 1 files still work
@@ -955,13 +957,19 @@ end
 -- The price to post at and why, or nil and why not. With a sell plan: the plan's price, or just under
 -- the cheapest other seller if that's lower now, but never under the plan's floor. Without one: the
 -- selling rules in HOW-TO.txt. Either way, never under what a vendor pays or what Itemdex paid.
-local function Decide(row, offers)
+-- The cheapest someone else asks for this item now (same suffix for gear), or nil.
+local function CheapestOther(row, offers)
   local cheapest
   for _, o in ipairs(offers) do
     if o.others > 0 and (o.commodity or o.suffix == row.suffix) and (not cheapest or o.price < cheapest) then
       cheapest = o.price
     end
   end
+  return cheapest
+end
+
+local function Decide(row, offers)
+  local cheapest = CheapestOther(row, offers)
   local vendor, target = VendorFloor(row.itemID), Target(row.itemID, row.suffix)
   local price, reason, planned
   if target then
@@ -1013,13 +1021,33 @@ local function Decide(row, offers)
   return price, reason, planned
 end
 
+-- For a line Itemdex won't post, the price to post it at anyway if you say so (Post anyway): just
+-- under the cheapest competitor (this item now, or similar gear the website saw), else its average.
+-- nil when there's nothing to go on.
+local function Override(row, offers)
+  local sim = Similar(row)
+  local compete, why = CheapestOther(row, offers), nil
+  if compete then why = "just under the cheapest, " .. Money(compete) end
+  if sim and sim.low and (not compete or sim.low < compete) then
+    compete, why = sim.low, ("just under a similar one, %s at %s"):format(sim.lowName, Money(sim.low))
+  end
+  if compete and PostPrice(compete - settings.undercut) >= 1 then
+    return PostPrice(compete - settings.undercut), why
+  end
+  local avg = Average(row.itemID, row.suffix) or (sim and sim.avg)
+  if avg and PostPrice(avg) >= 1 then return PostPrice(avg), "its average, " .. Money(avg) end
+  return nil
+end
+
 local function Decided(row, offers)
   if row.state ~= "searching" then return end
   row.state, row.decidedAt, row.offers = "ready", GetTime(), offers
+  row.alt, row.altWhy = nil, nil
   if not offers then
     row.price, row.reason, row.planned = nil, "no answer from the auction house (click Scan bags to try again)", nil
   else
     row.price, row.reason, row.planned = Decide(row, offers)
+    if not row.price then row.alt, row.altWhy = Override(row, offers) end
   end
 end
 
@@ -1118,9 +1146,17 @@ local function Revalidate()
   end
 end
 
+-- The next ticked line to post: first the ones Itemdex priced, then the ones it held back, for you
+-- to post anyway or skip (the second result says it's one of those).
 local function NextRow()
+  local searching = false
   for _, row in ipairs(sell.rows) do
-    if row.checked and row.state == "ready" and row.price then return row end
+    if row.checked and row.state == "ready" and row.price then return row, false end
+    if row.checked and row.state == "searching" then searching = true end
+  end
+  if searching then return nil end  -- held-back lines come last, once every price is in
+  for _, row in ipairs(sell.rows) do
+    if row.checked and row.state == "ready" then return row, true end
   end
   return nil
 end
@@ -1140,7 +1176,8 @@ local function Posted(p, note)
   visit.posted = visit.posted + p.qty
   Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty)
   ClearPost()
-  Say(("Posted %d x %s at %s each (%s)%s."):format(p.qty, p.name, Money(p.price), DurationLabel(p.duration), note or ""))
+  Say(("Posted %d x %s at %s each (%s)%s%s."):format(p.qty, p.name, Money(p.price), DurationLabel(p.duration),
+    p.anyway and ", posted anyway" or "", note or ""))
   if Refresh then Refresh() end
 end
 
@@ -1186,7 +1223,7 @@ local function Deposit(row, qty)
 end
 
 local function Recheck(row)
-  row.state, row.price, row.reason = "searching", nil, nil
+  row.state, row.price, row.reason, row.alt, row.altWhy = "searching", nil, nil, nil, nil
   SearchRows({ row }, sell.token)
 end
 
@@ -1213,9 +1250,13 @@ local function PostClick()  -- runs from your click: at most one post call per c
     return Refresh()
   end
   if buy.state or sell.state then return end  -- waiting for the auction house: the button is off anyway
-  local row = NextRow()
+  local row, anyway = NextRow()
   if not row then
     Say("Nothing ticked is ready to post. Tick items in the list, or click Scan bags.")
+    return Refresh()
+  end
+  if anyway and not row.alt then
+    Say("Itemdex has no price to suggest for " .. RowName(row) .. ". Post it from the auction house's own Sell tab, or Skip it.")
     return Refresh()
   end
   local loc, n = Locate(row)
@@ -1242,8 +1283,8 @@ local function PostClick()  -- runs from your click: at most one post call per c
   if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then
     return Say("The auction house is busy for a moment. Click Post again.")
   end
-  p = { row = row, name = RowName(row), commodity = row.commodity, qty = qty, price = row.price,
-        duration = settings.duration, at = GetTime(), before = CountInBags(row) }
+  p = { row = row, name = RowName(row), commodity = row.commodity, qty = qty, price = anyway and row.alt or row.price,
+        anyway = anyway, duration = settings.duration, at = GetTime(), before = CountInBags(row) }
   sell.pending = p
   local needsConfirmation
   if row.commodity then
@@ -1381,6 +1422,7 @@ local function CompareTooltip(row)
     Line("So: ", "post at " .. Money(row.price))
   else
     Line("So: ", "won't post, " .. tostring(row.reason or "?"))
+    Line("Tick it to post anyway at: ", row.alt and (Money(row.alt) .. ", " .. row.altWhy) or "no price to suggest")
   end
 end
 
@@ -1423,7 +1465,18 @@ local function SellPreview(d)
   elseif sell.state == "posting" then
     return ("Posting %d x %s at %s each..."):format(p.qty, p.name, Money(p.price)), "Posting...", false
   end
-  local row = NextRow()
+  local row, anyway = NextRow()
+  if row and anyway then  -- ticked, but Itemdex held it back: yours to post anyway, or skip
+    local qty = row.commodity and row.count or 1
+    if not row.alt then
+      return ("Itemdex won't post %d x %s and has no price to suggest."):format(qty, RowName(row))
+        .. "\n" .. GREY .. "Post it from the auction house's own Sell tab, or Skip.|r", "Post anyway", false
+    end
+    local deposit = Deposit(row, qty)
+    return ("Post anyway? %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.alt), DurationLabel(settings.duration))
+      .. "\n" .. GREY .. "Held back (its line says why). Suggested: " .. row.altWhy
+      .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r", "Post anyway", true
+  end
   if row then
     local qty = row.commodity and row.count or 1
     local deposit = Deposit(row, qty)

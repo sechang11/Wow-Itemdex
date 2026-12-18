@@ -227,7 +227,9 @@ bags that can be auctioned, priced item by item. Trade goods, consumables and an
 plan start ticked; gear doesn't, unless you type `/itemdex gear on`. Each stackable item is one
 line, and all of it goes up in one post. **Post** posts the next ticked line, after checking it's
 still the same item in your bags. Auctions last 24 hours by default (2, 8 or 24). Hovering a line
-shows what it was compared with.
+shows what it was compared with. Ticked lines the rules hold back come up after the rest as **Post
+anyway**, priced 1 copper under the cheapest seller (this item or similar gear), or at the average
+when nobody sells one; **Skip** keeps the item. With nothing to price it by, it can only be skipped.
 
 | On the auction house now | The addon |
 |---|---|
