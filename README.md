@@ -278,6 +278,17 @@ taken. Addons before 2.1 skip these; 2.1 grouped by suffix name, so it finds not
 `Data.lua` holds Blizzard API data, so the addon refuses one older than 29 days. The prices are
 for the auction house you picked on the website: use them at that house.
 
+**Your bags** (`/#/bags`, unlisted, linked from the Addon page): since 2.4 the addon keeps each
+character's bags in its saved file (`ItemdexSettings.bags["Name - Realm"] = {t, items = {{bag,
+slot, id, n, link, bound}}}`), updated as the bags change and written by the game on `/reload` or
+logout. The page reads that file (`WTF\Account\<account>\SavedVariables\Itemdex.lua`) in the
+browser with a small Lua table reader, keeps what it read in the browser's local storage until
+**Forget my bags**, and sends only item IDs and the bonus IDs of their links to
+`POST /api/bags` (`{"items": [{"id", "bonus"}]}`), which answers with each item's usual price,
+cheapest listing, units listed and sales per day on every house. The page lists the items by bag
+with their worth, the house that nets the most after its cut, and what the addon's rules would do
+with them at their default numbers.
+
 ## How deals are found
 
 For every snapshot and every item, the collector stores the **lowest price**, the **market

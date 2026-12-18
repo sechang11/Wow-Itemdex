@@ -184,3 +184,12 @@ SAFETY
   price is checked again before you confirm.
 - Itemdex keeps a log of what it bought and posted (time, item, amount, price) in
   ...\_forever_\WTF\Account\<your account>\SavedVariables\Itemdex.lua, under "log".
+
+
+YOUR BAGS ON THE WEBSITE
+Itemdex also writes down what's in each character's bags (not the bank) in that same file, under
+"bags": the item links and counts, kept up to date as your bags change. The game saves the file
+when you type /reload or log out. On the website, open Your bags (linked from the Addon page) and
+pick that file: your browser reads it there, and only the item numbers go to the website, which
+lists each item with its usual price, the cheapest listing, sales per day and the best house to
+sell it on.

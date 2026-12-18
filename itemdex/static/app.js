@@ -231,6 +231,7 @@ async function render() {
     else if (view === 'deals' || view === 'spikes') await renderDeals(params, view === 'spikes' ? 'high' : 'low', seq);
     else if (view === 'dex') await renderDex(params, seq);
     else if (view === 'addon') await renderAddon(params, seq);
+    else if (view === 'bags') await renderBags(params, seq);
     else if (view === 'lab') await renderLab(params, seq);
     else if (view === 'item' && /^\d+$/.test(parts[1] || '')) await renderItem(Number(parts[1]), params, seq);
     else app.innerHTML = '<div class="panel empty">Nothing here. <a href="#/ah">Back to the auction house</a></div>';
@@ -912,6 +913,7 @@ async function renderAddon(params, seq) {
         stackable goods take a second click to confirm the final price. The addon won't use a Data.lua older than 29
         days.</li>
     </ol>
+    <p class="sub">To see what's in your bags priced on every auction house, open <a href="#/bags">Your bags</a>.</p>
     <div class="sub" id="sell-error"></div></div>
     <h2 class="section-title">Shopping list (optional)</h2>
     <p class="sub shop-intro">Deals on this auction house: listings far under the item's usual price. Tick what the addon
@@ -1111,6 +1113,279 @@ async function downloadData(sellOnly) {
   } catch (err) {
     error.textContent = `Couldn't make the file: ${err.message}`;
   }
+}
+
+// ------------------------------------------------------------------------------ your bags
+
+// The files the game writes for addons (SavedVariables) are Lua: Name = { ["key"] = value, ... }.
+// This reads that much Lua: {name: value} per top-level assignment; tables become objects keyed
+// as in Lua (a list's items under 1, 2, ...).
+function parseSavedVariables(text) {
+  let i = 0;
+  const n = text.length;
+  const fail = (why) => { throw new Error(`${why} at character ${i}`); };
+  const skip = () => {
+    for (;;) {
+      while (i < n && /\s/.test(text[i])) i += 1;
+      if (!text.startsWith('--', i)) return;
+      const long = /^--\[(=*)\[/.exec(text.slice(i, i + 40));
+      const end = long ? text.indexOf(`]${long[1]}]`, i) : text.indexOf('\n', i);
+      i = end < 0 ? n : end + (long ? long[1].length + 2 : 1);
+    }
+  };
+  const ESCAPES = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', '\\': '\\', '"': '"', "'": "'", '\n': '\n' };
+  const string = () => {
+    const quote = text[i];
+    let out = '';
+    for (i += 1; i < n && text[i] !== quote; i += 1) {
+      if (text[i] !== '\\') { out += text[i]; continue; }
+      i += 1;
+      const digits = /^\d{1,3}/.exec(text.slice(i, i + 3));
+      if (digits) { out += String.fromCharCode(Number(digits[0])); i += digits[0].length - 1; } else out += ESCAPES[text[i]] ?? text[i];
+    }
+    if (i >= n) fail('a string never ends');
+    i += 1;
+    return out;
+  };
+  const value = () => {
+    skip();
+    if (text[i] === '{') return table();
+    if (text[i] === '"' || text[i] === "'") return string();
+    const num = /^-?(?:0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i.exec(text.slice(i, i + 40));
+    if (num) { i += num[0].length; return Number(num[0]); }
+    for (const [word, v] of [['true', true], ['false', false], ['nil', null]]) {
+      if (text.startsWith(word, i)) { i += word.length; return v; }
+    }
+    return fail(`unexpected ${JSON.stringify(text[i] ?? 'end of file')}`);
+  };
+  const expect = (c) => { skip(); if (text[i] !== c) fail(`expected ${c}`); i += 1; };
+  const table = () => {
+    i += 1;
+    const out = {};
+    for (let next = 1; ;) {
+      skip();
+      if (text[i] === '}') { i += 1; return out; }
+      const name = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(text.slice(i, i + 200));
+      if (text[i] === '[') {
+        i += 1;
+        const k = value();
+        expect(']');
+        expect('=');
+        out[k] = value();
+      } else if (name && !['true', 'false', 'nil'].includes(name[1])) {
+        i += name[0].length;
+        out[name[1]] = value();
+      } else {
+        out[next] = value();
+        next += 1;
+      }
+      skip();
+      if (text[i] === ',' || text[i] === ';') i += 1;
+    }
+  };
+  const result = {};
+  for (skip(); i < n; skip()) {
+    const name = /^([A-Za-z_]\w*)\s*=/.exec(text.slice(i, i + 200));
+    if (!name) fail('expected a name');
+    i += name[0].length;
+    result[name[1]] = value();
+  }
+  return result;
+}
+
+// An item link's item ID, bonus IDs and name: |Hitem:id:enchant:gems x4:suffix:unique:level:spec:mods:context:numBonus:bonus...|h[Name]|h
+function parseItemLink(link) {
+  const m = /item:([-\d:]+)/.exec(link || '');
+  if (!m) return null;
+  const f = m[1].split(':');
+  const count = Number(f[12]) || 0;
+  return { id: Number(f[0]), bonus: f.slice(13, 13 + count).map(Number).filter((b) => b > 0),
+           name: (/\[([^\]]*)\]/.exec(link) || [])[1] || '' };
+}
+
+const BAG_NAMES = ['Backpack', 'Bag 1', 'Bag 2', 'Bag 3', 'Bag 4', 'Reagent bag'];
+const BAGS_KEY = 'itemdex.bags';  // the bags read last time, kept in this browser
+const bags = { chars: null, who: '', source: '', prices: null };
+
+// The addon's settings file -> {"Name - Realm": {t, items: [{bag, slot, id, n, link, bound}]}}
+function bagsFromFile(text) {
+  const saved = parseSavedVariables(text).ItemdexSettings;
+  const chars = saved && saved.bags;
+  if (!chars || typeof chars !== 'object' || !Object.keys(chars).length) {
+    throw new Error("This file has no bags in it. Use Itemdex 2.4 or newer, log in, and type /reload, then pick it again.");
+  }
+  const out = {};
+  for (const [who, entry] of Object.entries(chars)) {
+    out[who] = { t: Number(entry.t) || 0, items: Object.values(entry.items || {}).filter((x) => x && x.id) };
+  }
+  return out;
+}
+
+async function renderBags(params, seq) {
+  const status = await getStatus();
+  if (stale(seq)) return;
+  if (!bags.chars) {
+    try { bags.chars = JSON.parse(localStorage.getItem(BAGS_KEY) || 'null'); } catch { bags.chars = null; }
+  }
+  bags.source = status.sources.some((s) => String(s.id) === params.source) ? params.source
+    : bags.source || String((status.sources[0] || {}).id || '');
+  app.innerHTML = `
+    <h1>Your bags</h1>
+    <p class="lede">What's in your bags, priced on every auction house. The Itemdex addon saves your bags in its own
+      file; pick that file here. Your browser reads it: only the item numbers go to the website, to look up prices.</p>
+    <div class="panel steps"><ol>
+      <li>With the addon installed (version 2.4 or newer, from the <a href="#/addon">Addon page</a>), log in and type
+        <code>/reload</code>, or log out. That's when the game writes the addon's file.</li>
+      <li>Pick <code>World of Warcraft\\_forever_\\WTF\\Account\\<i>your account</i>\\SavedVariables\\Itemdex.lua</code>
+        (not the one in <code>Interface\\AddOns</code>):
+        <div class="addon-get"><input type="file" id="bags-file" accept=".lua">
+          <button type="button" class="ghost" id="bags-forget"${bags.chars ? '' : ' hidden'}>Forget my bags</button></div>
+        This browser keeps what it read until you pick another file or click Forget.</li>
+    </ol><div class="sub" id="bags-error"></div></div>
+    <div id="bags-body"></div>`;
+  $('#bags-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    $('#bags-error').textContent = '';
+    try {
+      bags.chars = bagsFromFile(await file.text());
+      bags.who = '';
+      bags.prices = null;
+      localStorage.setItem(BAGS_KEY, JSON.stringify(bags.chars));
+      $('#bags-forget').hidden = false;
+      await drawBags();
+    } catch (err) {
+      $('#bags-error').textContent = `Couldn't read that file: ${err.message}`;
+    }
+  });
+  $('#bags-forget').addEventListener('click', () => {
+    localStorage.removeItem(BAGS_KEY);
+    Object.assign(bags, { chars: null, who: '', prices: null });
+    $('#bags-forget').hidden = true;
+    $('#bags-body').innerHTML = '';
+  });
+  if (bags.chars) await drawBags();
+}
+
+// What the addon would do with it, roughly: its rules with their default numbers, on the snapshot
+const bagHint = (avg, cheapest, vendor, cut) => {
+  if (!avg) return ['no average yet', 'Gear with a random suffix may still get one from similar gear in game.'];
+  let price = cheapest === null || cheapest === undefined ? Math.floor(avg * 1.5) : null;
+  if (price === null && cheapest <= avg * 1.1) return ['wait', 'Others list it at or near its average: the addon holds it back.'];
+  if (price === null) price = cheapest - 1;
+  if (vendor && price * (1 - cut) < vendor) return ['vendor it', 'A vendor pays more than this would, after the cut.'];
+  return [`post at ${money(price)}`, cheapest === null || cheapest === undefined ? 'Nobody lists it: 150% of its average.'
+    : 'Others list it well above average: 1 copper under the cheapest.'];
+};
+
+async function drawBags() {
+  const body = $('#bags-body');
+  const status = await getStatus();
+  const names = Object.keys(bags.chars).sort();
+  if (!names.includes(bags.who)) {
+    bags.who = names.reduce((a, b) => ((bags.chars[b].t || 0) > (bags.chars[a].t || 0) ? b : a), names[0]);
+  }
+  const char = bags.chars[bags.who];
+  const sellable = char.items.filter((x) => !x.bound);
+  const parsed = sellable.map((x) => parseItemLink(x.link) || { id: x.id, bonus: [], name: '' });
+  if (!bags.prices || bags.prices.who !== bags.who) {
+    body.innerHTML = '<div class="panel empty">Looking up prices…</div>';
+    const res = await fetch('/api/bags', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: parsed.map((p) => ({ id: p.id, bonus: p.bonus })) }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    bags.prices = { who: bags.who, ...(await res.json()) };
+  }
+  const { houses, keys, items } = bags.prices;
+  const house = houses.find((h) => String(h.id) === String(bags.source)) || houses[0];
+  if (house) bags.source = String(house.id);
+  // one line per item and bag (stacks of it added up), soulbound items too
+  const lines = new Map();
+  sellable.forEach((x, n) => {
+    const key = keys[n];
+    const id = `${x.bag}|${key}`;
+    const line = lines.get(id) || { bag: x.bag, key, count: 0, link: parsed[n] };
+    line.count += Number(x.n) || 1;
+    lines.set(id, line);
+  });
+  for (const x of char.items.filter((it) => it.bound)) {
+    const id = `${x.bag}|bound|${x.id}`;
+    const line = lines.get(id) || { bag: x.bag, bound: true, count: 0, link: parseItemLink(x.link) || { id: x.id, name: '' } };
+    line.count += Number(x.n) || 1;
+    lines.set(id, line);
+  }
+  const net = (it, h) => { const p = it && it.houses[String(h.id)]; return p && p.avg ? p.avg * (1 - h.cut) : 0; };
+  let worth = 0;
+  const totals = new Map(houses.map((h) => [h.id, 0]));
+  for (const line of lines.values()) {
+    const it = items[line.key];
+    if (line.bound || !it) continue;
+    const here = it.houses[String(house.id)];
+    if (here && here.avg) worth += here.avg * line.count;
+    for (const h of houses) totals.set(h.id, totals.get(h.id) + net(it, h) * line.count);
+  }
+  const best = houses.reduce((a, h) => (totals.get(h.id) > totals.get(a.id) ? h : a), houses[0]);
+  const COLS = [
+    ['Item', "The item. Hover it for its tooltip, as in game"],
+    ['Count', 'How many you carry, all stacks in that bag together'],
+    ['Usual price', "Each, on this auction house: what it sold for over the last 7 days when at least 5 sold, else its regular price (the median market price over 14 days), else the long-term average. The average the addon sells by."],
+    ['Cheapest now', 'The lowest listing at the last hourly snapshot (yours included, if you listed it), and how many are listed'],
+    ['Sold / day', 'How many sold per day over the last 7 days, estimated from the snapshots'],
+    ['Worth', 'Count × usual price here, before the auction house cut'],
+    ['Best house', "Where it nets the most after each house's cut (5%, or 15% at Blackwater)"],
+    ['The addon would', "Its rules with their default numbers, on the website's snapshot. In game it checks the live auction house first."],
+  ];
+  const head = COLS.map(([label, help], n) => `<th${n ? ' class="num"' : ''} title="${esc(help)}">${label}</th>`).join('');
+  const byBag = [...lines.values()].sort((a, b) => a.bag - b.bag);
+  let rows = '';
+  let lastBag = null;
+  for (const line of byBag) {
+    if (line.bag !== lastBag) {
+      lastBag = line.bag;
+      const count = byBag.filter((l) => l.bag === line.bag).length;
+      rows += `<tr class="bag-row"><td colspan="8">${esc(BAG_NAMES[line.bag] || `Bag ${line.bag}`)} · ${fmtInt(count)} ${count === 1 ? 'item' : 'items'}</td></tr>`;
+    }
+    const it = line.bound ? null : items[line.key];
+    const name = it && it.known ? it.name : line.link.name || `Item #${line.link.id}`;
+    const ref = it && it.variant_id ? { item_id: it.item_id, variant_id: it.variant_id } : { item_id: line.link.id };
+    const href = it && it.known ? `#/item/${it.item_id}?source=${house.id}${it.variant_id ? `&variant=${it.variant_id}` : ''}` : '';
+    const nameHtml = href ? `<a class="name ${qClass(it.quality)}" href="${esc(href)}">${esc(name)}</a>` : `<span class="name">${esc(name)}</span>`;
+    const sub = line.bound ? 'soulbound: not for the auction house' : it ? [it.subclass_name || it.class_name, it.required_level ? `level ${it.required_level}` : ''].filter(Boolean).join(' · ') : '';
+    const cell = `<td><div class="itemcell"${tipAttr(ref)}>${icon(it && it.icon, it && it.quality)}<div class="meta">${nameHtml}<div class="sub">${esc(sub)}</div></div></div></td>`;
+    if (line.bound || !it || !it.known) {
+      rows += `<tr class="off">${cell}<td class="num">${fmtInt(line.count)}</td><td colspan="6" class="muted">${line.bound ? '' : 'not seen on the auction house'}</td></tr>`;
+      continue;
+    }
+    const here = it.houses[String(house.id)] || {};
+    const top = houses.reduce((a, h) => (net(it, h) > net(it, a) ? h : a), houses[0]);
+    const bestCell = !net(it, top) ? '<span class="muted">–</span>'
+      : top.id === house.id ? 'here' : `${esc(top.name)}<div class="sub">+${Math.round((net(it, top) / Math.max(1, net(it, house)) - 1) * 100)}% net</div>`;
+    const [hint, why] = bagHint(here.avg, here.cheapest, it.vendor, house.cut);
+    rows += `<tr>${cell}<td class="num">${fmtInt(line.count)}</td>
+      <td class="num">${here.avg ? money(here.avg) : '<span class="muted">–</span>'}</td>
+      <td class="num">${here.cheapest ? `${money(here.cheapest)}<div class="sub">${fmtInt(here.listed)} listed</div>` : '<span class="muted">none</span>'}</td>
+      <td class="num">${here.sold_day === null || here.sold_day === undefined ? '<span class="muted">–</span>' : soldText(here.sold_day)}</td>
+      <td class="num">${here.avg ? money(here.avg * line.count) : '<span class="muted">–</span>'}</td>
+      <td class="num">${bestCell}</td>
+      <td class="num" title="${esc(why)}">${esc(hint)}</td></tr>`;
+  }
+  const when = char.t ? ago(char.t) : 'unknown';
+  body.innerHTML = `
+    <form class="filters" id="bags-form" autocomplete="off">
+      ${names.length > 1 ? selectField('who', 'Character', names.map((x) => [x, x]), bags.who) : ''}
+      <label class="field"><span>Auction house</span><select name="source">${houseOptions(status.sources, bags.source)}</select></label>
+    </form>
+    <div class="panel">
+      <div class="results-head"><span>${esc(bags.who)}'s bags, saved ${esc(when)} · ${fmtInt(lines.size)} items ·
+        worth ${money(worth)} here at usual prices${best && best.id !== house.id && totals.get(best.id) > 0 ? ` · nets most on ${esc(best.name)}` : ''}</span></div>
+      <div class="table-scroll"><table class="grid bags"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+    </div>`;
+  const form = $('#bags-form');
+  form.addEventListener('change', async () => {
+    if (form.who && form.who.value !== bags.who) { bags.who = form.who.value; bags.prices = null; }
+    bags.source = form.source.value;
+    history.replaceState(null, '', hashFor('bags', { source: bags.source }));
+    try { await drawBags(); } catch (err) { $('#bags-error').textContent = `Couldn't look up prices: ${err.message}`; }
+  });
 }
 
 // ------------------------------------------------------------------------------ itemdex

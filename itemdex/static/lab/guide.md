@@ -29,7 +29,7 @@ Snapshots are up to an hour old, so the site's prices are a guide. The addon che
 
 ## Selling what's in your bags
 
-Your bags are the cheapest test of all: nothing is bought, so the only gold at risk is deposits.
+Your bags are the cheapest test of all: nothing is bought, so the only gold at risk is deposits. To see them priced first, on all three houses, open [Your bags](#/bags) after a `/reload`.
 
 **The strategy: sell above the normal price, never below it, and let time do the rest.**
 - **Others list it above its average:** post 1c under the cheapest of them. You're first in line for the next buyer, and still above average.

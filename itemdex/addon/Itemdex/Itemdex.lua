@@ -2021,7 +2021,31 @@ handlers.AUCTION_HOUSE_POST_ERROR = function()
   end
 end
 
+-- Your bags, for the website's My bags page, which reads this addon's saved file
+-- (WTF\Account\<account>\SavedVariables\Itemdex.lua; the game writes it on /reload or logout).
+-- One list per character: what's in the bags (not the bank), as the item links have it.
+local function SaveBags()
+  if type(settings) ~= "table" then return end
+  local items = {}
+  for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+    for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+      local c = C_Container.GetContainerItemInfo(bag, slot)
+      if c and c.itemID then
+        items[#items + 1] = { bag = bag, slot = slot, id = c.itemID, n = c.stackCount or 1, link = c.hyperlink,
+                              bound = c.isBound or nil }
+      end
+    end
+  end
+  if type(settings.bags) ~= "table" then settings.bags = {} end
+  local who = tostring(UnitName("player") or "?") .. " - " .. tostring(GetRealmName() or "")
+  settings.bags[who] = { t = time(), items = items }
+end
+
+handlers.PLAYER_ENTERING_WORLD = function() SaveBags() end
+handlers.PLAYER_LOGOUT = function() SaveBags() end  -- also on /reload: the last word before the file is written
+
 handlers.BAG_UPDATE_DELAYED = function()
+  SaveBags()
   if not ahOpen then return end
   Revalidate()
   Refresh()

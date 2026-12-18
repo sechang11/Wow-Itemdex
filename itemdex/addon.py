@@ -141,6 +141,86 @@ def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dic
     return out
 
 
+MAX_BAG_ITEMS = 500  # most different items one My bags lookup may ask about
+
+
+def bag_prices(conn, entries: list) -> dict:
+    """What the items in your bags go for on each tracked house, for the My bags page (it reads the
+    addon's saved file in your browser and sends only item IDs and the bonus IDs of their links).
+    entries: [{"id": item ID, "bonus": [bonus IDs]}]. Returns {"houses": [{id, name, cut}], "keys": each
+    entry's key in order, "items": {key: item details, "houses": {source id: {avg, basis, cheapest,
+    listed, sold_day}}}}, keyed as the addon keys items (price_key). `avg` is the addon's average
+    (price_table); `cheapest` is the lowest listing at the last snapshot, yours included."""
+    wanted: dict[str, tuple[int, str]] = {}
+    order: list = []  # each entry's key, in the order asked (None for an item id that can't be)
+    for entry in entries[:MAX_BAG_ITEMS]:
+        try:
+            item_id = int(entry["id"])
+            bonus = ":".join(str(int(b)) for b in entry.get("bonus") or [])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise ValueError("each item needs an id, and its bonus ids as numbers") from None
+        key = price_key(item_id, bonus) if item_id > 0 else None
+        order.append(key)
+        if key:
+            wanted.setdefault(key, (item_id, bonus))
+    houses = [dict(r) for r in conn.execute(
+        "SELECT id, name, faction FROM sources WHERE active = 1 ORDER BY kind != 'commodities', ruleset, house_id, name")]
+    items: dict[str, dict] = {}
+    if wanted:
+        ids = sorted({item_id for item_id, _ in wanted.values()})
+        marks = ", ".join("?" * len(ids))
+        info = {r["id"]: r for r in conn.execute(
+            f"SELECT id, name, icon, quality, class_name, subclass_name, sell_price, required_level, item_level "
+            f"FROM items WHERE id IN ({marks})", ids)}
+        variants: dict[str, list] = {}
+        for vid, item_id, bonus_key in conn.execute(
+                f"SELECT id, item_id, bonus_key FROM variants WHERE pet_species = 0 AND item_id IN ({marks}) ORDER BY id", ids):
+            key = price_key(item_id, bonus_key)
+            if key in wanted:
+                variants.setdefault(key, []).append(vid)
+        rows: dict = {}  # (source, variant) -> what the house knows of it
+        found = [vid for vids in variants.values() for vid in vids]
+        if found:
+            vmarks = ", ".join("?" * len(found))
+            for r in conn.execute(f"""
+                    SELECT s.id AS source_id, v.id AS variant_id, c.min_price, c.quantity, c.normal, c.sale_price,
+                           c.sold7, c.sold_day, l.price AS longterm
+                    FROM variants v CROSS JOIN sources s
+                    LEFT JOIN current c ON c.source_id = s.id AND c.variant_id = v.id
+                    LEFT JOIN longterm l ON l.source_id = s.id AND l.variant_id = v.id
+                    WHERE s.active = 1 AND v.id IN ({vmarks})""", found):
+                rows[(r["source_id"], r["variant_id"])] = r
+        for key, (item_id, bonus) in wanted.items():
+            it = info.get(item_id)
+            vids = variants.get(key, [])
+            entry = {"key": key, "item_id": item_id, "variant_id": vids[0] if vids else None,
+                     "name": analyze.display_name(it["name"] if it else None, item_id, bonus_key=bonus),
+                     "known": bool(it and it["name"]), "houses": {}}
+            for field in ("icon", "quality", "class_name", "subclass_name", "required_level", "item_level"):
+                entry[field] = it[field] if it else None
+            entry["vendor"] = it["sell_price"] if it else None
+            for house in houses:
+                here = [rows[(house["id"], vid)] for vid in vids if (house["id"], vid) in rows]
+                avg = basis = None
+                for r in sorted(here, key=lambda r: r["normal"] is None):  # as price_table: the first with one
+                    if r["sale_price"] and (r["sold7"] or 0) >= sales.MIN_SALES:
+                        avg, basis = r["sale_price"], "sales"
+                    elif r["normal"] or r["longterm"]:
+                        avg, basis = r["normal"] or r["longterm"], "regular" if r["normal"] else "long-term"
+                    if avg:
+                        break
+                listed = [r for r in here if r["min_price"] is not None]
+                sold = [r["sold_day"] for r in here if r["sold_day"] is not None]
+                entry["houses"][str(house["id"])] = {
+                    "avg": int(avg) if avg else None, "basis": basis,
+                    "cheapest": min((r["min_price"] for r in listed), default=None),
+                    "listed": sum(r["quantity"] or 0 for r in listed),
+                    "sold_day": round(sum(sold), 2) if sold else None}
+            items[key] = entry
+    return {"houses": [{"id": h["id"], "name": h["name"], "cut": analyze.ah_cut(h["faction"])} for h in houses],
+            "keys": order, "items": items}
+
+
 def _variant(conn, vid: int):
     """The item behind a variant id, or None when it's gone or a battle pet (not supported by the addon)."""
     row = conn.execute("""

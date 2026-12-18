@@ -33,6 +33,10 @@ One hour, and "sold" meant gone early, cancels included. The direction is clear 
 
 **Every hour is recorded.** Copper Ore and Linen Cloth each have all 8 hourly snapshots from 20:32 (when PvP tracking began) to 03:32, with no gaps, through four site updates. There's no cron job: the website runs the collector in the same process, a minute after each snapshot is due and every minute while it's late. Each snapshot reads every auction on the three houses and keeps per-item hourly summaries (cheapest, market, median, quantity), estimated sales and how auctions ended. Single auctions aren't archived beyond the latest snapshot, so a changed rule (like the cancel rule) counts from the hour it went live.
 
+**Your call wins (addon 2.3).** You asked to override "won't post". Ticked lines the rules hold back now come up after the rest as **Post anyway**, priced 1c under the cheapest seller (this item or similar gear) or at its average, one click each; Skip keeps them.
+
+**Your bags on the website (addon 2.4).** Your idea: the addon now writes each character's bags into its saved file, and [Your bags](#/bags) reads that file in your browser and prices every item on all three houses, with the best house to sell it on. Only item numbers reach the website.
+
 **Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought.
 
 ## Day 0: Thursday 2026-12-17, setting up

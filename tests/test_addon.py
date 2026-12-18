@@ -216,6 +216,25 @@ class DataFileTests(unittest.TestCase):
         self.assertEqual(len(addon.target_table(self.conn, many)), 1)
         self.assertEqual(addon.target_table(self.conn, None), {})
 
+    def test_bag_prices(self):
+        found = addon.bag_prices(self.conn, [{"id": 50, "bonus": [12727]}, {"id": 50, "bonus": [5250, 12727]},
+                                             {"id": 2589, "bonus": []}, {"id": 777}])
+        self.assertEqual([h["name"] for h in found["houses"]], ["Normal · Alliance"])
+        self.assertEqual(sorted(found["items"]), ["2589", "50:12727", "777"])  # the cloak's two links are one key
+        self.assertEqual(found["keys"], ["50:12727", "50:12727", "2589", "777"])  # each entry's, in order
+        here = str(self.source)
+        cloak = found["items"]["50:12727"]
+        self.assertEqual((cloak["name"], cloak["quality"], cloak["vendor"]), ("Abjurer's Cloak of the Tiger", "UNCOMMON", 900))
+        self.assertEqual(cloak["houses"][here], {"avg": 40_000, "basis": "regular", "cheapest": 9_000, "listed": 2,
+                                                 "sold_day": cloak["houses"][here]["sold_day"]})  # the 9,000 one listed now
+        self.assertEqual(found["items"]["2589"]["houses"][here]["avg"], 30)
+        unknown = found["items"]["777"]  # never seen here: no name, no prices
+        self.assertEqual((unknown["known"], unknown["variant_id"], unknown["houses"][here]["avg"]), (False, None, None))
+        for bad in ([{"bonus": [1]}], [{"id": "x"}], [{"id": 50, "bonus": ["of the Tiger"]}], ["x"]):
+            with self.assertRaises(ValueError):
+                addon.bag_prices(self.conn, bad)
+        self.assertEqual(len(addon.bag_prices(self.conn, [{"id": 2589}] * (addon.MAX_BAG_ITEMS + 9))["items"]), 1)
+
     def test_deals_carry_what_the_list_needs(self):
         deals, _ = analyze.find_deals(self.conn, self.settings, source_id=self.source, sort="profit")
         cloak = next(d for d in deals if d["variant_id"] == self.tiger)
@@ -250,6 +269,16 @@ class DataFileTests(unittest.TestCase):
             self.assertEqual(post({"source": self.source, "targets": "nope"})[0], 400)
             self.assertEqual(post({"source": self.source, "targets": [{"variant_id": self.tiger, "price": 0}]})[0], 400)
             self.assertEqual(post({"source": self.source, "items": [{"variant_id": self.tiger, "max": 9, "units": 0}]})[0], 400)
+            # the My bags page's price lookup
+            req = urllib.request.Request(base + "/api/bags", data=json.dumps({"items": [{"id": 2589, "bonus": []}]}).encode(),
+                                         method="POST", headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                self.assertEqual(json.loads(r.read())["items"]["2589"]["houses"][str(self.source)]["avg"], 30)
+            for body in (b'{"items": "nope"}', b"[]"):
+                req = urllib.request.Request(base + "/api/bags", data=body, method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(req, timeout=10)
+                self.assertEqual(caught.exception.code, 400)
             with urllib.request.urlopen(base + "/downloads/Itemdex.zip", timeout=10) as r:
                 archive = zipfile.ZipFile(io.BytesIO(r.read()))
             self.assertEqual(sorted(archive.namelist()), ["Itemdex/Data.lua", "Itemdex/HOW-TO.txt", "Itemdex/Itemdex.lua",

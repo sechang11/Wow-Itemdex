@@ -679,6 +679,14 @@ class Api:
             source = self._source_id(conn, {"source": str(body.get("source") or "")})
             return addon.data_file(conn, source, items, budget, targets=body.get("targets"))
 
+    def bag_prices(self, body) -> dict:
+        """Prices on every house for the items in your bags (the My bags page reads the addon's saved
+        file in the browser and sends only item IDs and bonus IDs). body: {"items": [{"id", "bonus"}]}"""
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise ValueError('send {"items": [{"id": item id, "bonus": [bonus ids]}]}')
+        with closing(db.connect(self.db_path, init=False)) as conn:
+            return addon.bag_prices(conn, body["items"])
+
     # --- the Lab (unlisted): market statistics for trading experiments, see lab.py ----------
 
     def get_lab_top(self, conn, q):
@@ -748,13 +756,15 @@ def make_handler(api: Api):
                 except Exception:  # noqa: BLE001 - report, don't kill the server
                     traceback.print_exc()
                     return self._json(500, {"error": "internal error (details in the server console)"})
-            if path != "/api/addon/data":
+            if path not in ("/api/addon/data", "/api/bags"):
                 return self._json(404, {"error": "not found"})
             length = int(self.headers.get("Content-Length") or 0)
             if not 0 < length <= MAX_POST:
-                return self._json(413 if length else 400, {"error": "send the shopping list as JSON, at most 1 MB"})
+                return self._json(413 if length else 400, {"error": "send JSON, at most 1 MB"})
             try:
                 body = json.loads(self.rfile.read(length))
+                if path == "/api/bags":
+                    return self._json(200, api.bag_prices(body))
                 text = api.addon_data(body)
             except (ValueError, TypeError, AttributeError) as e:
                 return self._json(400, {"error": str(e) or "bad request"})
