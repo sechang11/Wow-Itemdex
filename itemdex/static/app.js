@@ -897,8 +897,8 @@ async function renderAddon(params, seq) {
         every button.</li>
       <li>Pick what to buy below, then <b>Download Data.lua</b>. Each item is bought at most at its deal price, and no
         more of it than sold there over the last week. The file also carries the average prices the addon sells by.
-        Save it in the Itemdex folder named exactly <code>Data.lua</code>, replacing the old one, and type
-        <code>/reload</code> in game.</li>
+        Only selling? <b>Prices only, for selling</b> skips the list. Save it in the Itemdex folder named exactly
+        <code>Data.lua</code>, replacing the old one, and type <code>/reload</code> in game.</li>
       <li>At the auction house the Itemdex window opens and searches by itself. Each purchase or post is one click;
         stackable goods take a second click to confirm the final price. Download a fresh Data.lua for new prices: the
         addon won't use one older than 29 days.</li>
@@ -915,6 +915,7 @@ async function renderAddon(params, seq) {
     </form>
     <div class="panel" id="shop-list"><div class="empty">Loading deals…</div></div>
     <div class="shop-foot"><span id="shop-total"></span>
+      <button type="button" class="ghost" id="sell-download">Prices only, for selling</button>
       <button type="button" class="primary" id="shop-download">Download Data.lua</button></div>
     <div class="sub" id="shop-error"></div>
     <h2 class="section-title">How the addon prices your bags</h2>
@@ -926,21 +927,31 @@ async function renderAddon(params, seq) {
       <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
         <tr><td>The file has a sell plan for it (an experiment's plan)</td><td>posts at the plan's price, or 1 copper
           under the cheapest when that's lower, never under the plan's floor</td></tr>
-        <tr><td>Nobody else is selling it</td><td>posts at 150% of average</td></tr>
-        <tr><td>Someone sells at average or cheaper (up to 10% above average counts as average)</td><td>doesn't post</td></tr>
+        <tr><td>Nobody else is selling it, or similar gear</td><td>posts at 150% of average</td></tr>
+        <tr><td>Someone sells it, or similar gear, at average or cheaper (up to 10% above average counts as average)</td>
+          <td>doesn't post: wait and try again later</td></tr>
         <tr><td>Everyone else is more than 10% above average</td><td>posts 1 copper under the cheapest</td></tr>
-        <tr><td>No average price yet</td><td>doesn't post</td></tr>
+        <tr><td>No average price yet</td><td>gear with a random suffix uses similar gear's average; anything else
+          doesn't post</td></tr>
       </tbody></table>
+      <p><b>Similar gear</b> means the same random suffix on the same slot and armor or weapon type, same quality,
+        within 3 required levels: a <i>Gypsy Tunic of the Eagle</i> (leather chest, level 15) compares with a
+        <i>Scouting Robe of the Eagle</i> (leather chest, level 17). A suffix stands for the same stats, so these
+        compete for the same buyers. The cheapest of them counts as a competitor for 12 hours after the website saw it,
+        so download Data.lua just before you sell. <b>Hover a line</b> on the Sell tab to see what it was compared with:
+        its own listings, its other suffixes and similar gear.</p>
       <p class="sub">It never posts below what a vendor pays after the auction house's cut, or below what the addon paid
-        for the item in the last 30 days (after the cut). Your own auctions don't count as others. Change the numbers in
-        game: <code>/itemdex high 150</code>, <code>/itemdex band 10</code>, <code>/itemdex undercut 1</code>,
+        for the item in the last 30 days (after the cut). Your own auctions don't count as others. Weapons and armor
+        start unticked, so nothing you wear goes up by mistake: <code>/itemdex gear on</code> ticks them too. Change the
+        numbers in game: <code>/itemdex high 150</code>, <code>/itemdex band 10</code>, <code>/itemdex undercut 1</code>,
         <code>/itemdex duration 24</code> (2, 8 or 24 hours). <code>/itemdex help</code> lists the rest.</p>
     </div>`;
   const form = $('#shop-form');
   form.source.addEventListener('change', () => loadShop());
   form.addEventListener('input', debounce((e) => { if (e.target.name !== 'source') drawShop(); }, 150));
   form.addEventListener('submit', (e) => e.preventDefault());
-  $('#shop-download').addEventListener('click', downloadData);
+  $('#shop-download').addEventListener('click', () => downloadData(false));
+  $('#sell-download').addEventListener('click', () => downloadData(true));
   await loadShop();
 }
 
@@ -1046,14 +1057,16 @@ function drawShop() {
   }));
 }
 
-async function downloadData() {
-  const items = shopPlan().filter((r) => r.units > 0).map((r) => ({ variant_id: r.variant_id, max: Math.floor(r.cut), units: r.units }));
+// sellOnly: prices for selling and no shopping list, whatever is picked
+async function downloadData(sellOnly) {
+  const items = sellOnly ? []
+    : shopPlan().filter((r) => r.units > 0).map((r) => ({ variant_id: r.variant_id, max: Math.floor(r.cut), units: r.units }));
   const error = $('#shop-error');
   error.textContent = '';
   try {
     const res = await fetch('/api/addon/data', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: shop.source, budget: budgetCopper(), items }),
+      body: JSON.stringify({ source: shop.source, budget: sellOnly ? 0 : budgetCopper(), items }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     const link = document.createElement('a');

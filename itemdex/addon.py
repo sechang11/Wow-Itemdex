@@ -13,8 +13,12 @@ folder; the game reads it when you log in or type /reload. It holds:
             price, or just under the cheapest other seller when that's lower, never under the floor,
             instead of using its selling rules
   cut       the share of a sale the auction house keeps, for the addon's "a vendor pays more" check
+  similar   random-suffix gear grouped the way the addon compares an item with similar ones: same
+            suffix name, slot, armor or weapon type and quality (similar_table), per required level
+  listed    when the house's snapshot behind `similar` was taken: its cheapest listings go stale
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
-Version 2 added targets and cut; the addon still reads version 1 files.
+Version 2 added targets and cut; the addon still reads version 1 files. Addon 2.1 added similar and
+listed, still version 2: older addons skip them.
 """
 from __future__ import annotations
 
@@ -23,12 +27,16 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import analyze, sales, suffixes
+from . import analyze, sales, stats, suffixes
 
 ADDON_DIR = Path(__file__).with_name("addon") / "Itemdex"
 DATA_VERSION = 2
 MAX_ITEMS = 2000  # most entries one shopping list (or sell plan) may have
 MAX_NOTE = 200    # longest note a sell plan entry may carry
+SIMILAR_CLASSES = (2, 4)  # weapons and armor, where random suffixes are
+# The game's item quality numbers (Enum.ItemQuality), by Blizzard's API names
+QUALITY_IDS = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5, "ARTIFACT": 6,
+               "HEIRLOOM": 7}
 
 
 def lua_string(text: str) -> str:
@@ -67,6 +75,62 @@ def price_table(conn, source_id: int) -> dict[str, int]:
         key = price_key(item_id, bonus_key)
         if average and key not in out:  # several variants can share a key (non-suffix bonus IDs): the first wins
             out[key] = int(average)
+    return out
+
+
+def equip_slot(inventory_type: str | None) -> str | None:
+    """The game's name for where an item is worn (INVTYPE_CHEST) from Blizzard's API one (CHEST),
+    robes counting as chests; None for what isn't worn."""
+    if not inventory_type or inventory_type == "NON_EQUIP":
+        return None
+    return "INVTYPE_" + {"TWOHWEAPON": "2HWEAPON", "ROBE": "CHEST"}.get(inventory_type, inventory_type)
+
+
+def similar_group(class_id, subclass_id, inventory_type, quality, suffix) -> str | None:
+    """"class:subclass:INVTYPE_slot:quality:suffix name", as the addon builds it from the game's item
+    info and the link's suffix; None for what doesn't group (no suffix, or details unknown)."""
+    slot, q = equip_slot(inventory_type), QUALITY_IDS.get(quality or "")
+    if class_id is None or subclass_id is None or slot is None or q is None or not suffix:
+        return None
+    return f"{class_id}:{subclass_id}:{slot}:{q}:{suffix}"
+
+
+def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dict[int, dict]]:
+    """Random-suffix gear for the addon's comparisons, per group (similar_group) and required level:
+    {"avg": the median of the items' average prices (price_table), "n": how many have one, "low": the
+    cheapest listed at the house's last snapshot, with its "key" and "name"}. The addon pools the
+    levels near its item's. A suffix name stands for the same stats; its size grows with the level."""
+    members: dict = {}  # (group, level) -> {key: [average, cheapest listed, name]}
+    for item_id, bonus_key, item_name, class_id, subclass_id, inv, quality, level, low in conn.execute(f"""
+            SELECT v.item_id, v.bonus_key, i.name, i.class_id, i.subclass_id, i.inventory_type, i.quality,
+                   i.required_level, c.min_price
+            FROM variants v JOIN items i ON i.id = v.item_id
+            LEFT JOIN current c ON c.source_id = ? AND c.variant_id = v.id
+            WHERE v.pet_species = 0 AND v.bonus_key != '' AND i.required_level IS NOT NULL
+              AND i.class_id IN ({', '.join(map(str, SIMILAR_CLASSES))})""", (source_id,)):
+        key = price_key(item_id, bonus_key)
+        average = prices.get(key)
+        if average is None and low is None:
+            continue  # nothing known on this house
+        group = similar_group(class_id, subclass_id, inv, quality, suffixes.of_key(bonus_key))
+        if group is None:
+            continue
+        cell = members.setdefault((group, int(level)), {})
+        known = cell.get(key)
+        if known is None:
+            cell[key] = [average, low, analyze.display_name(item_name, item_id, bonus_key=bonus_key)]
+        elif low is not None and (known[1] is None or low < known[1]):  # variants sharing a key
+            known[1] = low
+    out: dict[str, dict[int, dict]] = {}
+    for (group, level), cell in members.items():
+        averages = sorted(a for a, _, _ in cell.values() if a)
+        entry: dict = {"n": len(averages)}
+        if averages:
+            entry["avg"] = round(stats.median(averages))
+        listed = [(low, key, name) for key, (_, low, name) in cell.items() if low]
+        if listed:
+            entry["low"], entry["key"], entry["name"] = min(listed)
+        out.setdefault(group, {})[level] = entry
     return out
 
 
@@ -136,13 +200,14 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
               targets: list | None = None) -> str:
     """Data.lua for one auction house: its prices, plus a shopping list and a sell plan (either
     may be empty)."""
-    src = conn.execute("SELECT name, faction FROM sources WHERE id = ?", (source_id,)).fetchone()
+    src = conn.execute("SELECT name, faction, last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
     if src is None:
         raise LookupError("unknown auction house")
     now = int(now or time.time())
     shopping = shopping_list(conn, items)
     plan = target_table(conn, targets)
     prices = price_table(conn, source_id)
+    similar = similar_table(conn, source_id, prices)
     made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
     lines = [
         f"-- Itemdex addon data for {src['name']}, made {made}.",
@@ -168,6 +233,15 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
               for key, t in plan.items()]
     lines += [" },", " prices = {"]
     lines += [f"  [{lua_string(key)}] = {price}," for key, price in prices.items()]
+    lines += [" },", f" listed = {int(src['last_taken_at'] or 0)},", " similar = {"]
+    for group, levels in sorted(similar.items()):
+        cells = []
+        for level, e in sorted(levels.items()):
+            fields = [f"n = {e['n']}"] + ([f"avg = {e['avg']}"] if "avg" in e else [])
+            if "low" in e:
+                fields += [f"low = {e['low']}", f"key = {lua_string(e['key'])}", f"name = {lua_string(e['name'])}"]
+            cells.append(f"[{level}] = {{ {', '.join(fields)} }}")
+        lines.append(f"  [{lua_string(group)}] = {{ {', '.join(cells)} }},")
     lines += [" },", "}", ""]
     return "\n".join(lines)
 

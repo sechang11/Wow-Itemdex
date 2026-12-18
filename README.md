@@ -208,8 +208,8 @@ and the download (`/downloads/Itemdex.zip`) isn't password-protected.
 2. Pick deals for the shopping list: filter by name, category and discount, untick what you don't
    want, and set a budget in gold. Items are taken in the list's order until the budget runs out.
    Each is bought at most at its deal cutoff, the same "a deal is at or below…" price the site
-   shows. **Download Data.lua**, save it in the Itemdex folder named exactly `Data.lua` (replacing
-   the old one), and type `/reload` in game.
+   shows. **Download Data.lua** (or **Prices only, for selling**, with no list), save it in the
+   Itemdex folder named exactly `Data.lua` (replacing the old one), and type `/reload` in game.
 3. At the auction house the Itemdex window opens and searches by itself. Each purchase or post is
    one click; stackable goods take a second click to confirm the final price.
 
@@ -222,17 +222,25 @@ game confirms it.
 
 **Selling** (*Sell* tab, where the window opens when nothing is left to buy): everything in your
 bags that can be auctioned, priced item by item. Trade goods, consumables and anything in the sell
-plan start ticked; gear doesn't. Each stackable item is one line, and all of it goes up in one
-post. **Post** posts the next ticked line, after checking it's still the same item in your bags.
-Auctions last 24 hours by default (2, 8 or 24).
+plan start ticked; gear doesn't, unless you type `/itemdex gear on`. Each stackable item is one
+line, and all of it goes up in one post. **Post** posts the next ticked line, after checking it's
+still the same item in your bags. Auctions last 24 hours by default (2, 8 or 24). Hovering a line
+shows what it was compared with.
 
 | On the auction house now | The addon |
 |---|---|
 | The file has a sell plan for it (an experiment's plan) | posts at the plan's price, or 1 copper under the cheapest when that's lower, never under the plan's floor |
-| Nobody else is selling it | posts at 150% of average |
-| Someone sells at average or cheaper (up to 10% above average counts as average) | doesn't post |
+| Nobody else is selling it, or similar gear | posts at 150% of average |
+| Someone sells it, or similar gear, at average or cheaper (up to 10% above average counts as average) | doesn't post |
 | Everyone else is more than 10% above average | posts 1 copper under the cheapest |
-| No average price yet | doesn't post |
+| No average price yet | gear with a random suffix uses similar gear's average; anything else doesn't post |
+
+**Similar gear** is the same random suffix name on the same slot and armor or weapon type, same
+quality, within 3 required levels: a *Gypsy Tunic of the Eagle* (leather chest, level 15) and a
+*Scouting Robe of the Eagle* (leather chest, level 17). The suffix gives the same stats, so they
+compete for the same buyers. The website groups them in `Data.lua` with each level's average and
+cheapest listing; the cheapest counts as a competitor for 12 hours after the snapshot it came
+from, since gear auctions last at most a day.
 
 The **average price** is what the item sold for on that auction house over the last 7 days,
 when at least 5 sold ([estimated](#estimated-sales)): what buyers pay counts for more than what
@@ -243,15 +251,18 @@ what it paid for the item in the last 30 days (both after the auction house's cu
 auctions don't count as others.
 
 Commands: `/itemdex` opens the window; `scan` searches again; `high 150`, `band 10`, `undercut 1`
-and `duration 24` change the selling rules; `autoscan on|off`; `reset` forgets what you bought
-from the current list; `help` lists them all. The game saves the addon's record of what you
-bought only on `/reload` or logout: the **Save** button does a `/reload`.
+and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
+armor to sell; `reset` forgets what you bought from the current list; `help` lists them all. The
+game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button
+does a `/reload`.
 
 `Data.lua` (version 2) also carries the house's `cut` and an optional sell plan, `targets`: per
 item, the most to post at (`price`), optionally the least (`floor`) and a `note`. The site makes one
 from the Lab's experiment plans, through `POST /api/addon/data` with
 `targets: [{variant_id, price, floor, note}]` next to the shopping list's
-`items: [{variant_id, max, units}]` (`units` at least 1).
+`items: [{variant_id, max, units}]` (`units` at least 1). Since addon 2.1 it also carries `similar`,
+`{"class:subclass:INVTYPE_slot:quality:suffix name": {required level: {n, avg, low, key, name}}}`,
+and `listed`, when the snapshot behind `low` was taken. Older addons skip both.
 
 `Data.lua` holds Blizzard API data, so the addon refuses one older than 29 days. The prices are
 for the auction house you picked on the website: use them at that house.
@@ -310,7 +321,11 @@ at its price. Two things look the same and are left out:
   which is where every unsold auction is last seen, so auctions bought in their last 2 hours
   aren't counted either.
 - **Cancelled:** buyers take the cheapest first, so an auction that went while a cheaper one of
-  the same item stayed was cancelled, not bought.
+  the same item stayed was cancelled, not bought. And gear (anything that doesn't stack) that went
+  while priced at least 3 spreads *and* 1.5× over its regular price was most likely cancelled
+  too, often a mistyped price taken down to list again: it counts as ended, not sold. Cheap gear
+  that goes counts as sold, unless a cheaper identical one stayed. Commodities skip the price
+  test: their cheapest listing going at a new, higher price is how a reset sells.
 
 From those come **sold per day** (units sold over the last 7 days ÷ the time actually watched: each
 snapshot records the hour its sales were estimated over, so a collector that was down, or the time

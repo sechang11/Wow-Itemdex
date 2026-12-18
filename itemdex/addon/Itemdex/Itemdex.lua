@@ -7,19 +7,24 @@
 -- buying and posting never do. HOW-TO.txt (in this folder) explains every button.
 --
 -- Selling rules, in order (change the numbers with /itemdex):
---   the sell plan has a price for it            -> posted at that price
---   no average price for the item               -> not posted
---   nobody else is selling it                   -> posted at `high`% of the average (150%)
---   someone sells at or under average + `band`% -> not posted
+--   the sell plan has a price for it            -> that price, or `undercut` under a cheaper seller,
+--                                                  never under the plan's floor
+--   no average price for the item               -> for random-suffix gear, the average of similar gear
+--                                                  (same suffix, slot, type and quality, levels near);
+--                                                  without one, not posted
+--   nobody else is selling it (or similar gear) -> posted at `high`% of the average (150%)
+--   someone sells it, or similar gear, at or
+--   under average + `band`%                     -> not posted
 --   everyone else is above that                 -> posted `undercut` copper under the cheapest of them
--- Never at a price that earns less than a vendor pays, after the auction house's cut.
+-- Never at a price that earns less than a vendor pays, or than Itemdex paid, after the cut.
+-- Hovering a line on the Sell tab shows what it was compared with.
 
 local ADDON = ...
 local DATA_VERSION = 2            -- the newest Data.lua this addon reads; version 1 files still work
 local MAX_AGE = 29 * 24 * 3600    -- Blizzard's API terms: the data may be kept at most 30 days
 local WIDTH, HEIGHT = 404, 500    -- fits a 16:9 screen at UI scale 1 (1365 x 768), next to the auction house
 local ROWS, ROW_H, ROW_TOP = 8, 30, -104
-local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true }
+local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false }
 local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 } }
 local WAIT = 10                   -- seconds to wait for the auction house to answer
 local STALE = 600                 -- a sell price older than this is checked again before posting
@@ -28,6 +33,9 @@ local QUOTE_JUMP = 1.05           -- like the game's own buy dialog: refuse a fi
 local SELL_CLASSES = { [0] = true, [7] = true }  -- consumables and trade goods are ticked to sell by default
 local LOG_MAX = 1000
 local COST_DAYS = 30               -- what Itemdex paid for an item in this many days: never post under it
+local SIMILAR_LEVELS = 3           -- similar gear: required levels this far either side
+local SIMILAR_FRESH = 12 * 3600    -- the website's listings of similar gear count this long after its snapshot
+local GEAR_CLASSES = { [2] = true, [4] = true }  -- weapons and armor: ticked by default after /itemdex gear on
 local GREY, GREEN, RED = "|cff9aa3ad", "|cff53c556", "|cffff6060"
 
 local AH = C_AuctionHouse
@@ -93,11 +101,15 @@ local function Data()
   return d
 end
 
-local function Age(d)
-  local s = math.max(0, time() - d.generated)
+local function Since(t)
+  local s = math.max(0, time() - (tonumber(t) or 0))
   if s < 5400 then return math.floor(s / 60 + 0.5) .. " min ago" end
   if s < 172800 then return math.floor(s / 3600 + 0.5) .. " h ago" end
   return math.floor(s / 86400 + 0.5) .. " days ago"
+end
+
+local function Age(d)
+  return Since(d.generated)
 end
 
 -- The auction house keeps this share of every sale (Data.lua says; older files don't).
@@ -137,6 +149,45 @@ local function Target(itemID, suffix)
   local t = d and type(d.targets) == "table" and d.targets[Key(itemID, suffix)]
   if type(t) == "table" and (tonumber(t.price) or 0) >= 1 then return t end
   return nil
+end
+
+-- Random-suffix gear like this item, from the website (Data.lua's similar table): the same suffix
+-- name, slot, armor or weapon type and quality. Returns that group's levels and the item's own.
+local function SimilarGroup(row)
+  local d = Data()
+  if not d or type(d.similar) ~= "table" or row.commodity or not row.suffix then return nil end
+  local name = type(d.suffixes) == "table" and d.suffixes[row.suffix]
+  local _, _, _, equipLoc, _, classID, subclassID = C_Item.GetItemInfoInstant(row.itemID)
+  local _, _, quality, _, minLevel = C_Item.GetItemInfo(row.itemID)
+  if not (name and equipLoc and equipLoc ~= "" and classID and subclassID and quality and minLevel) then return nil end
+  if equipLoc == "INVTYPE_ROBE" then equipLoc = "INVTYPE_CHEST" end
+  local levels = d.similar[classID .. ":" .. subclassID .. ":" .. equipLoc .. ":" .. quality .. ":" .. name]
+  if type(levels) ~= "table" then return nil end
+  return levels, minLevel
+end
+
+-- What similar gear goes for: the average of its items within SIMILAR_LEVELS required levels (each
+-- level's average weighted by how many items it has), and the cheapest one the website saw listed,
+-- if its snapshot is recent (it may have sold since). nil when the website knows nothing similar.
+local function Similar(row)
+  local levels, level = SimilarGroup(row)
+  if not levels then return nil end
+  local listed = tonumber(Data().listed) or 0
+  local s = { n = 0, sum = 0, listed = listed, fresh = time() - listed < SIMILAR_FRESH,
+              from = level - SIMILAR_LEVELS, to = level + SIMILAR_LEVELS }
+  for l = s.from, s.to do
+    local c = levels[l]
+    if type(c) == "table" then
+      local n, avg, low = tonumber(c.n) or 0, tonumber(c.avg), tonumber(c.low)
+      if n > 0 and avg then s.n, s.sum = s.n + n, s.sum + avg * n end
+      if s.fresh and low and low > 0 and (not s.low or low < s.low) then
+        s.low, s.lowName = low, tostring(c.name or c.key or "?")
+      end
+    end
+  end
+  if s.n > 0 then s.avg = math.floor(s.sum / s.n + 0.5) end
+  if not s.avg and not s.low then return nil end
+  return s
 end
 
 local function ItemName(itemID, fallback)
@@ -833,7 +884,7 @@ local function DefaultChecked(row)
   if saved ~= nil then return saved end
   if Target(row.itemID, row.suffix) then return true end
   local classID = select(6, C_Item.GetItemInfoInstant(row.itemID))
-  return SELL_CLASSES[classID] == true
+  return SELL_CLASSES[classID] == true or (settings.gear and GEAR_CLASSES[classID] == true) or false
 end
 
 -- Every bag slot with something the auction house takes.
@@ -928,16 +979,27 @@ local function Decide(row, offers)
         or ("the plan's floor is " .. Money(planFloor))
     end
   else
-    local avg = Average(row.itemID, row.suffix)
-    if not avg then return nil, "no average price yet" end
-    if not cheapest then
+    local avg, sim, basis = Average(row.itemID, row.suffix), Similar(row), ""
+    if not avg and sim and sim.avg then  -- no history of its own: similar gear's
+      avg, basis = sim.avg, (sim.n == 1 and " of 1 similar item" or (" of %d similar items"):format(sim.n))
+    end
+    if not avg then return nil, "no average price yet, for it or anything similar" end
+    -- the cheapest competition: this item now, or similar gear the website saw listed
+    local compete, against = cheapest, nil
+    if sim and sim.low and (not compete or sim.low < compete) then compete, against = sim.low, sim.lowName end
+    if not compete then
       price = avg * settings.high / 100
-      reason = ("nobody else is selling: %d%% of the average %s"):format(settings.high, Money(avg))
-    elseif cheapest <= avg * (100 + settings.band) / 100 then
-      return nil, "others sell at or near the average (" .. Money(cheapest) .. ")"
+      reason = ("nobody else is selling: %d%% of the average%s %s"):format(settings.high, basis, Money(avg))
+    elseif compete <= avg * (100 + settings.band) / 100 then
+      if against then
+        return nil, ("a similar one sells at or near the average%s %s: %s at %s"):format(basis, Money(avg), against,
+          Money(compete))
+      end
+      return nil, "others sell at or near the average (" .. Money(compete) .. ")"
     else
-      price = cheapest - settings.undercut
-      reason = "just under the cheapest, " .. Money(cheapest)
+      price = compete - settings.undercut
+      reason = against and ("just under a similar one, %s at %s"):format(against, Money(compete))
+        or ("just under the cheapest, " .. Money(compete))
     end
     price = PostPrice(price)
   end
@@ -951,7 +1013,7 @@ end
 
 local function Decided(row, offers)
   if row.state ~= "searching" then return end
-  row.state, row.decidedAt = "ready", GetTime()
+  row.state, row.decidedAt, row.offers = "ready", GetTime(), offers
   if not offers then
     row.price, row.reason, row.planned = nil, "no answer from the auction house (click Scan bags to try again)", nil
   else
@@ -1269,6 +1331,57 @@ local function SellLines()
   return out
 end
 
+-- Under the item's own tooltip on the Sell tab: what Itemdex compared the line with.
+local function CompareTooltip(row)
+  local d = Data()
+  if not d or row.state ~= "ready" then return end
+  local function Line(label, text) GameTooltip:AddLine(label .. "|cffffffff" .. text .. "|r", 1, 0.82, 0, true) end
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine("Itemdex compared it with", 0.4, 0.8, 1)
+  local avg = Average(row.itemID, row.suffix)
+  Line("Its average: ", avg and Money(avg) or "none yet")
+  -- this item on the auction house now (the scan), and its other suffixes
+  local same, bySuffix = {}, {}
+  for _, o in ipairs(row.offers or {}) do
+    if o.others > 0 then
+      if o.commodity or o.suffix == row.suffix then
+        if #same < 3 then same[#same + 1] = Money(o.price) end
+      else
+        local name = (o.suffix and type(d.suffixes) == "table" and d.suffixes[o.suffix]) or "no suffix"
+        if not bySuffix[name] or o.price < bySuffix[name] then bySuffix[name] = o.price end
+      end
+    end
+  end
+  Line("Listed by others now: ", #same > 0 and table.concat(same, ", ") or "none")
+  if not row.commodity then
+    local others = {}
+    for name, price in pairs(bySuffix) do others[#others + 1] = { name = name, price = price } end
+    table.sort(others, function(a, b) return a.price < b.price end)
+    local shown = {}
+    for i = 1, math.min(3, #others) do shown[i] = others[i].name .. " " .. Money(others[i].price) end
+    if #shown > 0 then Line("Other suffixes now: ", table.concat(shown, ", ")) end
+    local sim = Similar(row)
+    if sim then
+      Line(("Similar gear, levels %d to %d: "):format(sim.from, sim.to),
+        sim.avg and ("average %s over %d item%s"):format(Money(sim.avg), sim.n, sim.n == 1 and "" or "s") or "no average yet")
+      if not sim.fresh then
+        Line("Their listings: ", "not used, the website saw them " .. Since(sim.listed))
+      elseif sim.low then
+        Line("Cheapest listed " .. Since(sim.listed) .. ": ", sim.lowName .. " at " .. Money(sim.low))
+      else
+        Line("Cheapest listed: ", "none, " .. Since(sim.listed))
+      end
+    elseif row.suffix then
+      Line("Similar gear: ", "nothing the website knows")
+    end
+  end
+  if row.price then
+    Line("So: ", "post at " .. Money(row.price))
+  else
+    Line("So: ", "won't post, " .. tostring(row.reason or "?"))
+  end
+end
+
 -- What the big button does next, in words: preview text, button label, button on.
 local function BuyPreview(d)
   local p = buy.pending
@@ -1547,6 +1660,7 @@ local function MakeWindow()
     row:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
       if self.link then GameTooltip:SetHyperlink(self.link) elseif self.itemID then GameTooltip:SetItemByID(self.itemID) end
+      if self.data and ui.tab == "sell" then pcall(CompareTooltip, self.data) end  -- a slip here mustn't lose the tooltip
       GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1890,6 +2004,8 @@ Help = function()
   Print(("  /itemdex duration %s - auction length in hours: %s [%s] (the button on the Sell tab)"):format(
     tostring(DurationHours(settings.duration) or settings.duration), table.concat(hours, ", "), hours[DEFAULTS.duration] or "?"))
   Print(("  /itemdex autoscan %s - scan by itself when the auction house opens [on]"):format(settings.autoscan and "on" or "off"))
+  Print(("  /itemdex gear %s - tick weapons and armor to sell, like trade goods [off]"):format(settings.gear and "on" or "off"))
+  Print("  Hover a line on the Sell tab to see what it was compared with.")
   Print("  /itemdex reset - forget what you bought from the current list (its spending and counts)")
 end
 
@@ -1927,6 +2043,10 @@ SlashCmdList.ITEMDEX = function(msg)
   elseif cmd == "autoscan" and (value == "on" or value == "off") then
     settings.autoscan = value == "on"
     Print("Scanning by itself when the auction house opens: " .. value .. ".")
+  elseif cmd == "gear" and (value == "on" or value == "off") then
+    settings.gear = value == "on"
+    Print("Weapons and armor ticked to sell: " .. value .. ". It counts from the next bag scan; what you tick or "
+      .. "untick yourself stays as you left it.")
   elseif cmd == "reset" then
     local id = ListID()
     if id then

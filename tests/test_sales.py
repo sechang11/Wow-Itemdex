@@ -87,6 +87,30 @@ class SalesTests(unittest.TestCase):
             "SELECT class_id, hour, bucket, ended, sold, hours FROM listing_hours")],
             [(-1, (T0 + HOUR) // HOUR % 24, 3, 1, 1, 3)])
 
+    def test_gear_gone_far_over_its_regular_price_was_cancelled(self):
+        items.save_items(self.conn, [{"id": 3, "name": "Gypsy Tunic", "class_id": 4, "stackable": 0},
+                                     {"id": 4, "name": "Gypsy Boots", "class_id": 4, "stackable": 0},
+                                     {"id": 5, "name": "Iron Ore", "class_id": 7, "stackable": 1}])
+        steady = [auction(1, 3, 1_000), auction(2, 4, 1_000), auction(3, 5, 100, qty=10, commodity=True)]
+        for hour in range(5):  # 10s, 10s and 1s each for five hours: their regular prices, steady
+            self.snap(hour, steady)
+        # all three sell, and each is listed again: the tunic at 5x (a typo?), the boots at 1.4x, the ore at 5x
+        self.snap(5, [auction(4, 3, 5_000), auction(5, 4, 1_400), auction(6, 5, 500, qty=10, commodity=True)])
+        self.snap(6, [])
+        sold = {r[0]: (r[1], r[2]) for r in self.conn.execute(
+            "SELECT v.item_id, s.quantity, s.value FROM sales s JOIN variants v ON v.id = s.variant_id "
+            "WHERE s.taken_at = ?", (T0 + 6 * HOUR,))}
+        # the tunic went at 1.5x or more over a steady price: cancelled. The boots sold, and the ore did
+        # too: a commodity's cheapest listing going at a new price is how a reset sells
+        self.assertEqual(sold, {4: (1, 1_400), 5: (10, 5_000)})
+        tunic = self.conn.execute("SELECT id FROM variants WHERE item_id = 3").fetchone()[0]
+        self.assertEqual([tuple(r) for r in self.conn.execute(
+            "SELECT bucket, ended, sold FROM outcomes WHERE variant_id = ? AND bucket = 7", (tunic,))], [(7, 1, 0)])
+        from itemdex import sales
+        self.assertEqual(sales.cancel_price(1_000, 0.05), 1_500)          # steady: 1.5x
+        self.assertAlmostEqual(sales.cancel_price(1_000, 0.3), 2_459.6, 1)  # wide: 3 spreads
+        self.assertIsNone(sales.cancel_price(None, 0.3))
+
     def test_a_buy_out_is_not_ordinary_demand(self):
         self.snap(0, [auction(1, 1, 5, qty=80, commodity=True), auction(3, 1, 30, qty=20, commodity=True),
                       auction(2, 2, 5, qty=100, commodity=True)])

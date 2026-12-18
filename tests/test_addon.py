@@ -260,5 +260,69 @@ class DataFileTests(unittest.TestCase):
             server.server_close()
 
 
+class SimilarTests(unittest.TestCase):
+    """Data.lua's similar table: random-suffix gear grouped by suffix name, slot, armor type and
+    quality, per required level."""
+    EAGLE, EAGLE_BIGGER, TIGER = 12718, 12945, 12727  # two sizes of "of the Eagle" (Intellect, Stamina)
+
+    def test_groups_by_suffix_name_slot_type_and_level(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(db_path=Path(tmp) / "s.db", min_samples=3)
+            conn = db.connect(settings.db_path)
+            leather = {"class_id": 4, "subclass_id": 2, "quality": "UNCOMMON"}
+            items.save_items(conn, [
+                {"id": 60, "name": "Gypsy Tunic", "inventory_type": "CHEST", "required_level": 15, **leather},
+                {"id": 61, "name": "Scouting Robe", "inventory_type": "ROBE", "required_level": 17, **leather},
+                {"id": 62, "name": "Ridgeback Tunic", "inventory_type": "CHEST", "required_level": 30, **leather},
+                {"id": 63, "name": "Mail Vest", "inventory_type": "CHEST", "required_level": 15, "class_id": 4,
+                 "subclass_id": 3, "quality": "UNCOMMON"},
+                {"id": 64, "name": "Plain Tunic", "inventory_type": "CHEST", "required_level": 15, **leather},
+                {"id": 65, "name": "Unseen Tunic", "inventory_type": "CHEST", "required_level": 15, **leather},
+            ])
+            source = db.upsert_source(conn, "forever:110", "PvP · Alliance", "house", house_id=110,
+                                      ruleset="pvp", faction="alliance")["id"]
+
+            def gear(aid, item, price, suffix=None):
+                a = {"id": aid, "item": {"id": item}, "buyout": price, "quantity": 1, "time_left": "VERY_LONG"}
+                if suffix:
+                    a["item"]["bonus_lists"] = [suffix]
+                return a
+            for hour in range(5):  # five hours for regular prices; the robe sells, a cheaper one shows up last
+                listed = [gear(1, 60, 20_000, self.EAGLE), gear(3, 62, 50_000, self.EAGLE),
+                          gear(4, 63, 15_000, self.EAGLE), gear(5, 64, 9_000), gear(6, 60, 40_000, self.TIGER)]
+                listed.append(gear(2, 61, 30_000, self.EAGLE_BIGGER) if hour < 4 else gear(7, 61, 24_000, self.EAGLE_BIGGER))
+                collect.ingest(conn, source, listed, NOW + hour * 3600, settings)
+            db.variant_ids(conn, [(65, str(self.EAGLE), 0)])  # known, but neither priced nor listed here
+            prices = addon.price_table(conn, source)
+            table = addon.similar_table(conn, source, prices)
+
+            eagle = table["4:2:INVTYPE_CHEST:2:of the Eagle"]  # the robe counts as a chest; both Eagle sizes
+            self.assertEqual(sorted(eagle), [15, 17, 30])
+            self.assertEqual(eagle[15], {"n": 1, "avg": prices["60:12718"], "low": 20_000, "key": "60:12718",
+                                         "name": "Gypsy Tunic of the Eagle"})
+            self.assertEqual(eagle[17]["low"], 24_000)  # the cheapest listed now, not its average
+            self.assertEqual(eagle[17]["name"], "Scouting Robe of the Eagle")
+            self.assertIn("4:3:INVTYPE_CHEST:2:of the Eagle", table)  # mail is its own group
+            self.assertIn("4:2:INVTYPE_CHEST:2:of the Tiger", table)
+            self.assertEqual(len(table), 3)  # no suffix: not grouped; the unseen tunic adds nothing
+
+            text = addon.data_file(conn, source, [], 0, now=NOW)
+            self.assertIn(f" listed = {NOW + 4 * 3600},", text)
+            self.assertIn('  ["4:2:INVTYPE_CHEST:2:of the Eagle"] = { [15] = { n = 1, avg = '
+                          f'{prices["60:12718"]}, low = 20000, key = "60:12718", name = "Gypsy Tunic of the Eagle" }}, '
+                          '[17] = {', text)
+            self.assertEqual(lua_balance(text), [])
+            conn.close()
+
+    def test_group_names_match_the_game(self):
+        self.assertEqual(addon.equip_slot("TWOHWEAPON"), "INVTYPE_2HWEAPON")
+        self.assertEqual(addon.equip_slot("ROBE"), "INVTYPE_CHEST")
+        self.assertEqual(addon.equip_slot("FINGER"), "INVTYPE_FINGER")
+        self.assertIsNone(addon.equip_slot("NON_EQUIP"))
+        self.assertEqual(addon.similar_group(2, 7, "WEAPON", "RARE", "of the Bear"), "2:7:INVTYPE_WEAPON:3:of the Bear")
+        self.assertIsNone(addon.similar_group(4, 2, "CHEST", "UNCOMMON", None))  # no suffix
+        self.assertIsNone(addon.similar_group(4, None, "CHEST", "UNCOMMON", "of the Bear"))
+
+
 if __name__ == "__main__":
     unittest.main()

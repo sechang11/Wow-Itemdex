@@ -26,6 +26,8 @@ itself (Blizzard doesn't allow addons to, and it shouldn't).
 -------------------------------------------------------------------
 - On the Itemdex website's Addon page, pick the auction house your character uses (check the
   faction and the server type), pick what to buy, set a budget, and click "Download Data.lua".
+  Only selling? Click "Prices only, for selling" instead. Get it just before you sell: what
+  similar gear is listed at counts for 12 hours after the website saw it.
 - Put the file in ...\AddOns\Itemdex, replacing the Data.lua there. It must be named exactly
   Data.lua: if your browser saved it as "Data (1).lua", rename it.
 - In game, type /reload. The game reads Data.lua only when you log in or /reload.
@@ -49,7 +51,8 @@ The window, top to bottom:
   ?                         Prints the settings and commands in chat.
   Budget line               Budget, spent and left for this Data.lua; what you bought or posted
                             this visit; "scanning 4/12..." while it searches.
-  The list                  What's next is highlighted. Hover a line for the item's tooltip.
+  The list                  What's next is highlighted. Hover a line for the item's tooltip; on
+                            the Sell tab it also shows what Itemdex compared the item with.
   The line under the list   Says exactly what the big button does next, and why.
   Big button                Buy, Confirm, Post or Confirm post.
   Skip                      Leaves that one out (for this visit) and moves on.
@@ -76,7 +79,8 @@ BUYING (Buy tab)
 SELLING (Sell tab)
 - Click Sell. Itemdex lists what in your bags can go on the auction house and checks each price.
 - Ticked items get posted. Trade goods and consumables start ticked, and so does anything in the
-  website's sell plan. Gear and everything else start unticked. Click a box to change it: Itemdex
+  website's sell plan. Gear and everything else start unticked, so nothing you wear goes up by
+  mistake; type /itemdex gear on to tick weapons and armor too. Click a box to change it: Itemdex
   remembers your choice for that item.
 - The line under the list shows the next post, the reason for the price and the deposit, e.g.
       Next: post 20 x Thorium Ore at 1g 99s each (24 Hours)
@@ -94,13 +98,26 @@ How Itemdex prices what you sell, in this order:
   1. The website's sell plan has a price for it    -> that price, or 1 copper under the cheapest
                                                       if that's lower now; never under the plan's
                                                       floor (the line shows the plan's note)
-  2. No average price for it                       -> not posted
-  3. Nobody else is selling it                     -> 150% of the average
-  4. Someone sells at or under the average + 10%   -> not posted
+  2. No average price for it                       -> gear with a random suffix uses the average
+                                                      of similar gear (below); anything else is
+                                                      not posted
+  3. Nobody else is selling it, or similar gear    -> 150% of the average
+  4. Someone sells it, or similar gear, at or
+     under the average + 10%                       -> not posted: wait, and scan again later
   5. Everyone else is higher than that             -> 1 copper under the cheapest
   Never at a price that earns less than a vendor would pay, or less than Itemdex paid for the
   item in the last 30 days, after the auction house's cut (5%, or 15% at Blackwater). Your own
   auctions don't count as someone else's.
+
+Similar gear: green and blue gear with a random suffix ("of the Eagle") is compared with gear that
+has the same suffix name, slot, armor or weapon type and quality, within 3 required levels of it.
+A Gypsy Tunic of the Eagle (leather chest, level 15) compares with a Scouting Robe of the Eagle
+(leather chest, level 17): the suffix gives the same stats, so they compete for the same buyers.
+The website lists them in Data.lua. Their cheapest listing counts as a competitor for 12 hours
+after the website saw it; after that only their average counts.
+
+Hover a line to see what Itemdex compared it with: its average, who else lists it now, its
+other suffixes, similar gear's average and cheapest listing, and what it decided.
 
 
 SLASH COMMANDS (defaults in brackets)
@@ -112,6 +129,7 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex undercut 1      how many copper under the cheapest [1], 1 to 10000
   /itemdex duration 24     auction length in hours: 2, 8 or 24 [24] (the button on the Sell tab)
   /itemdex autoscan on     search by itself when the auction house opens [on]; "off" to stop
+  /itemdex gear on         tick weapons and armor to sell, like trade goods [off]
   /itemdex reset           forget what you bought from the current Data.lua (its budget starts over)
   /itemdex help            this list, in chat (the ? button)
 
@@ -134,7 +152,9 @@ MESSAGES
   "Posted 20 x Thorium Ore at 1g 99s each"    Done.
   "won't post: ..." (in the list)            The reason: a vendor pays more, it's under what you
                                               paid, others sell under the plan's floor or near
-                                              the average, or there's no average price yet.
+                                              the average, a similar one sells near the average,
+                                              or there's no average price yet, for it or
+                                              anything similar. Hover the line for the details.
   "You have 15 x ... now. Check the line above, then click Post again."
         Your bags changed since the scan. Nothing was posted.
   "The price for ... is over 10 minutes old; checking it again"   Click Post once it shows a price.

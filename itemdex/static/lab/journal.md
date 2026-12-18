@@ -10,6 +10,27 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **A bug the live list caught.** E1's sell floor was break-even at the buy line, the most E1 pays for a unit. Most units cost far less. When the next seller sat just above the buy line, that floor was over E1's own post price, so the addon would have refused to post 34 of the 90. The floor is now break-even on the average cost, the playbook's rule, and blocks none. The addon still never posts under what it actually paid.
 
+**The first hour of outcomes.** Between 01:32 and 02:32, 50,773 Alliance auctions ended. By price against the item's regular price, the share that sold:
+
+| Price vs regular | Ended | Sold |
+|---|---|---|
+| under 0.8× | 972 | 81% |
+| 0.8–0.9× | 497 | 75% |
+| 0.9–1× | 5,016 | 71% |
+| 1–1.1× | 30,397 | 46% |
+| 1.1–1.25× | 5,232 | 22% |
+| 1.25–1.5× | 3,308 | 15% |
+| 1.5–2× | 2,252 | 8% |
+| 2× and over | 3,099 | 2.5% |
+
+One hour, and "sold" meant gone early, cancels included. The direction is clear already: at or under the regular price most things sell, and above it fewer and fewer do.
+
+**Cancels, your rule.** You pointed out that gear listed far too high and then gone was probably cancelled, often a mistyped price. Now gear (anything that doesn't stack) that goes while priced at least 3 spreads *and* 1.5× over its regular price counts as ended, not sold. Cheap gear that goes still counts as sold. Commodities skip the price test, because their cheapest listing going at a new high price is how a reset sells. So expect fewer sales at the top of the table above.
+
+**Addon 2.1: selling compares similar gear.** Your way of pricing a green, written down: same item first, then gear with the same suffix, slot, armor or weapon type and quality within 3 required levels (a Gypsy Tunic of the Eagle against a Scouting Robe of the Eagle). Their average stands in when the item has none, and their cheapest listing is a competitor: 1c under it when it's above average, wait when it's at or near average. Hovering a line shows everything it was compared with. `/itemdex gear on` ticks weapons and armor to sell, and **Prices only, for selling** on the Addon page makes a Data.lua without a shopping list.
+
+**Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought.
+
 ## Day 0: Thursday 2026-12-17, setting up
 
 **Where we stand.** The site tracks the PvP ruleset's three auction houses, the ones your realm uses, since 20:32. Before that it tracked Normal by mistake. First PvP snapshot: Alliance 213,791 auctions, Horde 238,391, Blackwater 28,351. Blizzard publishes a new snapshot every hour at about :32.

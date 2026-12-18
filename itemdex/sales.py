@@ -8,10 +8,16 @@ same, and are left out:
     snapshots may simply have expired. With hourly snapshots that's anything under 2 hours, which
     is where every unsold auction is last seen;
   * cancels: buyers take the cheapest first (commodity purchases always do), so a listing that
-    went while a cheaper one of the same item sat untouched was cancelled, not bought.
+    went while a cheaper one of the same item sat untouched was cancelled, not bought. And gear (an
+    item that doesn't stack) that went while priced far over its regular price was most likely
+    cancelled too, often a mistyped price taken down to list again (CANCEL_SIGMA, CANCEL_RATIO).
+    Commodities are left to the first rule: their cheapest listing going at a new high price is
+    how a reset sells.
 A cancel at the bottom of the list still counts as a sale, so these are estimates.
 """
 from __future__ import annotations
+
+import math
 
 # seconds left (at least, at most) for each band of time left Blizzard reports
 TIME_LEFT = {"SHORT": (0, 1800), "MEDIUM": (1800, 7200), "LONG": (7200, 43200), "VERY_LONG": (43200, 172800)}
@@ -30,6 +36,18 @@ SWEEP_JUMP = 2.0
 # Price levels for those outcomes, as price ÷ regular price: bucket n holds ratios from EDGES[n-1]
 # up to EDGES[n] (bucket 0 is under 0.8, the last is 2.0 and over).
 PRICE_EDGES = (0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0)
+# Gear that goes while priced at least this many spreads and this many times over its regular price
+# counts as cancelled: it ended unsold, as if it ran out. (Both, so a rock-steady price doesn't make
+# a small premium look like a mistake.)
+CANCEL_SIGMA = 3.0
+CANCEL_RATIO = 1.5
+
+
+def cancel_price(normal: float | None, spread: float | None) -> float | None:
+    """The price from which gear that went counts as cancelled, or None without a regular price."""
+    if not normal or not spread:
+        return None
+    return normal * max(math.exp(CANCEL_SIGMA * spread), CANCEL_RATIO)
 
 
 def organic(alias: str = "s") -> tuple[str, str]:
@@ -56,14 +74,18 @@ def price_bucket(price: int, reference: int | float | None) -> int | None:
     return next((n for n, edge in enumerate(PRICE_EDGES) if ratio < edge), len(PRICE_EDGES))
 
 
-def _settle(listings: list, could_expire: set, ended: list | None = None) -> tuple[int, int]:
+def _settle(listings: list, could_expire: set, ended: list | None = None,
+            cancel_at: float | None = None) -> tuple[int, int]:
     """(units, copper) bought from one item's listings: (unit price, units taken, time left, gone,
-    first seen). `ended`, if given, gets (unit price, bought, first seen) for each auction that's gone."""
+    first seen, gear). `ended`, if given, gets (unit price, bought, first seen) for each auction
+    that's gone. Gear gone at `cancel_at` or more was cancelled (cancel_price)."""
     untouched = [price for price, taken, *_ in listings if taken == 0]
     floor = min(untouched) if untouched else None
     units = value = 0
-    for price, taken, left, gone, first_seen in listings:
-        bought = not (taken == 0 or (gone and left in could_expire) or (floor is not None and price > floor))
+    for price, taken, left, gone, first_seen, gear in listings:
+        cancelled = gone and gear and cancel_at is not None and price >= cancel_at
+        bought = not (taken == 0 or (gone and left in could_expire) or (floor is not None and price > floor)
+                      or cancelled)
         if gone and ended is not None:
             ended.append((price, bought, first_seen))
         if bought:
@@ -81,26 +103,32 @@ def detect(conn, source_id: int, now_quantity: dict[int, int], gap: int,
     if gap <= 0 or gap > MAX_GAP:
         return {}
     could_expire = {left for left, (least, _) in TIME_LEFT.items() if least < gap}
+    # regular prices as the snapshot before had them (current isn't refreshed yet)
+    cancel_at = {vid: cancel_price(normal, spread) for vid, normal, spread in conn.execute(
+        "SELECT variant_id, normal, spread FROM current WHERE source_id = ? AND normal IS NOT NULL", (source_id,))}
     out: dict[int, tuple[int, int]] = {}
     current, listings = None, []
 
     def close():
         gone: list | None = [] if ended is not None else None
-        units, value = _settle(listings, could_expire, gone)
+        units, value = _settle(listings, could_expire, gone, cancel_at.get(current))
         if units:
             out[current] = (units, value)
         if gone:
             ended[current] = gone
 
-    for vid, auction_id, qty, price, left, first_seen in conn.execute(
-            "SELECT variant_id, auction_id, quantity, unit_price, time_left, first_seen FROM auctions "
-            "WHERE source_id = ? AND unit_price IS NOT NULL AND auction_id > 0 ORDER BY variant_id", (source_id,)):
+    for vid, auction_id, qty, price, left, first_seen, gear in conn.execute(
+            "SELECT a.variant_id, a.auction_id, a.quantity, a.unit_price, a.time_left, a.first_seen, "
+            "i.stackable = 0 FROM auctions a LEFT JOIN items i ON i.id = a.item_id "
+            "WHERE a.source_id = ? AND a.unit_price IS NOT NULL AND a.auction_id > 0 ORDER BY a.variant_id",
+            (source_id,)):
         if vid != current:
             if listings:
                 close()
             current, listings = vid, []
         still = now_quantity.get(auction_id)
-        listings.append((price, qty if still is None else max(0, qty - still), left, still is None, first_seen))
+        listings.append((price, qty if still is None else max(0, qty - still), left, still is None, first_seen,
+                         bool(gear)))
     if listings:
         close()
     return out

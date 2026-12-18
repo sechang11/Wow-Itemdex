@@ -27,6 +27,34 @@ The AI does the thinking: what to buy, at what price, and where to sell it. You 
 
 Snapshots are up to an hour old, so the site's prices are a guide. The addon checks the live auction house before each purchase and never pays more than the plan's price. When posting, it follows the live price under the plan's, but never under what you paid.
 
+## Selling what's in your bags
+
+Your bags are the cheapest test of all: nothing is bought, so the only gold at risk is deposits.
+
+**The strategy: sell above the normal price, never below it, and let time do the rest.**
+- **Others list it above its average:** post 1c under the cheapest of them. You're first in line for the next buyer, and still above average.
+- **Others list it at or near its average** (within 10%): don't post. Undercutting them means selling at average or less. Wait: cheap listings sell first, then scan again.
+- **Nobody lists it:** post at 150% of its average. With no competition, the first buyer pays your price.
+- **Gear with a random suffix and no price history of its own:** compare it with similar gear, meaning the same suffix, slot, armor or weapon type and quality, within 3 required levels. Their average stands in for its own, and their cheapest listing is a competitor like any other.
+- **Never under what a vendor pays.**
+
+The first hour of tracking agrees in direction: most auctions at or under the regular price sold before they ended, and under half of those above it did. That's one hour of data. Your sales will show whether selling above average pays for the slower sales.
+
+**Steps**
+1. On the [Addon page](#/addon), pick your auction house and click **Prices only, for selling**. Save it as `Data.lua` in the Itemdex folder, just before you play: similar gear's listings count for 12 hours.
+2. In game, type `/reload`, then `/itemdex gear on` once, so weapons and armor are ticked too. Untick anything you want to keep.
+3. Open the auction house. The Sell tab shows each item's price, or why it won't post. **Hover a line** to see what it was compared with: its own listings, its other suffixes and similar gear.
+4. Click **Post** for each line, and **Confirm post** if the game asks. **Skip** what you'd rather keep.
+5. Click **Save** when you're done.
+6. A day later, unsold auctions come back by mail, without their deposits. Get a fresh `Data.lua` and run it again: the addon re-prices them against the new market.
+
+**Send back:** a screenshot of the Sell tab after its scan, one hover tooltip, and after a day, what sold (the mailbox invoices) and what came back.
+
+**Cautions**
+- **Price history is thin.** The PvP auction houses have been tracked since 17 December, so many gear lines will say "no average price yet, for it or anything similar". Those stay in your bags; waiting costs nothing.
+- **Deposits.** Each post costs a deposit, shown on the line before you click. You get it back only if it sells.
+- **Similar gear comes from the website,** whose snapshot is up to an hour old when you download. The addon checks the same item's live listings before posting, but not similar gear's.
+
 ## Keeping score
 
 Use two records that check each other (from the playbook):
@@ -46,7 +74,7 @@ Send the wallet number and the ledger after each session, and the journal gets a
 
 ## First session (1g at risk)
 
-The addon has never run in game, so the first session only checks that it works. On the [E1 Gap flips](#/lab?tab=flips) tab, set the budget to **1** and download the plan. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon) with a budget of 1 instead (step 4 then posts by the usual rules, without a plan's note).
+The addon has never run in game, so the first session only checks that it works. *Selling what's in your bags* (above) tests the Sell tab with nothing bought. To test buying too: on the [E1 Gap flips](#/lab?tab=flips) tab, set the budget to **1** and download the plan. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon) with a budget of 1 instead (step 4 then posts by the usual rules, without a plan's note).
 
 1. **Install the addon and restart the game.** At character select, check that Itemdex is ticked in the AddOns list. Take a screenshot if it says *Out of date*.
 2. **Open the auction house.** Screenshot the Itemdex window after its scan.
