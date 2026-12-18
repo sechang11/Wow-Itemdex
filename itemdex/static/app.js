@@ -998,12 +998,16 @@ async function renderAddon(params, seq) {
       </tbody></table>
       <p class="sub">Similar gear listed at average or cheaper doesn't hold an item back or pull its price down: it's
         a different item, and a cheap one sells first anyway.</p>
-      <p><b>Similar gear</b> means the same suffix stats on the same slot and armor or weapon type, same quality,
-        within 3 required levels: a <i>Gypsy Tunic of the Eagle</i> (leather chest, level 15) compares with a
-        <i>Scouting Robe of the Eagle</i> (leather chest, level 17), never with a cloth robe. The same suffix name
-        isn't enough: "of the Eagle" comes in six sizes, some adding a third fewer stats, and only the same size
-        counts. So these carry about the same stats and compete for the same buyers. The cheapest of them counts
-        as a competitor for 12 hours after the website saw it, so download Data.lua just before you sell.
+      <p><b>Similar gear</b> adds exactly the same stats, and everyone who can wear the item can wear it: the same
+        suffix stats, the same <b>item level</b>, slot, armor or weapon type and quality, and a required level the
+        same or up to 3 <b>lower</b>, never higher. A leather chest of the Eagle at item level 20 that asks for level
+        15 compares with other leather chests of the Eagle at item level 20 that ask for 12 to 15, never with a
+        cloth robe. The same suffix name isn't enough: "of the Eagle" comes in six sizes, some adding a third fewer
+        stats, and only the same size counts. The same item level matters because the game works a suffix's
+        numbers out from it: a level up can add a point more of a stat, and that point can be the upgrade someone
+        shops for. A higher required level doesn't count because many shoppers only search for what they can
+        wear. The cheapest of them counts as a competitor for 12 hours after the website saw it, so download
+        Data.lua just before you sell.
         <b>Hover a line</b> on the Sell tab to see what it was compared with: its own listings, its other suffixes
         and similar gear.</p>
       <p><b>Your call wins.</b> On the Sell tab a check mark means the addon posts a line, an X that it holds it back

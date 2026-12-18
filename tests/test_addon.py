@@ -291,7 +291,7 @@ class DataFileTests(unittest.TestCase):
 
 class SimilarTests(unittest.TestCase):
     """Data.lua's similar table: random-suffix gear grouped by suffix stats, slot, armor or weapon
-    type and quality, per required level."""
+    type and quality, per item level (the same added stats) and required level."""
     EAGLE, EAGLE_SMALLER, TIGER = 12718, 12945, 12727  # "of the Eagle" at 66.66% of the budget, and at 48%
     OWL, OWL_TWIN = 12691, 13202                         # two "of the Owl" ids with the same stats and shares
 
@@ -301,17 +301,19 @@ class SimilarTests(unittest.TestCase):
             conn = db.connect(settings.db_path)
             leather = {"class_id": 4, "subclass_id": 2, "quality": "UNCOMMON"}
             items.save_items(conn, [
-                {"id": 60, "name": "Gypsy Tunic", "inventory_type": "CHEST", "required_level": 15, **leather},
-                {"id": 61, "name": "Scouting Robe", "inventory_type": "ROBE", "required_level": 17, **leather},
-                {"id": 62, "name": "Ridgeback Tunic", "inventory_type": "CHEST", "required_level": 30, **leather},
-                {"id": 63, "name": "Mail Vest", "inventory_type": "CHEST", "required_level": 15, "class_id": 4,
+                {"id": 60, "name": "Gypsy Tunic", "inventory_type": "CHEST", "required_level": 15, "item_level": 20, **leather},
+                {"id": 61, "name": "Scouting Robe", "inventory_type": "ROBE", "required_level": 17, "item_level": 22, **leather},
+                {"id": 62, "name": "Ridgeback Tunic", "inventory_type": "CHEST", "required_level": 30, "item_level": 35, **leather},
+                {"id": 63, "name": "Mail Vest", "inventory_type": "CHEST", "required_level": 15, "item_level": 20, "class_id": 4,
                  "subclass_id": 3, "quality": "UNCOMMON"},
-                {"id": 64, "name": "Plain Tunic", "inventory_type": "CHEST", "required_level": 15, **leather},
-                {"id": 65, "name": "Unseen Tunic", "inventory_type": "CHEST", "required_level": 15, **leather},
-                {"id": 66, "name": "Silk Robe", "inventory_type": "ROBE", "required_level": 15, "class_id": 4,
+                {"id": 64, "name": "Plain Tunic", "inventory_type": "CHEST", "required_level": 15, "item_level": 20, **leather},
+                {"id": 65, "name": "Unseen Tunic", "inventory_type": "CHEST", "required_level": 15, "item_level": 20, **leather},
+                {"id": 66, "name": "Silk Robe", "inventory_type": "ROBE", "required_level": 15, "item_level": 20, "class_id": 4,
                  "subclass_id": 1, "quality": "UNCOMMON"},
-                {"id": 67, "name": "Owl Tunic", "inventory_type": "CHEST", "required_level": 16, **leather},
-                {"id": 68, "name": "Wise Tunic", "inventory_type": "CHEST", "required_level": 16, **leather},
+                {"id": 67, "name": "Owl Tunic", "inventory_type": "CHEST", "required_level": 16, "item_level": 21, **leather},
+                {"id": 68, "name": "Wise Tunic", "inventory_type": "CHEST", "required_level": 16, "item_level": 21, **leather},
+                # an Eagle tunic one item level up: a point more of each stat, so not the same
+                {"id": 69, "name": "Hunting Tunic", "inventory_type": "CHEST", "required_level": 16, "item_level": 21, **leather},
             ])
             source = db.upsert_source(conn, "forever:110", "PvP · Alliance", "house", house_id=110,
                                       ruleset="pvp", faction="alliance")["id"]
@@ -325,7 +327,7 @@ class SimilarTests(unittest.TestCase):
                 listed = [gear(1, 60, 20_000, self.EAGLE), gear(3, 62, 50_000, self.EAGLE),
                           gear(4, 63, 15_000, self.EAGLE), gear(5, 64, 9_000), gear(6, 60, 40_000, self.TIGER),
                           gear(8, 66, 12_000, self.EAGLE), gear(9, 67, 18_000, self.OWL),
-                          gear(10, 68, 16_000, self.OWL_TWIN)]
+                          gear(10, 68, 16_000, self.OWL_TWIN), gear(11, 69, 26_000, self.EAGLE)]
                 listed.append(gear(2, 61, 30_000, self.EAGLE_SMALLER) if hour < 4 else gear(7, 61, 24_000, self.EAGLE_SMALLER))
                 collect.ingest(conn, source, listed, NOW + hour * 3600, settings)
             db.variant_ids(conn, [(65, str(self.EAGLE), 0)])  # known, but neither priced nor listed here
@@ -333,26 +335,33 @@ class SimilarTests(unittest.TestCase):
             table = addon.similar_table(conn, source, prices)
 
             eagle = table["4:2:INVTYPE_CHEST:2:12718"]  # leather chests of the Eagle, the 66.66% size
-            self.assertEqual(sorted(eagle), [15, 30])
-            self.assertEqual(eagle[15], {"n": 1, "avg": prices["60:12718"], "low": 20_000, "key": "60:12718",
-                                         "name": "Gypsy Tunic of the Eagle"})
+            self.assertEqual(sorted(eagle), [20, 21, 35])  # by item level: the same added stats
+            self.assertEqual(eagle[20], {15: {"n": 1, "avg": prices["60:12718"], "low": 20_000, "key": "60:12718",
+                                              "name": "Gypsy Tunic of the Eagle"}})
+            self.assertEqual((sorted(eagle[21]), eagle[21][16]["name"]), ([16], "Hunting Tunic of the Eagle"))
             # the smaller Eagle is its own group (the robe counts as a chest): same name, fewer stats
             smaller = table["4:2:INVTYPE_CHEST:2:12945"]
-            self.assertEqual((sorted(smaller), smaller[17]["low"], smaller[17]["name"]),
-                             ([17], 24_000, "Scouting Robe of the Eagle"))  # the cheapest listed now, not its average
+            self.assertEqual((sorted(smaller), smaller[22][17]["low"], smaller[22][17]["name"]),
+                             ([22], 24_000, "Scouting Robe of the Eagle"))  # the cheapest listed now, not its average
             self.assertIn("4:1:INVTYPE_CHEST:2:12718", table)  # cloth is its own group...
             self.assertIn("4:3:INVTYPE_CHEST:2:12718", table)  # ...and so is mail
             self.assertIn("4:2:INVTYPE_CHEST:2:12727", table)  # of the Tiger
             owls = table["4:2:INVTYPE_CHEST:2:12691"]          # the two Owl ids are one group
-            self.assertEqual((owls[16]["n"], owls[16]["low"], owls[16]["name"]), (2, 16_000, "Wise Tunic of the Owl"))
+            self.assertEqual((owls[21][16]["n"], owls[21][16]["low"], owls[21][16]["name"]),
+                             (2, 16_000, "Wise Tunic of the Owl"))
+            # and the next cheapest, another item, for when the addon prices the cheapest one itself
+            self.assertEqual((owls[21][16]["low2"], owls[21][16]["key2"], owls[21][16]["name2"]),
+                             (18_000, "67:12691", "Owl Tunic of the Owl"))
+            self.assertNotIn("low2", eagle[20][15])  # only one listed
             self.assertEqual(len(table), 6)  # no suffix: not grouped; the unseen tunic adds nothing
 
             text = addon.data_file(conn, source, [], 0, now=NOW)
             self.assertIn(f" listed = {NOW + 4 * 3600},", text)
             self.assertIn(" same_stats = {\n  [13060] = 13025,\n  [13202] = 12691,\n },", text)
-            self.assertIn('  ["4:2:INVTYPE_CHEST:2:12718"] = { [15] = { n = 1, avg = '
-                          f'{prices["60:12718"]}, low = 20000, key = "60:12718", name = "Gypsy Tunic of the Eagle" }}, '
-                          '[30] = {', text)
+            self.assertIn(" similar_v = 2,", text)
+            self.assertIn('  ["4:2:INVTYPE_CHEST:2:12718"] = { [20] = { [15] = { n = 1, avg = '
+                          f'{prices["60:12718"]}, low = 20000, key = "60:12718", name = "Gypsy Tunic of the Eagle" }} }}, '
+                          '[21] = { [16] = {', text)
             self.assertEqual(lua_balance(text), [])
             conn.close()
 

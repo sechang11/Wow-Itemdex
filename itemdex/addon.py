@@ -14,13 +14,18 @@ folder; the game reads it when you log in or type /reload. It holds:
             instead of using its selling rules
   cut       the share of a sale the auction house keeps, for the addon's "a vendor pays more" check
   similar   random-suffix gear grouped the way the addon compares an item with similar ones: same
-            suffix stats, slot, armor or weapon type and quality (similar_table), per required level
+            suffix stats, slot, armor or weapon type and quality (similar_table), per item level
+            (the same one means exactly the same added stats), then per required level
+  similar_v 2: `similar` as above. Addons before 2.6 read version 1, keyed by required level only,
+            and find nothing usable in this one, so they skip similar gear
   same_stats  suffix bonus IDs whose stats a lower one already has -> that one, for the grouping
   listed    when the house's snapshot behind `similar` was taken: its cheapest listings go stale
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
 Version 2 added targets and cut; the addon still reads version 1 files. Addon 2.1 added similar and
 listed, still version 2: older addons skip them. Addon 2.2 groups similar gear by suffix stats
-instead of suffix name: 2.1 finds no group in a newer file, so it skips those comparisons.
+instead of suffix name: 2.1 finds no group in a newer file, so it skips those comparisons. Addon
+2.6 keys `similar` by item level, then required level (similar_v 2): 2.1 to 2.5 find nothing usable
+in it and skip those comparisons, and 2.6 skips an older file's and says to download a fresh one.
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ DATA_VERSION = 2
 MAX_ITEMS = 2000  # most entries one shopping list (or sell plan) may have
 MAX_NOTE = 200    # longest note a sell plan entry may carry
 SIMILAR_CLASSES = (2, 4)  # weapons and armor, where random suffixes are
+SIMILAR_VERSION = 2  # Data.lua's `similar` keyed by item level, then required level (addon 2.6); 1 had required levels only
 # The game's item quality numbers (Enum.ItemQuality), by Blizzard's API names
 QUALITY_IDS = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5, "ARTIFACT": 6,
                "HEIRLOOM": 7}
@@ -99,22 +105,27 @@ def similar_group(class_id, subclass_id, inventory_type, quality, suffix_id) -> 
     return f"{class_id}:{subclass_id}:{slot}:{q}:{stats_id}"
 
 
-def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dict[int, dict]]:
-    """Random-suffix gear for the addon's comparisons, per group (similar_group) and required level:
-    {"avg": the median of the items' average prices (price_table), "n": how many have one, "low": the
-    cheapest listed at the house's last snapshot, with its "key" and "name"}. The addon pools the
-    levels near its item's. In a group the suffix adds the same stats with the same shares of the
-    item's stat budget, and the slot, armor or weapon type and quality are the same, so items of
-    about the same level carry about the same stats: a Gypsy Tunic and a Scouting Robe of the
-    Eagle, but not a cloth one, or a smaller "of the Eagle"."""
-    members: dict = {}  # (group, level) -> {key: [average, cheapest listed, name]}
-    for item_id, bonus_key, item_name, class_id, subclass_id, inv, quality, level, low in conn.execute(f"""
+def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dict[int, dict[int, dict]]]:
+    """Random-suffix gear for the addon's comparisons, per group (similar_group), item level and
+    required level: {"avg": the median of the items' average prices (price_table), "n": how many
+    have one, "low": the cheapest listed at the house's last snapshot, with its "key" and "name",
+    and "low2", "key2", "name2": the next cheapest, another item, for when the cheapest is the very
+    item the addon is pricing (its scan sees that item's own listings, fresh and without yours)}.
+    In a group the suffix adds the same stats with the same shares of the item's stat budget, and
+    the slot, armor or weapon type and quality are the same. A suffix's numbers come from the item's
+    level, quality and slot, so the same item level means exactly the same added stats: a Gypsy
+    Tunic and a Scouting Robe of the Eagle of one item level, but not a cloth one, a smaller "of the
+    Eagle", or one a few item levels up with a point more of each stat. The addon takes the required
+    levels from its own down to SIMILAR_LEVELS below it: whoever can wear the item can wear those,
+    and not everyone can wear one that asks for a higher level."""
+    members: dict = {}  # (group, item level, required level) -> {key: [average, cheapest listed, name]}
+    for item_id, bonus_key, item_name, class_id, subclass_id, inv, quality, item_level, level, low in conn.execute(f"""
             SELECT v.item_id, v.bonus_key, i.name, i.class_id, i.subclass_id, i.inventory_type, i.quality,
-                   i.required_level, c.min_price
+                   i.item_level, i.required_level, c.min_price
             FROM variants v JOIN items i ON i.id = v.item_id
             LEFT JOIN current c ON c.source_id = ? AND c.variant_id = v.id
             WHERE v.pet_species = 0 AND v.bonus_key != '' AND i.required_level IS NOT NULL
-              AND i.class_id IN ({', '.join(map(str, SIMILAR_CLASSES))})""", (source_id,)):
+              AND i.item_level IS NOT NULL AND i.class_id IN ({', '.join(map(str, SIMILAR_CLASSES))})""", (source_id,)):
         key = price_key(item_id, bonus_key)
         average = prices.get(key)
         if average is None and low is None:
@@ -122,22 +133,24 @@ def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dic
         group = similar_group(class_id, subclass_id, inv, quality, suffixes.suffix_id(bonus_key))
         if group is None:
             continue
-        cell = members.setdefault((group, int(level)), {})
+        cell = members.setdefault((group, int(item_level), int(level)), {})
         known = cell.get(key)
         if known is None:
             cell[key] = [average, low, analyze.display_name(item_name, item_id, bonus_key=bonus_key)]
         elif low is not None and (known[1] is None or low < known[1]):  # variants sharing a key
             known[1] = low
-    out: dict[str, dict[int, dict]] = {}
-    for (group, level), cell in members.items():
+    out: dict[str, dict[int, dict[int, dict]]] = {}
+    for (group, item_level, level), cell in members.items():
         averages = sorted(a for a, _, _ in cell.values() if a)
         entry: dict = {"n": len(averages)}
         if averages:
             entry["avg"] = round(stats.median(averages))
-        listed = [(low, key, name) for key, (_, low, name) in cell.items() if low]
+        listed = sorted((low, key, name) for key, (_, low, name) in cell.items() if low)
         if listed:
-            entry["low"], entry["key"], entry["name"] = min(listed)
-        out.setdefault(group, {})[level] = entry
+            entry["low"], entry["key"], entry["name"] = listed[0]
+        if len(listed) > 1:  # the next cheapest, another item: the addon's scan sees the item's own listings
+            entry["low2"], entry["key2"], entry["name2"] = listed[1]
+        out.setdefault(group, {}).setdefault(item_level, {})[level] = entry
     return out
 
 
@@ -322,15 +335,20 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     lines += [f"  [{lua_string(key)}] = {price}," for key, price in prices.items()]
     lines += [" },", f" listed = {int(src['last_taken_at'] or 0)},", " same_stats = {"]
     lines += [f"  [{bonus}] = {group}," for bonus, group in sorted(suffixes.twins().items())]
-    lines += [" },", " similar = {"]
-    for group, levels in sorted(similar.items()):
-        cells = []
-        for level, e in sorted(levels.items()):
-            fields = [f"n = {e['n']}"] + ([f"avg = {e['avg']}"] if "avg" in e else [])
-            if "low" in e:
-                fields += [f"low = {e['low']}", f"key = {lua_string(e['key'])}", f"name = {lua_string(e['name'])}"]
-            cells.append(f"[{level}] = {{ {', '.join(fields)} }}")
-        lines.append(f"  [{lua_string(group)}] = {{ {', '.join(cells)} }},")
+    lines += [" },", f" similar_v = {SIMILAR_VERSION},", " similar = {"]
+    for group, item_levels in sorted(similar.items()):
+        by_item_level = []
+        for item_level, levels in sorted(item_levels.items()):
+            cells = []
+            for level, e in sorted(levels.items()):
+                fields = [f"n = {e['n']}"] + ([f"avg = {e['avg']}"] if "avg" in e else [])
+                for n in ("", "2"):
+                    if "low" + n in e:
+                        fields += [f"low{n} = {e['low' + n]}", f"key{n} = {lua_string(e['key' + n])}",
+                                   f"name{n} = {lua_string(e['name' + n])}"]
+                cells.append(f"[{level}] = {{ {', '.join(fields)} }}")
+            by_item_level.append(f"[{item_level}] = {{ {', '.join(cells)} }}")
+        lines.append(f"  [{lua_string(group)}] = {{ {', '.join(by_item_level)} }},")
     lines += [" },", "}", ""]
     return "\n".join(lines)
 

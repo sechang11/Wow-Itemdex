@@ -61,6 +61,8 @@ The fix:
 
 **Nobody lists it: price it high (addon 2.5.1).** You saw "Lowest now: none" beside a List today far under the average. The culprit was a similar item, not the same one: a cheap similar chest held yours back, and the post-anyway price went 1c under it. Your call: when nobody lists the item itself, it goes up at 150% of its average. Similar gear only counts when it's listed more than 10% above the average: then 1c under it, still above average. "Lowest now" shows that similar item, marked ~, when it sets the price.
 
+**Similar gear: exactly the same stats, wearable by your buyers (addon 2.6).** Your call again: many shoppers only search for what they can wear, and a point more of a stat can be the very upgrade they're after. So similar gear now needs the same item level too (the game works a suffix's numbers out from it, so the stats match exactly), and a required level the same as the item's or up to 3 lower, never higher. The website's listing of the item itself no longer counts as similar gear either: the scan sees those, fresh, without yours. Expect fewer greens priced from similar gear; one with no price of its own and nothing similar waits for an average.
+
 **Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought. Then a first small buy from the new shopping list, posting gear at 8 hours to test the deposit idea.
 
 ## Day 0: Thursday 2026-12-17, setting up

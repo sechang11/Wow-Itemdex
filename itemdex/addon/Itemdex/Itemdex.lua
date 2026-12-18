@@ -10,8 +10,11 @@
 --   the sell plan has a price for it            -> that price, or `undercut` under a cheaper seller,
 --                                                  never under the plan's floor
 --   no average price for the item               -> for random-suffix gear, the average of similar gear
---                                                  (same suffix stats, slot, type and quality, levels
---                                                  near); without one, not posted
+--                                                  (same suffix stats, slot, type, quality and item
+--                                                  level, so exactly the same added stats, and a
+--                                                  required level the same or up to 3 lower: never
+--                                                  higher, which not every buyer can wear); without
+--                                                  one, not posted
 --   nobody else lists this item                 -> posted at `high`% of the average (150%)
 --   others list it at or under average + `band`% -> not posted
 --   all of them are above that                  -> posted `undercut` copper under the cheapest of them
@@ -40,7 +43,8 @@ local LOG_MAX = 1000
 local COST_DAYS = 30               -- what Itemdex paid for an item in this many days: never post under it
 local POST_GAP = 2                 -- seconds Post waits after each post: the auction house refuses posts too fast
 local POST_BACKOFF = 30            -- after a refusal the wait doubles, up to this, for the rest of the visit
-local SIMILAR_LEVELS = 3           -- similar gear: required levels this far either side
+local SIMILAR_LEVELS = 3           -- similar gear: required levels this far under the item's own, never above
+local SIMILAR_VERSION = 2          -- the website's similar table this addon reads (Data.lua's similar_v)
 local SIMILAR_FRESH = 12 * 3600    -- the website's listings of similar gear count this long after its snapshot
 local GEAR_CLASSES = { [2] = true, [4] = true }  -- weapons and armor: ticked by default after /itemdex gear on
 local GREY, GREEN, RED = "|cff9aa3ad", "|cff53c556", "|cffff6060"
@@ -166,37 +170,50 @@ end
 
 -- Random-suffix gear like this item, from the website (Data.lua's similar table): a suffix adding
 -- the same stats with the same shares of the item's stat budget (not just the same name: "of the
--- Eagle" comes in six sizes), the same slot, armor or weapon type and quality. Returns that
--- group's levels and the item's own required level.
+-- Eagle" comes in six sizes), the same slot, armor or weapon type and quality, and the same item
+-- level. The game works a suffix's numbers out from the item's level, quality and slot, so these
+-- add exactly the same stats: a point more of a stat can be the upgrade someone shops for. Returns
+-- that item level's gear by required level, the item's own required level and its item level; or
+-- nil and "old" when Data.lua is older than this addon's way of grouping.
 local function SimilarGroup(row)
   local d = Data()
   if not d or type(d.similar) ~= "table" or row.commodity or not row.suffix then return nil end
+  if (tonumber(d.similar_v) or 1) < SIMILAR_VERSION then return nil, "old" end
   local stats = (type(d.same_stats) == "table" and tonumber(d.same_stats[row.suffix])) or row.suffix
   local _, _, _, equipLoc, _, classID, subclassID = C_Item.GetItemInfoInstant(row.itemID)
-  local _, _, quality, _, minLevel = C_Item.GetItemInfo(row.itemID)
-  if not (equipLoc and equipLoc ~= "" and classID and subclassID and quality and minLevel) then return nil end
+  local _, _, quality, itemLevel, minLevel = C_Item.GetItemInfo(row.itemID)
+  if not (equipLoc and equipLoc ~= "" and classID and subclassID and quality and itemLevel and minLevel) then
+    return nil
+  end
   if equipLoc == "INVTYPE_ROBE" then equipLoc = "INVTYPE_CHEST" end
-  local levels = d.similar[classID .. ":" .. subclassID .. ":" .. equipLoc .. ":" .. quality .. ":" .. stats]
+  local group = d.similar[classID .. ":" .. subclassID .. ":" .. equipLoc .. ":" .. quality .. ":" .. stats]
+  local levels = type(group) == "table" and group[itemLevel]
   if type(levels) ~= "table" then return nil end
-  return levels, minLevel
+  return levels, minLevel, itemLevel
 end
 
--- What similar gear goes for: the average of its items within SIMILAR_LEVELS required levels (each
--- level's average weighted by how many items it has), and the cheapest one the website saw listed,
--- if its snapshot is recent (it may have sold since). nil when the website knows nothing similar.
+-- What similar gear goes for: the average of its items from SIMILAR_LEVELS required levels under the
+-- item's own up to its own (each level's average weighted by how many items it has), and the
+-- cheapest one the website saw listed, if its snapshot is recent (it may have sold since). Higher
+-- levels don't count: not everyone who can wear this item can wear those. The website's listings of
+-- this very item don't count either: the scan sees those, fresh, without your own. nil when the
+-- website knows nothing similar, with "old" when Data.lua is older than the addon.
 local function Similar(row)
-  local levels, level = SimilarGroup(row)
-  if not levels then return nil end
+  local levels, level, itemLevel = SimilarGroup(row)
+  if not levels then return nil, level end
   local listed = tonumber(Data().listed) or 0
+  local own = Key(row.itemID, row.suffix)
   local s = { n = 0, sum = 0, listed = listed, fresh = time() - listed < SIMILAR_FRESH,
-              from = level - SIMILAR_LEVELS, to = level + SIMILAR_LEVELS }
+              from = math.max(0, level - SIMILAR_LEVELS), to = level, itemLevel = itemLevel }
   for l = s.from, s.to do
     local c = levels[l]
     if type(c) == "table" then
-      local n, avg, low = tonumber(c.n) or 0, tonumber(c.avg), tonumber(c.low)
+      local n, avg = tonumber(c.n) or 0, tonumber(c.avg)
+      local low, name = tonumber(c.low), c.name or c.key
+      if c.key == own then low, name = tonumber(c.low2), c.name2 or c.key2 end  -- the next cheapest, another item
       if n > 0 and avg then s.n, s.sum = s.n + n, s.sum + avg * n end
       if s.fresh and low and low > 0 and (not s.low or low < s.low) then
-        s.low, s.lowName = low, tostring(c.name or c.key or "?")
+        s.low, s.lowName = low, tostring(name or "?")
       end
     end
   end
@@ -1528,9 +1545,9 @@ local function CompareTooltip(row)
     local shown = {}
     for i = 1, math.min(3, #others) do shown[i] = others[i].name .. " " .. Money(others[i].price) end
     if #shown > 0 then Line("Other suffixes now: ", table.concat(shown, ", ")) end
-    local sim = Similar(row)
+    local sim, why = Similar(row)
     if sim then
-      Line(("Similar gear, levels %d to %d: "):format(sim.from, sim.to),
+      Line(("Similar gear, item level %d, required level %d to %d: "):format(sim.itemLevel, sim.from, sim.to),
         sim.avg and ("average %s over %d item%s"):format(Money(sim.avg), sim.n, sim.n == 1 and "" or "s") or "no average yet")
       if not sim.fresh then
         Line("Their listings: ", "not used, the website saw them " .. Since(sim.listed))
@@ -1540,7 +1557,8 @@ local function CompareTooltip(row)
         Line("Cheapest listed: ", "none, " .. Since(sim.listed))
       end
     elseif row.suffix then
-      Line("Similar gear: ", "nothing the website knows")
+      Line("Similar gear: ", why == "old" and "your Data.lua is older than the addon: download a fresh one"
+        or "nothing the website knows")
     end
   end
   if row.price then

@@ -256,15 +256,19 @@ skipped. The list is sorted once every price is in, check marks first, or by bag
 
 Similar gear at average or cheaper doesn't hold an item back or pull its price down (since 2.5.1).
 
-**Similar gear** carries the same suffix stats on the same slot and armor or weapon type (cloth and
-leather never mix), same quality, within 3 required levels: a *Gypsy Tunic of the Eagle* (leather
-chest, level 15) and a *Scouting Robe of the Eagle* (leather chest, level 17). "Same suffix stats"
-is stricter than the same name. In the game's tables a suffix name comes in several sizes: "of the
-Eagle" is six bonus IDs, each adding Intellect and Stamina at its own share of the item's stat
-budget (44.44% to 66.66%), which the game scales by item level, quality and slot. So two items match
-only when their suffixes add the same stats at the same shares, whatever the item's own name.
-Then items of about the same level carry about the same stats and compete for the same buyers.
-The website groups them in `Data.lua` with each level's average and cheapest listing. The cheapest
+**Similar gear** adds exactly the same stats, and everyone who can wear the item can wear it: the
+same suffix stats, the same item level, slot, armor or weapon type (cloth and leather never mix)
+and quality, and a required level the same or up to 3 lower, never higher (since 2.6). "Same suffix
+stats" is stricter than the same name. In the game's tables a suffix name comes in several sizes:
+"of the Eagle" is six bonus IDs, each adding Intellect and Stamina at its own share of the item's
+stat budget (44.44% to 66.66%), which the game scales by item level, quality and slot. So two items
+add exactly the same stats only when their suffixes add the same stats at the same shares on the
+same item level, whatever the item's own name: one an item level up can add a point more, and that
+point can be the upgrade a buyer shops for. A higher required level is left out because not every
+buyer who can wear the item can wear that one, and many only search for what they can wear.
+The website groups them in `Data.lua` by item level and required level, with each one's average
+and its two cheapest listings of different items (the addon skips one of its own item: its scan
+sees those, fresh). The cheapest
 counts as a competitor for 12 hours after the snapshot it came from, since gear auctions last at
 most a day.
 

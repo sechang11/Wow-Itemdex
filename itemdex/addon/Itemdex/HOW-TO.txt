@@ -149,14 +149,21 @@ How Itemdex prices what you sell, in this order:
   Itemdex paid for the item in the last 30 days, after the auction house's cut (5%, or 15% at
   Blackwater). Your own auctions don't count as someone else's.
 
-Similar gear: green and blue gear with a random suffix ("of the Eagle") is compared with gear that
-has the same suffix stats, slot, armor or weapon type and quality, within 3 required levels of it.
-A Gypsy Tunic of the Eagle (leather chest, level 15) compares with a Scouting Robe of the Eagle
-(leather chest, level 17), but never with a cloth robe. "Same suffix stats" means more than the
-same name: "of the Eagle" comes in six sizes, some adding a third fewer stats than others, and
-only the same size counts. Then they carry about the same stats and compete for the same buyers.
-The website lists them in Data.lua. Their cheapest listing counts as a competitor (rule 6) for 12
-hours after the website saw it; after that only their average counts.
+Similar gear: green and blue gear with a random suffix ("of the Eagle") is compared only with gear
+that adds exactly the same stats and that everyone who can wear it can wear too:
+  - the same suffix stats: more than the same name, since "of the Eagle" comes in six sizes, some
+    adding a third fewer stats than others, and only the same size counts
+  - the same item level: the game works a suffix's numbers out from the item's level, so one a
+    level up can add a point more of a stat, and that point can be the upgrade someone shops for
+  - the same slot, armor or weapon type (never a cloth robe for a leather chest) and quality
+  - a required level the same as its own or up to 3 lower, never higher: not everyone who can
+    wear your item can wear one that asks for a higher level, and many shoppers only search for
+    what they can wear
+So a leather chest of the Eagle at item level 20 that asks for level 15 compares with other leather
+chests of the Eagle, same size, at item level 20 that ask for level 12 to 15. The website lists
+them in Data.lua. Their cheapest listing counts as a competitor (rule 6) for 12 hours after the
+website saw it; after that only their average counts. The website's listings of your item itself
+don't count here: the scan sees those, fresh, without yours.
 
 Hover a line to see what Itemdex compared it with: its average, who else lists it now, its
 other suffixes, similar gear's average and cheapest listing, and what it decided.
