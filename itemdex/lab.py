@@ -107,7 +107,9 @@ def gap_flips(conn, source_id: int, *, cut: float, limit: int = 100) -> list[dic
     what they cost, the post price (1c under the cheapest one left, never above the wall) and the
     profit after the auction house's cut, best first. For the addon's sell plan: `cap`, the most to
     post at (the wall − 1c; the addon goes 1c under the live cheapest when that's lower), and
-    `floor`, the least (what a unit bought at the buy line needs to get back after the cut)."""
+    `floor`, the least: break-even on the average cost after the cut, as the playbook's "never post
+    below cost ÷ (1 − cut)". Not the buy line: most units cost far less, and when the next seller sits
+    just above the buy line, break-even at it would be over the post price and the addon wouldn't post."""
     listings: dict = {}
     for vid, price, qty in conn.execute(
             f"SELECT a.variant_id, a.unit_price, a.quantity FROM auctions a JOIN variants v ON v.id = a.variant_id "
@@ -136,7 +138,7 @@ def gap_flips(conn, source_id: int, *, cut: float, limit: int = 100) -> list[dic
             continue
         cap = wall - 1
         plans.append({"variant_id": vid, "wall": wall, "buy_at": int(buy_at), "units": units, "cost": cost,
-                      "post": post, "cap": cap, "floor": min(cap, math.ceil(int(buy_at) / (1 - cut))),
+                      "post": post, "cap": cap, "floor": min(cap, math.ceil(cost / units / (1 - cut) - 1e-6)),
                       "profit": round(profit), "margin": round(profit / cost, 3), "listed": total,
                       "auctions": len(found)})
     plans.sort(key=lambda p: -p["profit"])

@@ -2,6 +2,14 @@
 
 What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
 
+## Day 1: Friday 2026-12-18
+
+**Live at 02:22.** The Lab, the outcome tracking and addon version 2 went live. Price & speed and timing count from here.
+
+**E1's first live list.** In the 01:32 snapshot, 90 Alliance commodities had a cheap tail under the buy line, led by Death Lotus, Greater Cleric's Elixir and the Waylaid Crates. The staples are tight (Day 0), but the long tail isn't. Whether those cheap units are mispriced, or are all anyone will pay, is what E1 tests.
+
+**A bug the live list caught.** E1's sell floor was break-even at the buy line, the most E1 pays for a unit. Most units cost far less. When the next seller sat just above the buy line, that floor was over E1's own post price, so the addon would have refused to post 34 of the 90. The floor is now break-even on the average cost, the playbook's rule, and blocks none. The addon still never posts under what it actually paid.
+
 ## Day 0: Thursday 2026-12-17, setting up
 
 **Where we stand.** The site tracks the PvP ruleset's three auction houses, the ones your realm uses, since 20:32. Before that it tracked Normal by mistake. First PvP snapshot: Alliance 213,791 auctions, Horde 238,391, Blackwater 28,351. Blizzard publishes a new snapshot every hour at about :32.

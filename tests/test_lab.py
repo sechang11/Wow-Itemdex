@@ -92,10 +92,6 @@ class LabTests(unittest.TestCase):
             site.handle("lab/top", {"source": source, "group": "seller"})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GapFlipTests(unittest.TestCase):
     """Experiment E1's finder: a wall of 500 units at 10s, and a cheap tail of 20 at 7s."""
 
@@ -117,9 +113,33 @@ class GapFlipTests(unittest.TestCase):
             p = plans[0]
             self.assertEqual((p["name"], p["wall"], p["units"], p["cost"], p["post"]), ("Thorium Ore", 1_000, 20, 14_000, 999))
             self.assertEqual((p["profit"], p["margin"]), (4_981, 0.356))  # 999 × 0.95 × 20 − 14,000
-            # the addon's plan: at most the wall − 1c; at least what 848c (the buy line) needs after the cut
-            self.assertEqual((p["buy_at"], p["cap"], p["floor"]), (848, 999, 893))
+            # the addon's plan: at most the wall − 1c; at least what the 700c units need after the cut
+            self.assertEqual((p["buy_at"], p["cap"], p["floor"]), (848, 999, 737))
             from itemdex.web import Api
             site = Api(settings)
             self.assertEqual(site.handle("lab/flips", {"source": str(source)})["rows"][0]["post"], 999)
             conn.close()
+
+    def test_floor_never_blocks_its_own_post_price(self):
+        """Live, 18 of the top 50 had the next seller just above the buy line. Break-even at the buy
+        line (893c) was over the post price (849c), so the addon would have refused E1's own price."""
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(db_path=Path(tmp) / "flip.db")
+            conn = db.connect(settings.db_path)
+            items.save_items(conn, [{"id": 9, "name": "Death Lotus", "class_id": 7, "class_name": "Trade Goods"}])
+            source = db.upsert_source(conn, "forever:110", "PvP · Alliance", "house", house_id=110,
+                                      ruleset="pvp", faction="alliance")["id"]
+            lotus = [{"id": n, "item": {"id": 9}, "quantity": 20, "unit_price": 1_000, "time_left": "LONG"} for n in range(25)]
+            lotus += [{"id": 100 + n, "item": {"id": 9}, "quantity": 4, "unit_price": 400 + 50 * n, "time_left": "LONG"}
+                      for n in range(5)]  # 20 units at 400–600c: 10,000c, 500c each
+            lotus += [{"id": 200 + n, "item": {"id": 9}, "quantity": 5, "unit_price": 850, "time_left": "LONG"} for n in range(2)]
+            collect.ingest(conn, source, lotus, T0, settings)
+            (p,) = lab.gap_flips(conn, source, cut=0.05)
+            self.assertEqual((p["wall"], p["buy_at"], p["units"], p["cost"], p["post"]), (1_000, 848, 20, 10_000, 849))
+            self.assertEqual(p["floor"], 527)  # 500c ÷ 0.95, rounded up
+            self.assertLessEqual(p["floor"], p["post"])
+            conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
