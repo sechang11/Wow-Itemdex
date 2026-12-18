@@ -35,7 +35,7 @@ Your bags are the cheapest test of all: nothing is bought, so the only gold at r
 - **Others list it above its average:** post 1c under the cheapest of them. You're first in line for the next buyer, and still above average.
 - **Others list it at or near its average** (within 10%): don't post. Undercutting them means selling at average or less. Wait: cheap listings sell first, then scan again.
 - **Nobody lists it:** post at 150% of its average. With no competition, the first buyer pays your price.
-- **Gear with a random suffix and no price history of its own:** compare it with similar gear, meaning the same suffix stats (not just the same name: "of the Eagle" comes in six sizes), slot, armor or weapon type (cloth never counts for leather) and quality, within 3 required levels. Their average stands in for its own, and their cheapest listing is a competitor like any other.
+- **Similar gear** (the same suffix stats, not just the same name: "of the Eagle" comes in six sizes; slot; armor or weapon type, cloth never counting for leather; quality; within 3 required levels): its average stands in when an item has none of its own. Its cheapest listing counts only when it's more than 10% above the average: then post 1c under it, still above average. Cheaper similar gear doesn't hold an item back or pull its price down (your call, 2.5.1): it's a different item, and it sells first anyway.
 - **Never under what a vendor pays.**
 
 The first hour of tracking agrees in direction: most auctions at or under the regular price sold before they ended, and under half of those above it did. That's one hour of data. Your sales will show whether selling above average pays for the slower sales.

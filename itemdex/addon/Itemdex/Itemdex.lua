@@ -12,10 +12,12 @@
 --   no average price for the item               -> for random-suffix gear, the average of similar gear
 --                                                  (same suffix stats, slot, type and quality, levels
 --                                                  near); without one, not posted
---   nobody else is selling it (or similar gear) -> posted at `high`% of the average (150%)
---   someone sells it, or similar gear, at or
---   under average + `band`%                     -> not posted
---   everyone else is above that                 -> posted `undercut` copper under the cheapest of them
+--   nobody else lists this item                 -> posted at `high`% of the average (150%)
+--   others list it at or under average + `band`% -> not posted
+--   all of them are above that                  -> posted `undercut` copper under the cheapest of them
+--   either way, similar gear listed above
+--   average + `band`% and under that price      -> `undercut` copper under it instead; similar gear at
+--                                                  or under the band neither holds it back nor lowers it
 -- Never at a price that earns less than a vendor pays, or than Itemdex paid, after the cut.
 -- On the Sell tab a check mark means Itemdex posts the line, an X that it holds it back; hovering a
 -- line shows why and what it was compared with. A ticked line it won't post comes up after the
@@ -984,7 +986,7 @@ end
 local function Decide(row, offers)
   local cheapest = CheapestOther(row, offers)
   local vendor, target = VendorFloor(row.itemID), Target(row.itemID, row.suffix)
-  local price, reason, planned
+  local price, reason, planned, similar  -- similar: a similar item's price it went just under
   if target then
     price = PostPrice(target.price)
     if price < vendor then
@@ -1007,22 +1009,20 @@ local function Decide(row, offers)
       avg, basis = sim.avg, (sim.n == 1 and " of 1 similar item" or (" of %d similar items"):format(sim.n))
     end
     if not avg then return nil, "no average price yet, for it or anything similar" end
-    -- the cheapest competition: this item now, or similar gear the website saw listed
-    local compete, against = cheapest, nil
-    if sim and sim.low and (not compete or sim.low < compete) then compete, against = sim.low, sim.lowName end
-    if not compete then
+    local band = avg * (100 + settings.band) / 100
+    if cheapest then  -- others list this very item: they set the price
+      if cheapest <= band then return nil, "others sell at or near the average (" .. Money(cheapest) .. ")" end
+      price, reason = cheapest - settings.undercut, "just under the cheapest, " .. Money(cheapest)
+    else  -- nobody else lists it: priced high
       price = avg * settings.high / 100
-      reason = ("nobody else is selling: %d%% of the average%s %s"):format(settings.high, basis, Money(avg))
-    elseif compete <= avg * (100 + settings.band) / 100 then
-      if against then
-        return nil, ("a similar one sells at or near the average%s %s: %s at %s"):format(basis, Money(avg), against,
-          Money(compete))
-      end
-      return nil, "others sell at or near the average (" .. Money(compete) .. ")"
-    else
-      price = compete - settings.undercut
-      reason = against and ("just under a similar one, %s at %s"):format(against, Money(compete))
-        or ("just under the cheapest, " .. Money(compete))
+      reason = ("nobody else lists it: %d%% of the average%s %s"):format(settings.high, basis, Money(avg))
+    end
+    -- Similar gear the website saw listed counts only above the average's band: then it's the price
+    -- to beat, 1c under it. At or under the band it doesn't hold the item back or drag its price down.
+    if sim and sim.low and sim.low > band and sim.low - settings.undercut < price then
+      price, similar = sim.low - settings.undercut, sim.low
+      reason = (cheapest and "" or "nobody else lists it; ")
+        .. ("just under a similar one, %s at %s"):format(sim.lowName, Money(sim.low))
     end
     price = PostPrice(price)
   end
@@ -1031,22 +1031,18 @@ local function Decide(row, offers)
   if cost and price < cost then
     return nil, Money(price) .. " is under what you paid: " .. Money(cost) .. " each gets it back after the cut"
   end
-  return price, reason, planned
+  return price, reason, planned, similar
 end
 
 -- For a line Itemdex won't post, the price to post it at anyway if you say so (Post anyway): just
--- under the cheapest competitor (this item now, or similar gear the website saw), else its average.
--- nil when there's nothing to go on.
+-- under the cheapest other seller of this very item, else its average (similar gear's when it has
+-- none). nil when there's nothing to go on.
 local function Override(row, offers)
-  local sim = Similar(row)
-  local compete, why = CheapestOther(row, offers), nil
-  if compete then why = "just under the cheapest, " .. Money(compete) end
-  if sim and sim.low and (not compete or sim.low < compete) then
-    compete, why = sim.low, ("just under a similar one, %s at %s"):format(sim.lowName, Money(sim.low))
-  end
+  local compete = CheapestOther(row, offers)
   if compete and PostPrice(compete - settings.undercut) >= 1 then
-    return PostPrice(compete - settings.undercut), why
+    return PostPrice(compete - settings.undercut), "just under the cheapest, " .. Money(compete)
   end
+  local sim = Similar(row)
   local avg = Average(row.itemID, row.suffix) or (sim and sim.avg)
   if avg and PostPrice(avg) >= 1 then return PostPrice(avg), "its average, " .. Money(avg) end
   return nil
@@ -1082,11 +1078,11 @@ end
 local function Decided(row, offers)
   if row.state ~= "searching" then return end
   row.state, row.decidedAt, row.offers = "ready", GetTime(), offers
-  row.alt, row.altWhy = nil, nil
+  row.alt, row.altWhy, row.similarLow = nil, nil, nil
   if not offers then
     row.price, row.reason, row.planned = nil, "no answer from the auction house (click Scan bags to try again)", nil
   else
-    row.price, row.reason, row.planned = Decide(row, offers)
+    row.price, row.reason, row.planned, row.similarLow = Decide(row, offers)
     if not row.price then row.alt, row.altWhy = Override(row, offers) end
   end
   if not sell.sorted then  -- the scan's last answer: sort the list once, now every line has its mark
@@ -1490,7 +1486,9 @@ local function SellLines()
     else
       local low = row.offers and CheapestOther(row, row.offers)
       local list = row.price and Money(row.price) or (row.alt and (GREY .. Money(row.alt) .. "|r")) or none
-      cols = { list, low and Money(low) or (row.offers and (GREY .. "none|r") or none), LineAverage(row) or none }
+      local lowest = (row.similarLow and (not low or row.similarLow < low)) and ("~" .. Money(row.similarLow))  -- similar gear set the price
+        or (low and Money(low)) or (row.offers and (GREY .. "none|r")) or none
+      cols = { list, lowest, LineAverage(row) or none }
       mark = row.price and MARK_YES or MARK_NO
     end
     out[#out + 1] = { icon = row.icon, name = Count(row.count) .. RowName(row), detail = detail, mark = mark,
@@ -1565,10 +1563,11 @@ local function LegendTooltip(owner)
     "Ticked lines go up one per click of Post: " .. yes .. " lines first, then " .. no
       .. " lines, so you can post them anyway (grey List today) or Skip.",
     "Click any line, ticked or not, to make it the next one Post puts up. Click it again to let go.",
-    "Lowest now: the cheapest anyone else asks for it. Average: what it sold for lately (~: similar gear's, "
-      .. "when it has none of its own).",
-    ("Rules: nobody else selling: %d%% of the average · don't undercut within %d%% of it · undercut by %s. "
-      .. "/itemdex help lists the commands."):format(settings.high, settings.band, Money(settings.undercut)),
+    "Lowest now: the cheapest anyone else asks for this very item (~: a similar item, same stats, slot and type, "
+      .. "that set the price). Average: what it sold for lately (~: similar gear's, when it has none of its own).",
+    ("Rules: nobody else lists it: %d%% of the average, or 1c under a similar item listed above it · others list "
+      .. "it within %d%% of the average or under: wait · else 1c under the cheapest (by %s). /itemdex help lists the "
+      .. "commands."):format(settings.high, settings.band, Money(settings.undercut)),
   }) do
     GameTooltip:AddLine(text, 1, 0.82, 0, true)
   end
@@ -2303,7 +2302,7 @@ Help = function()
   Print("Itemdex settings (the defaults are in brackets):")
   Print("  /itemdex - open or close the window (the Itemdex button under the auction house does the same)")
   Print("  /itemdex scan - search for your shopping list and price your bags (the Scan button)")
-  Print(("  /itemdex high %d - nobody else selling: post at this %% of the average [150]"):format(settings.high))
+  Print(("  /itemdex high %d - nobody else lists it: post at this %% of the average [150]"):format(settings.high))
   Print(("  /itemdex band %d - don't post when someone sells within this %% above the average, or cheaper [10]"):format(settings.band))
   Print(("  /itemdex undercut %d - post this many copper under the cheapest [1]"):format(settings.undercut))
   Print(("  /itemdex duration %s - auction length in hours: %s [%s] (the button on the Sell tab)"):format(

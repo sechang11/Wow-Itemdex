@@ -987,13 +987,17 @@ async function renderAddon(params, seq) {
       <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
         <tr><td>The file has a sell plan for it (an experiment's plan)</td><td>posts at the plan's price, or 1 copper
           under the cheapest when that's lower, never under the plan's floor</td></tr>
-        <tr><td>Nobody else is selling it, or similar gear</td><td>posts at 150% of average</td></tr>
-        <tr><td>Someone sells it, or similar gear, at average or cheaper (up to 10% above average counts as average)</td>
+        <tr><td>Nobody else lists this item</td><td>posts high, at 150% of average</td></tr>
+        <tr><td>Others list it at average or cheaper (up to 10% above average counts as average)</td>
           <td>doesn't post: wait and try again later</td></tr>
-        <tr><td>Everyone else is more than 10% above average</td><td>posts 1 copper under the cheapest</td></tr>
+        <tr><td>They're all more than 10% above average</td><td>posts 1 copper under the cheapest</td></tr>
+        <tr><td>Either way, a similar item is listed more than 10% above average but under that price</td>
+          <td>posts 1 copper under it instead</td></tr>
         <tr><td>No average price yet</td><td>gear with a random suffix uses similar gear's average; anything else
           doesn't post</td></tr>
       </tbody></table>
+      <p class="sub">Similar gear listed at average or cheaper doesn't hold an item back or pull its price down: it's
+        a different item, and a cheap one sells first anyway.</p>
       <p><b>Similar gear</b> means the same suffix stats on the same slot and armor or weapon type, same quality,
         within 3 required levels: a <i>Gypsy Tunic of the Eagle</i> (leather chest, level 15) compares with a
         <i>Scouting Robe of the Eagle</i> (leather chest, level 17), never with a cloth robe. The same suffix name
@@ -1004,9 +1008,9 @@ async function renderAddon(params, seq) {
         and similar gear.</p>
       <p><b>Your call wins.</b> On the Sell tab a check mark means the addon posts a line, an X that it holds it back
         (hover the line to see why). Each line shows three prices: <b>List today</b> (what it goes up at; grey on an X
-        line), <b>Lowest now</b> (the cheapest anyone else asks) and <b>Average</b>. <b>Click any line</b>, X or not,
-        and Post puts that one up next; an X line goes up as <b>Post anyway</b>, 1 copper under the cheapest seller
-        (this item or similar gear), or at its average when nobody sells one. Ticked X lines also come up after all
+        line), <b>Lowest now</b> (the cheapest anyone else asks for this very item; with <b>~</b>, a similar item
+        that set the price) and <b>Average</b>. <b>Click any line</b>, X or not, and Post puts that one up next; an X
+        line goes up as <b>Post anyway</b>, 1 copper under the cheapest other seller of it, or at its average. Ticked X lines also come up after all
         the others, for you to post anyway or <b>Skip</b>. The list puts check marks first; the button under it
         switches to your bags' order.</p>
       <p class="sub">On its own it never posts below what a vendor pays after the auction house's cut, or below what the

@@ -90,9 +90,11 @@ SELLING (Sell tab)
       check mark   Itemdex posts it at List today when you click Post
       X            Itemdex holds it back for now (hover the line to see why)
       hourglass    still checking its price
-      List today   what it goes up at now: just under the cheapest seller, or the plan's price.
-                   Grey on an X line: the price it goes up at only if you post it anyway.
-      Lowest now   the cheapest anyone else asks for it ("none": nobody else sells one)
+      List today   what it goes up at now: 150% of its average when nobody else lists it, else
+                   just under the cheapest seller, or the plan's price. Grey on an X line: the
+                   price it goes up at only if you post it anyway.
+      Lowest now   the cheapest anyone else asks for this very item ("none": nobody else sells
+                   one). "~" in front: a similar item (below) that set the price instead
       Average      what it sold for lately; "~" in front: similar gear's average, when it has
                    none of its own
   The legend over the list says the same; hover it for the selling rules' numbers.
@@ -115,9 +117,9 @@ SELLING (Sell tab)
   price:
       Post anyway? 5 x Healing Potion at 79c each (24 Hours)
       Held back: others sell at or near the average (80c)
-  That price is just under the cheapest seller (this item, or similar gear), or its average when
-  nobody sells one. With nothing to base a price on, "Post anyway" stays off: post it from the
-  auction house's own Sell tab if you like.
+  That price is just under the cheapest other seller of this item, or its average. With nothing
+  to base a price on, "Post anyway" stays off: post it from the auction house's own Sell tab if
+  you like.
 - Without a click, Post walks down the ticked lines: check marks first, then the X's, one by one,
   for you to post anyway or Skip. A skipped line says so; click it to bring it back.
 - The list is sorted once every price is in, so lines don't move while you work: check marks
@@ -137,13 +139,15 @@ How Itemdex prices what you sell, in this order:
   2. No average price for it                       -> gear with a random suffix uses the average
                                                       of similar gear (below); anything else is
                                                       not posted
-  3. Nobody else is selling it, or similar gear    -> 150% of the average
-  4. Someone sells it, or similar gear, at or
-     under the average + 10%                       -> not posted: wait, and scan again later
-  5. Everyone else is higher than that             -> 1 copper under the cheapest
-  Never at a price that earns less than a vendor would pay, or less than Itemdex paid for the
-  item in the last 30 days, after the auction house's cut (5%, or 15% at Blackwater). Your own
-  auctions don't count as someone else's.
+  3. Nobody else lists this item                   -> 150% of the average: priced high
+  4. Others list it at or under the average + 10%  -> not posted: wait, and scan again later
+  5. They're all higher than that                  -> 1 copper under the cheapest
+  6. Either way, a similar item listed above the
+     average + 10% but under that price            -> 1 copper under it instead
+  Similar gear at or under the average + 10% doesn't hold an item back or pull its price down:
+  it's a different item. Never at a price that earns less than a vendor would pay, or less than
+  Itemdex paid for the item in the last 30 days, after the auction house's cut (5%, or 15% at
+  Blackwater). Your own auctions don't count as someone else's.
 
 Similar gear: green and blue gear with a random suffix ("of the Eagle") is compared with gear that
 has the same suffix stats, slot, armor or weapon type and quality, within 3 required levels of it.
@@ -151,8 +155,8 @@ A Gypsy Tunic of the Eagle (leather chest, level 15) compares with a Scouting Ro
 (leather chest, level 17), but never with a cloth robe. "Same suffix stats" means more than the
 same name: "of the Eagle" comes in six sizes, some adding a third fewer stats than others, and
 only the same size counts. Then they carry about the same stats and compete for the same buyers.
-The website lists them in Data.lua. Their cheapest listing counts as a competitor for 12 hours
-after the website saw it; after that only their average counts.
+The website lists them in Data.lua. Their cheapest listing counts as a competitor (rule 6) for 12
+hours after the website saw it; after that only their average counts.
 
 Hover a line to see what Itemdex compared it with: its average, who else lists it now, its
 other suffixes, similar gear's average and cheapest listing, and what it decided.
@@ -161,7 +165,7 @@ other suffixes, similar gear's average and cheapest listing, and what it decided
 SLASH COMMANDS (defaults in brackets)
   /itemdex                 open or close the window (the Itemdex button does the same)
   /itemdex scan            search for your list and price your bags (the Scan button)
-  /itemdex high 150        nobody else selling: post at this % of the average [150], 101 to 500
+  /itemdex high 150        nobody else lists it: post at this % of the average [150], 101 to 500
   /itemdex band 10         don't post if someone sells within this % above the average, or cheaper
                            [10], 0 to 100
   /itemdex undercut 1      how many copper under the cheapest [1], 1 to 10000
@@ -191,11 +195,10 @@ MESSAGES
         Itemdex checked your gold (or bags) and says whether it counted the purchase (or post).
   "Posted 20 x Thorium Ore at 1g 99s each"    Done.
   An X on a line, "Held back: ..."           The reason: a vendor pays more, it's under what you
-                                              paid, others sell under the plan's floor or near
-                                              the average, a similar one sells near the average,
-                                              or there's no average price yet, for it or
-                                              anything similar. Hover the line for the details.
-                                              Click it (or tick it) to post it anyway.
+                                              paid, others sell it under the plan's floor or
+                                              near the average, or there's no average price yet,
+                                              for it or anything similar. Hover the line for the
+                                              details. Click it (or tick it) to post it anyway.
   "Posted ... posted anyway"                  Done: you posted a line Itemdex had held back.
   "Wait 2 s" on the button                    A moment between posts; it counts down by itself.
   "The auction house says you're posting too fast..."

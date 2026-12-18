@@ -59,6 +59,8 @@ The fix:
 - Gear with few sales of its own is capped at 1.5× what similar gear goes for, or marked *unproven price* when there's too little to compare.
 - A lot is at most a quarter of a week's sales, bought whole or not at all: half a cheap pile leaves the other half under your price.
 
+**Nobody lists it: price it high (addon 2.5.1).** You saw "Lowest now: none" beside a List today far under the average. The culprit was a similar item, not the same one: a cheap similar chest held yours back, and the post-anyway price went 1c under it. Your call: when nobody lists the item itself, it goes up at 150% of its average. Similar gear only counts when it's listed more than 10% above the average: then 1c under it, still above average. "Lowest now" shows that similar item, marked ~, when it sets the price.
+
 **Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought. Then a first small buy from the new shopping list, posting gear at 8 hours to test the deposit idea.
 
 ## Day 0: Thursday 2026-12-17, setting up

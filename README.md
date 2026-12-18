@@ -248,10 +248,13 @@ skipped. The list is sorted once every price is in, check marks first, or by bag
 | On the auction house now | The addon |
 |---|---|
 | The file has a sell plan for it (an experiment's plan) | posts at the plan's price, or 1 copper under the cheapest when that's lower, never under the plan's floor |
-| Nobody else is selling it, or similar gear | posts at 150% of average |
-| Someone sells it, or similar gear, at average or cheaper (up to 10% above average counts as average) | doesn't post |
-| Everyone else is more than 10% above average | posts 1 copper under the cheapest |
+| Nobody else lists this item | posts at 150% of average |
+| Others list it at average or cheaper (up to 10% above average counts as average) | doesn't post |
+| They're all more than 10% above average | posts 1 copper under the cheapest |
+| Either way, a similar item is listed more than 10% above average but under that price | posts 1 copper under it instead (**Lowest now** shows it, marked `~`) |
 | No average price yet | gear with a random suffix uses similar gear's average; anything else doesn't post |
+
+Similar gear at average or cheaper doesn't hold an item back or pull its price down (since 2.5.1).
 
 **Similar gear** carries the same suffix stats on the same slot and armor or weapon type (cloth and
 leather never mix), same quality, within 3 required levels: a *Gypsy Tunic of the Eagle* (leather
