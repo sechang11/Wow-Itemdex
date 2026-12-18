@@ -225,6 +225,9 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
         cap = max(1, round(week * WEEK_SHARE)) if stackable else 1  # gear: one at a time, sold before the next
         ladder = conn.execute("SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? ORDER BY price",
                               (source_id, vid)).fetchall()
+        # the ladder keeps only the cheapest price levels (collect.LADDER_LEVELS): past them more may be
+        # listed, from the last level's price up
+        beyond = ladder[-1][0] if ladder and sum(q for _, q in ladder) < (r["quantity"] or 0) else None
 
         def buy_up_to(most):
             """(units, cost, the cheapest listing left on the buying house): the cheapest first, up to cap"""
@@ -236,7 +239,7 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
                 units, cost = units + n, cost + level_price * n
                 if n < qty:
                     return units, cost, level_price
-            return units, cost, None
+            return units, cost, beyond
 
         # The resale price can't beat the cheapest listing left once the lot is bought: that one sells
         # first. A lower price lowers the max, which can leave a cheaper listing: until it settles.

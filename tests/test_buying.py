@@ -191,10 +191,25 @@ class BuyingTests(unittest.TestCase):
                          ("margin too thin", 0, "rival", 100, 99))
         # 5 Linen at 50c: margin enough, profit too small for the clicks
         self.assertEqual(rows["Linen Cloth"]["verdict"], "too small")
+        self.assertIsNone(rows["Linen Cloth"]["rival"])  # all 5 listed are the lot: nothing left to undercut
         # no regular price backed by sales or a market: not even a look
         self.assertNotIn("Scouting Robe of the Tiger", rows)
         # neutral houses' deposits are steep: a 24-hour post at Blackwater costs three times the vendor price
         self.assertEqual(buying.deposit_rate(24, True), 3.0)
+
+    def test_listings_past_the_stored_ladder_still_compete(self):
+        # the ladder keeps only the cheapest price levels: when a lot takes all of them but more are
+        # listed, the next listing is somewhere from the last stored price up, so that's the rival
+        conn, vid = self.conn, self.v["linen"]
+        with conn:
+            conn.execute("UPDATE current SET quantity = 500 WHERE source_id = ? AND variant_id = ?", (self.source, vid))
+        try:
+            linen = self.rows()["Linen Cloth"]
+            self.assertEqual((linen["rival"], linen["resale"], linen["capped"]), (50, 49, "rival"))
+            self.assertEqual(linen["verdict"], "margin too thin")  # 1c under what it costs: nothing to make
+        finally:
+            with conn:
+                conn.execute("UPDATE current SET quantity = 5 WHERE source_id = ? AND variant_id = ?", (self.source, vid))
 
     def test_buying_order_fits_the_budget_and_the_bags(self):
         plan = buying.plan(self.conn, self.source)
