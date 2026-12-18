@@ -44,6 +44,7 @@ ITEM_WEIGHT = 4       # how many ended auctions of its group an item's own are w
 GROUP_WEIGHT = 10     # ...and a group's against its category's, and a category's against the house's
 LEVEL_BRACKET = 10    # gear's required levels pooled together: 10-19, 20-29...
 WEEK_SHARE = 0.25     # buy no more than a quarter of what sells in a week: we're one seller among many
+RESET_AUCTIONS = 3    # buying out a stackable good's whole market of this many auctions or more is a reset
 GROUP_CAP = 1.5       # gear with under sales.MIN_SALES sales a week resells at most at 1.5x similar gear's median...
 GROUP_MIN = 3         # ...when at least 3 similar items (itself included) have a price; fewer: its price is unproven
 LIMIT = 300           # most lots one plan lists
@@ -176,7 +177,7 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
     budget, slots = max(0, int(budget or 0)), max(0, int(slots or 0))
     same = sell_house["id"] == buy_house["id"]
     columns = """c.variant_id, c.item_id, c.min_price, c.normal, c.sale_price, c.sold7, c.sold_day, c.proven,
-               c.quantity, v.bonus_key, i.name, i.icon, i.quality, i.class_id, i.class_name, i.subclass_id,
+               c.quantity, c.auctions, v.bonus_key, i.name, i.icon, i.quality, i.class_id, i.class_name, i.subclass_id,
                i.subclass_name, i.inventory_type, i.required_level, i.sell_price, i.stackable, i.max_count"""
     query = (f"SELECT {columns} FROM current c JOIN variants v ON v.id = c.variant_id LEFT JOIN items i ON i.id = c.item_id "
              "WHERE c.source_id = ? AND v.pet_species = 0 AND i.name IS NOT NULL")
@@ -226,8 +227,17 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
         ladder = conn.execute("SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? ORDER BY price",
                               (source_id, vid)).fetchall()
         # the ladder keeps only the cheapest price levels (collect.LADDER_LEVELS): past them more may be
-        # listed, from the last level's price up
-        beyond = ladder[-1][0] if ladder and sum(q for _, q in ladder) < (r["quantity"] or 0) else None
+        # listed, from the last level's price up. A stackable good whose whole market of RESET_AUCTIONS
+        # or more auctions gets bought out resells at most at the dearest ask there was: when many
+        # sellers ask less than the week's average, the market has moved, and buying all of it to name
+        # its price is a reset, not this rule's business. One or two cheap auctions bought out is just a
+        # snipe: the usual price stands.
+        if ladder and sum(q for _, q in ladder) < (r["quantity"] or 0):
+            beyond = ladder[-1][0]
+        elif ladder and stackable and (r["auctions"] or 0) >= RESET_AUCTIONS:
+            beyond = ladder[-1][0] + 1
+        else:
+            beyond = None
 
         def buy_up_to(most):
             """(units, cost, the cheapest listing left on the buying house): the cheapest first, up to cap"""

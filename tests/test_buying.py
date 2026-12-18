@@ -211,6 +211,28 @@ class BuyingTests(unittest.TestCase):
             with conn:
                 conn.execute("UPDATE current SET quantity = 5 WHERE source_id = ? AND variant_id = ?", (self.source, vid))
 
+    def test_a_whole_market_bought_resells_at_most_at_its_dearest_ask(self):
+        # 100 Thick Leather listed, all of them: 60 at 1s and 40 at 1.5s, against a 3s average sale. Buying
+        # them all to sell at 3s would be a reset; the rule buys the 60 cheap ones and posts under 1.5s
+        conn, LEATHER = self.conn, 4304
+        items.save_items(conn, [{"id": LEATHER, "name": "Thick Leather", "class_id": 7, "class_name": "Trade Goods",
+                                 "subclass_id": 6, "sell_price": 20, "stackable": 1, "max_count": 20}])
+        vid = db.variant_ids(conn, [(LEATHER, "", 0)])[(LEATHER, "", 0)]
+        with conn:
+            conn.execute("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, auctions, "
+                         "normal, spread, sold7, sold_day, sale_price, proven) VALUES (?, ?, ?, ?, 100, 110, 100, 10, 300, 0.1, "
+                         "700, 100, 300, 1)", (self.source, vid, LEATHER, T))
+            conn.executemany("INSERT INTO ladder VALUES (?, ?, ?, ?, ?)", [(self.source, vid, 100, 60, 6), (self.source, vid, 150, 40, 4)])
+        try:
+            leather = self.rows()["Thick Leather"]
+            self.assertEqual((leather["units"], leather["cost"], leather["rival"], leather["resale"], leather["capped"]),
+                             (60, 6_000, 150, 149, "rival"))
+            self.assertEqual(leather["verdict"], "buy")
+        finally:
+            with conn:
+                conn.execute("DELETE FROM current WHERE variant_id = ?", (vid,))
+                conn.execute("DELETE FROM ladder WHERE variant_id = ?", (vid,))
+
     def test_buying_order_fits_the_budget_and_the_bags(self):
         plan = buying.plan(self.conn, self.source)
         buy = [r for r in plan["rows"] if r["verdict"] == "buy"]

@@ -329,7 +329,10 @@ least 5 sold, else a regular price backed by a market or by sales) and gives eac
   sells, minus the deposits of the listings that don't, plus a vendor's price if none does, beats
   no listing by 15%. That's what sets each lot's **max price**. The resale price is never above
   the cheapest listing left once the lot is bought (that one sells first: you'd post 1c under
-  it), so buying part of a cheap pile and leaving the rest earns nothing.
+  it), so buying part of a cheap pile and leaving the rest earns nothing. Past the ladder's 25
+  stored price levels more may be listed, from the last level up. And a stackable good whose
+  whole market of 3 or more auctions the lot would buy out resells at most at its dearest ask:
+  buying a market to name its price is a reset, not this rule.
 - **too small:** the lot's expected profit is under 10 silver.
 - **buy:** none of these. Units: what's listed at or under the max, no more than a quarter of a
   week's sales (one seller among many); gear one at a time.
