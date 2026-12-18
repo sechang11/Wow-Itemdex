@@ -231,6 +231,7 @@ async function render() {
     else if (view === 'deals' || view === 'spikes') await renderDeals(params, view === 'spikes' ? 'high' : 'low', seq);
     else if (view === 'dex') await renderDex(params, seq);
     else if (view === 'addon') await renderAddon(params, seq);
+    else if (view === 'lab') await renderLab(params, seq);
     else if (view === 'item' && /^\d+$/.test(parts[1] || '')) await renderItem(Number(parts[1]), params, seq);
     else app.innerHTML = '<div class="panel empty">Nothing here. <a href="#/ah">Back to the auction house</a></div>';
   } catch (err) {
@@ -889,13 +890,18 @@ async function renderAddon(params, seq) {
       an addon buy or post when you click, so it's one click per auction. Addons can't reach the internet: you pick the
       list here and hand it to the addon as a file.</p>
     <div class="panel steps"><ol>
-      <li><a href="/downloads/Itemdex.zip">Download the addon</a> and extract it into your WoW: Forever folder's
-        <code>Interface\\AddOns</code>, so you end up with <code>Interface\\AddOns\\Itemdex</code>.</li>
+      <li><a href="/downloads/Itemdex.zip">Download the addon</a> and extract it into
+        <code>World of Warcraft\\_forever_\\Interface\\AddOns</code>, so you get
+        <code>AddOns\\Itemdex\\Itemdex.toc</code> (not <code>Itemdex\\Itemdex</code>). Restart the game. If the AddOns
+        list says <i>Out of date</i>, tick <i>Load out of date AddOns</i>. <code>HOW-TO.txt</code> in the zip explains
+        every button.</li>
       <li>Pick what to buy below, then <b>Download Data.lua</b>. Each item is bought at most at its deal price, and no
         more of it than sold there over the last week. The file also carries the average prices the addon sells by.
-        Put it in <code>Interface\\AddOns\\Itemdex</code>, replacing the one there.</li>
-      <li>In game, type <code>/reload</code>. The Itemdex window opens next to the auction house. Download a fresh
-        Data.lua for new prices; the addon won't use one older than 29 days.</li>
+        Save it in the Itemdex folder named exactly <code>Data.lua</code>, replacing the old one, and type
+        <code>/reload</code> in game.</li>
+      <li>At the auction house the Itemdex window opens and searches by itself. Each purchase or post is one click;
+        stackable goods take a second click to confirm the final price. Download a fresh Data.lua for new prices: the
+        addon won't use one older than 29 days.</li>
     </ol></div>
     <h2 class="section-title">Shopping list</h2>
     <form class="filters" id="shop-form" autocomplete="off">
@@ -918,14 +924,17 @@ async function renderAddon(params, seq) {
         market price (the average of the cheapest 15% listed) over the last 14 days, or the long-term average when
         there's no regular price yet. Each random suffix has its own.</p>
       <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
+        <tr><td>The file has a sell plan for it (an experiment's plan)</td><td>posts at the plan's price, or 1 copper
+          under the cheapest when that's lower, never under the plan's floor</td></tr>
         <tr><td>Nobody else is selling it</td><td>posts at 150% of average</td></tr>
         <tr><td>Someone sells at average or cheaper (up to 10% above average counts as average)</td><td>doesn't post</td></tr>
         <tr><td>Everyone else is more than 10% above average</td><td>posts 1 copper under the cheapest</td></tr>
         <tr><td>No average price yet</td><td>doesn't post</td></tr>
       </tbody></table>
-      <p class="sub">It never posts below what a vendor pays, and your own auctions don't count as others. Change the
-        numbers in game: <code>/itemdex high 150</code>, <code>/itemdex band 10</code>, <code>/itemdex undercut 1</code>,
-        <code>/itemdex duration 24</code>.</p>
+      <p class="sub">It never posts below what a vendor pays after the auction house's cut, or below what the addon paid
+        for the item in the last 30 days (after the cut). Your own auctions don't count as others. Change the numbers in
+        game: <code>/itemdex high 150</code>, <code>/itemdex band 10</code>, <code>/itemdex undercut 1</code>,
+        <code>/itemdex duration 24</code> (2, 8 or 24 hours). <code>/itemdex help</code> lists the rest.</p>
     </div>`;
   const form = $('#shop-form');
   form.source.addEventListener('change', () => loadShop());
@@ -1586,6 +1595,398 @@ function drawChart(el, h) {
     e.preventDefault();
     return show(moves[e.key]);
   });
+}
+
+// ------------------------------------------------------------------------------ the Lab (unlisted)
+
+// Our trading experiment: the strategy playbook, the market numbers behind it, and a log of what we
+// tried. Not in the menu; open #/lab. The documents are Markdown files in /static/lab/.
+const LAB_TABS = [['playbook', 'Playbook'], ['flips', 'E1 Gap flips'], ['top', 'Best sellers'], ['timing', 'Timing'],
+  ['price', 'Price & speed'], ['journal', 'Journal'], ['guide', 'Guide']];
+const LAB_DOCS = ['playbook', 'journal', 'guide'];
+const LAB_GROUPS = [['item', 'Items'], ['base', 'Base items'], ['suffix', 'Suffixes'], ['class', 'Categories']];
+const SOLD_SHARE_HELP = 'Of the auctions that ended (bought, ran out or cancelled) over the last two weeks, the share that were bought.';
+const TO_SELL_HELP = 'Average hours from first showing up to being bought, for those whose listing was seen.';
+let labState = null;
+
+async function renderLab(params, seq) {
+  const [status, classes] = await Promise.all([getStatus(), getClasses()]);
+  if (stale(seq)) return;
+  const st = {
+    tab: LAB_TABS.some(([k]) => k === params.tab) ? params.tab : 'playbook',
+    source: status.sources.some((s) => String(s.id) === params.source) ? params.source : String(status.sources[0]?.id ?? ''),
+    group: LAB_GROUPS.some(([k]) => k === params.group) ? params.group : 'item',
+    by: params.by === 'gold' ? 'gold' : 'units',
+    class: params.class || '',
+  };
+  labState = st;
+  document.title = 'Lab · Itemdex';
+  const doc = LAB_DOCS.includes(st.tab);
+  app.innerHTML = `
+    <h1>Lab</h1>
+    <p class="lede">Our experiment: can an AI find ways to make gold in a real player market? Here are the plan, the
+      numbers behind it, and a log of what we tried. This page is unlisted, like the Addon page.</p>
+    <div class="filters lab-top">
+      <div class="seg lab-tabs" role="group" aria-label="Lab sections">${LAB_TABS.map(([k, label]) =>
+        `<button type="button" data-tab="${k}" aria-pressed="${k === st.tab}">${label}</button>`).join('')}</div>
+      <div class="lab-pickers"${doc ? ' hidden' : ''}>
+        <label class="field"><span>Auction house</span><select id="lab-source">${houseOptions(status.sources, st.source)}</select></label>
+        ${st.tab === 'top' || st.tab === 'flips' ? '' : selectField('class', 'Category', [['', 'All'], ...classes.map((c) => [c.id, c.name])], st.class)}
+      </div>
+    </div>
+    <div class="panel lab-body" id="lab-body"><div class="empty">Loading…</div></div>`;
+  $$('[data-tab]').forEach((b) => b.addEventListener('click', () => labGo({ tab: b.dataset.tab })));
+  $('#lab-source').addEventListener('change', (e) => labGo({ source: e.target.value }));
+  const cls = $('.lab-pickers select[name="class"]');
+  if (cls) cls.addEventListener('change', (e) => labGo({ class: e.target.value }));
+  const body = $('#lab-body');
+  if (doc) return labDoc(body, st.tab);
+  if (!st.source) {
+    body.innerHTML = `<div class="empty">${emptyDeals(status)}</div>`;
+    return undefined;
+  }
+  if (st.tab === 'top') return labTop(body, st);
+  if (st.tab === 'flips') return labFlips(body, st);
+  if (st.tab === 'timing') return labTiming(body, st);
+  return labPrice(body, st);
+}
+
+function labGo(changes) {
+  location.hash = hashFor('lab', { ...labState, ...changes });
+}
+
+async function labDoc(box, name) {
+  const res = await fetch(`/static/lab/${name}.md?v=${Date.now()}`, { cache: 'no-store' });  // always the latest edit
+  if (!res.ok) {
+    box.innerHTML = `<div class="empty">${name === 'playbook' ? 'The playbook is being written.' : 'Nothing here yet.'}</div>`;
+    return;
+  }
+  box.innerHTML = `<article class="prose lab-doc">${markdown(await res.text())}</article>`;
+}
+
+async function labTop(box, st) {
+  const { rows } = await api('lab/top', { source: st.source, group: st.group, by: st.by, limit: 100 });
+  const seg = (attr, options, current) => `<div class="seg">${options.map(([k, label]) =>
+    `<button type="button" data-${attr}="${k}" aria-pressed="${k === current}">${label}</button>`).join('')}</div>`;
+  const goods = st.group === 'item' || st.group === 'base';
+  const body = rows.map((r, n) => {
+    const href = r.item_id ? `#/item/${r.item_id}?source=${st.source}${r.variant_id ? `&variant=${r.variant_id}` : ''}` : '';
+    const name = href ? `<a class="name ${qClass(r.quality)}" href="${esc(href)}">${esc(r.name)}</a>` : `<b>${esc(r.name)}</b>`;
+    const what = goods
+      ? `<div class="itemcell"${r.variant_id ? tipAttr({ item_id: r.item_id, variant_id: r.variant_id }) : ''}>${icon(r.icon, r.quality)}<div class="meta">${name}${st.group === 'base' && r.variants > 1 ? `<div class="sub">${fmtInt(r.variants)} suffixes</div>` : ''}</div></div>`
+      : `${name}<div class="sub">${fmtInt(r.items)} ${r.items === 1 ? 'item' : 'items'}</div>`;
+    return `<tr><td class="num sub">${n + 1}</td><td>${what}</td>
+      <td class="num">${soldText(r.units_day)}</td><td class="num">${money(r.gold_day)}</td><td class="num">${money(r.avg_price)}</td>
+      <td class="num">${fmtInt(r.listed)}</td>
+      <td class="num" title="${fmtInt(r.ended)} ended">${r.sold_share === null ? '<span class="muted">–</span>' : `${Math.round(r.sold_share * 100)}%`}</td>
+      <td class="num">${r.hours_to_sell === null ? '<span class="muted">–</span>' : `${r.hours_to_sell} h`}</td></tr>`;
+  }).join('');
+  const what = { item: 'Item', base: 'Base item (all suffixes)', suffix: 'Suffix', class: 'Category' }[st.group];
+  box.innerHTML = `<div class="lab-controls">${seg('group', LAB_GROUPS, st.group)}${seg('by', [['units', 'Units a day'], ['gold', 'Gold a day']], st.by)}</div>
+    ${rows.length ? `<div class="table-scroll"><table class="grid"><thead><tr><th class="num">#</th><th>${what}</th>
+      <th class="num" title="${esc(SALE_HELP)}">Sold a day</th><th class="num">Gold a day</th><th class="num">Avg sale</th>
+      <th class="num">Listed now</th><th class="num" title="${esc(SOLD_SHARE_HELP)}">Sold share</th>
+      <th class="num" title="${esc(TO_SELL_HELP)}">Time to sell</th></tr></thead><tbody>${body}</tbody></table></div>`
+      : '<div class="empty">No sales seen on this auction house yet: they need two hourly snapshots.</div>'}
+    <p class="sub lab-note">Sales are estimates over the last week (see the Deals page's "How deals are found"). Sold share and time to sell come from auctions that ended over the last two weeks, counted since the Lab started tracking them.</p>`;
+  $$('[data-group]', box).forEach((b) => b.addEventListener('click', () => labGo({ group: b.dataset.group })));
+  $$('[data-by]', box).forEach((b) => b.addEventListener('click', () => labGo({ by: b.dataset.by })));
+}
+
+// Experiment E1 (playbook): commodities with a few cheap units under their price wall. Pick some,
+// set the budget, and download the plan: the addon buys each at most at its buy price and posts it
+// at its post target (1c under the wall).
+const FLIP_PICKS = 15;   // the playbook's E1: up to 15 items a session...
+const FLIP_BUDGET = 150; // ...on a 150g budget
+let flips = null;
+
+async function labFlips(box, st) {
+  const data = await api('lab/flips', { source: st.source, limit: 100 });
+  flips = { rows: data.rows, source: st.source, cut: data.cut,
+    picked: new Set(data.rows.slice(0, FLIP_PICKS).map((r) => r.variant_id)) };
+  box.innerHTML = `
+    <p class="sub">The playbook's experiment E1: buy the few cheap units under a commodity's <b>wall</b> (the price at which
+      a fifth of all units are listed) and post them just under it. Buy at most at wall × 0.95 ÷ 1.12, leaving room for the
+      ${Math.round(data.cut * 100)}% cut and a 12% profit. Prices are from the latest snapshot. The addon checks the live
+      auction house before each purchase, and when posting it goes 1c under the cheapest seller, never above the wall and
+      never under what you paid.</p>
+    <div class="lab-controls flip-controls">
+      <label class="field"><span>Budget (gold)</span><input type="number" id="flip-budget" min="0" step="any" value="${FLIP_BUDGET}"></label>
+      <div class="sub" id="flip-total"></div>
+      <button type="button" class="primary" id="flip-download">Download plan for the addon</button>
+    </div>
+    <div class="sub" id="flip-error"></div>
+    <div id="flip-list"></div>`;
+  $('#flip-budget').addEventListener('input', drawFlips);
+  $('#flip-download').addEventListener('click', downloadFlips);
+  drawFlips();
+}
+
+// The picked rows in order, each with the units the budget allows (first come, first served).
+function flipPlan() {
+  let left = Number(toCopper($('#flip-budget').value) || 0) || Infinity;
+  return flips.rows.map((r) => {
+    const each = r.cost / r.units;
+    const units = flips.picked.has(r.variant_id) ? Math.max(0, Math.min(r.units, Math.floor(left / each))) : 0;
+    left -= units * each;
+    return { ...r, take: units, spend: Math.round(units * each), gain: Math.round(r.profit * (units / r.units)) };
+  });
+}
+
+function drawFlips() {
+  const rows = flipPlan();
+  const planned = rows.filter((r) => r.take > 0);
+  $('#flip-total').innerHTML = planned.length
+    ? `${fmtInt(planned.length)} ${planned.length === 1 ? 'item' : 'items'} · ${fmtInt(planned.reduce((n, r) => n + r.take, 0))} units · `
+      + `${money(planned.reduce((n, r) => n + r.spend, 0))} · expected profit ${money(planned.reduce((n, r) => n + r.gain, 0))}`
+    : 'Nothing picked.';
+  $('#flip-download').disabled = !planned.length;
+  const list = $('#flip-list');
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty">No commodity on this house has a cheap tail under its wall right now.</div>';
+    return;
+  }
+  list.innerHTML = `<div class="table-scroll"><table class="grid"><thead><tr><th></th><th>Item</th>
+    <th class="num" title="The price at which a fifth of all units are listed">Wall</th><th class="num">Buy at most</th>
+    <th class="num">Units</th><th class="num">Cost</th><th class="num" title="Expected: 1c under the cheapest listing left after your buys, never above the wall. The addon checks the live price when you post.">Post at</th>
+    <th class="num" title="After the auction house cut">Profit</th><th class="num" title="${esc(SALE_HELP)}">Sold a day</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr class="${flips.picked.has(r.variant_id) ? (r.take ? '' : 'over') : 'off'}">
+      <td><input type="checkbox" data-flip="${r.variant_id}" aria-label="Plan ${esc(r.name)}"${flips.picked.has(r.variant_id) ? ' checked' : ''}></td>
+      <td><div class="itemcell"${tipAttr(r)}>${icon(r.icon, r.quality)}<div class="meta"><a class="name ${qClass(r.quality)}" href="#/item/${r.item_id}?source=${flips.source}&variant=${r.variant_id}">${esc(r.name)}</a>
+        <div class="sub">${fmtInt(r.listed)} listed in ${fmtInt(r.auctions)} auctions</div></div></div></td>
+      <td class="num">${money(r.wall)}</td><td class="num">${money(r.buy_at)}</td>
+      <td class="num">${flips.picked.has(r.variant_id) && r.take < r.units ? `${fmtInt(r.take)} of ${fmtInt(r.units)}` : fmtInt(r.units)}</td>
+      <td class="num">${money(r.cost)}</td><td class="num">${money(r.post)}</td>
+      <td class="num">${money(r.profit)}<div class="sub">${Math.round(r.margin * 100)}%</div></td>
+      <td class="num">${r.sold_day === null || r.sold_day === undefined ? '<span class="muted">–</span>' : soldText(r.sold_day)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  $$('[data-flip]', list).forEach((box) => box.addEventListener('change', () => {
+    const vid = Number(box.dataset.flip);
+    if (box.checked) flips.picked.add(vid);
+    else flips.picked.delete(vid);
+    drawFlips();
+  }));
+}
+
+async function downloadFlips() {
+  const plan = flipPlan().filter((r) => r.take > 0);
+  const error = $('#flip-error');
+  error.textContent = '';
+  try {
+    const res = await fetch('/api/addon/data', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: flips.source, budget: Number(toCopper($('#flip-budget').value) || 0),
+        items: plan.map((r) => ({ variant_id: r.variant_id, max: r.buy_at, units: r.take })),
+        targets: plan.map((r) => ({ variant_id: r.variant_id, price: r.cap, floor: r.floor,
+          note: 'E1 gap flip: 1c under the cheapest, at most the wall' })),
+      }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await res.blob());
+    link.download = 'Data.lua';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } catch (err) {
+    error.textContent = `Couldn't make the plan: ${err.message}`;
+  }
+}
+
+// "3 PM" for a UTC hour of the day, in the viewer's time zone.
+function localHour(utcHour) {
+  const now = new Date();
+  const t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), utcHour);
+  return new Date(t).toLocaleTimeString([], { hour: 'numeric' });
+}
+
+// The 24 hours in the viewer's day order (midnight first), as UTC hours.
+function hoursInLocalOrder() {
+  const now = new Date();
+  return [...Array(24).keys()].sort((a, b) => {
+    const at = (h) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h)).getHours();
+    return at(a) - at(b);
+  });
+}
+
+async function labTiming(box, st) {
+  const data = await api('lab/hours', { source: st.source, class: st.class });
+  const byHour = Object.fromEntries(data.hours.map((r) => [r.hour, r]));
+  const order = hoursInLocalOrder();
+  const sold = order.map((h) => {
+    const r = byHour[h];
+    return { label: localHour(h), value: r.units,
+      tip: `<div class="t">${esc(localHour(h))} to ${esc(localHour((h + 1) % 24))}</div>`
+        + (r.units === null ? 'not watched yet' : `${fmtInt(Math.round(r.units))} units an hour · ${moneyText(r.gold)}<div class="sub">over ${fmtInt(r.watched)} ${r.watched === 1 ? 'hour' : 'hours'} watched</div>`) };
+  });
+  const listed = order.map((h) => {
+    const r = byHour[h];
+    return { label: localHour(h), value: r.fair_share === null ? null : r.fair_share * 100,
+      tip: `<div class="t">Listed ${esc(localHour(h))} to ${esc(localHour((h + 1) % 24))}</div>`
+        + (r.fair_ended ? `${Math.round(r.fair_share * 100)}% of ${fmtInt(r.fair_ended)} fairly priced auctions sold`
+          + `${r.fair_hours !== null ? ` · ${r.fair_hours} h to sell` : ''}<div class="sub">all prices: ${r.all_share === null ? '–' : `${Math.round(r.all_share * 100)}%`} of ${fmtInt(r.all_ended)}</div>`
+          : 'none ended yet') };
+  });
+  box.innerHTML = `
+    <h2 class="lab-h">When things sell</h2>
+    <p class="sub">Units bought an hour, by the hour of day (your time), averaged over the hours watched (${fmtInt(data.watched_hours)} so far).</p>
+    <div class="chart lab-chart" id="lab-sold"></div>
+    <h2 class="lab-h">Does listing time matter?</h2>
+    <p class="sub">Of the auctions listed in each hour at a fair price (0.9 to 1.1× the regular price), the share that sold. Each hour needs several days of data before hours can be compared.</p>
+    <div class="chart lab-chart" id="lab-listed"></div>`;
+  barChart($('#lab-sold'), sold, { format: (v) => fmtInt(Math.round(v)), label: 'Units sold an hour, by hour of day', unit: 'Units an hour' });
+  barChart($('#lab-listed'), listed, { format: (v) => `${Math.round(v)}%`, max: 100, label: 'Share sold by the hour listed', unit: 'Sold share' });
+}
+
+async function labPrice(box, st) {
+  const data = await api('lab/sellthrough', { source: st.source, class: st.class });
+  const bars = data.buckets.map((b) => ({ label: b.label, value: b.share === null ? null : b.share * 100,
+    tip: `<div class="t">Priced ${esc(b.label)} the regular price</div>`
+      + (b.ended ? `${Math.round(b.share * 100)}% of ${fmtInt(b.ended)} ended auctions sold${b.hours !== null ? `<div class="sub">${b.hours} h to sell on average</div>` : ''}` : 'none ended yet') }));
+  box.innerHTML = `
+    <h2 class="lab-h">How price changes the odds of selling</h2>
+    <p class="sub">Every auction that ended (bought, ran out or cancelled) sorted by its price against the item's regular price (its market price while it has none): the share bought at each level. ${fmtInt(data.ended)} ended over ${fmtInt(data.days)} ${data.days === 1 ? 'day' : 'days'} so far.</p>
+    <div class="chart lab-chart" id="lab-price"></div>`;
+  barChart($('#lab-price'), bars, { format: (v) => `${Math.round(v)}%`, max: 100, label: 'Share sold by price level', unit: 'Sold share' });
+}
+
+// One-series bar chart with a hover tooltip per bar and a table view (dataviz: thin marks, 2px gaps,
+// rounded data ends on the baseline, recessive grid, one hue). bars: [{label, value|null, tip}]
+function barChart(el, bars, { format, max = null, label = '', unit = '' } = {}) {
+  const W = 760; const H = 230; const m = { l: 44, r: 8, t: 10, b: 28 };
+  const values = bars.map((b) => b.value).filter((v) => v !== null && v !== undefined);
+  if (!values.length || Math.max(...values) <= 0 && max === null) {
+    el.innerHTML = '<div class="empty">Nothing measured yet: this fills in as snapshots come in.</div>';
+    el.classList.add('chart-empty');
+    return;
+  }
+  const ticks = linearTicks(0, max ?? Math.max(...values), 4);
+  const top = Math.max(max ?? 0, ticks[ticks.length - 1], ...values);
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label });
+  const y = (v) => m.t + (H - m.t - m.b) * (1 - v / top);
+  for (const t of ticks) {
+    svgEl('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: 'var(--line)', 'stroke-width': 1 }, svg);
+    svgEl('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, svg).textContent = format(t);
+  }
+  const slot = (W - m.l - m.r) / bars.length;
+  const width = Math.max(2, slot - 2);
+  const every = bars.length > 12 ? 3 : 1;
+  const tip = document.createElement('div');
+  tip.className = 'tooltip';
+  tip.hidden = true;
+  bars.forEach((b, i) => {
+    const x = m.l + i * slot + 1;
+    const base = H - m.b;
+    if (b.value) {
+      const yy = y(b.value);
+      const r = Math.min(4, width / 2, base - yy);
+      svgEl('path', { d: `M${x},${base}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + width - r}Q${x + width},${yy} ${x + width},${yy + r}V${base}Z`,
+        fill: 'var(--series-1)' }, svg);
+    }
+    if (i % every === 0) svgEl('text', { x: x + width / 2, y: H - 8, 'text-anchor': 'middle' }, svg).textContent = b.label;
+    const hit = svgEl('rect', { x: m.l + i * slot, y: m.t, width: slot, height: H - m.t - m.b, fill: 'transparent' }, svg);
+    hit.addEventListener('mouseenter', () => {
+      tip.innerHTML = b.tip;
+      tip.hidden = false;
+      const box = el.getBoundingClientRect();
+      const sx = box.width / W;
+      tip.style.left = `${Math.min(box.width - 180, Math.max(0, (x + width / 2) * sx - 60))}px`;
+      tip.style.top = `${Math.max(0, y(b.value || 0) * sx - 64)}px`;
+    });
+    hit.addEventListener('mouseleave', () => { tip.hidden = true; });
+  });
+  svgEl('line', { x1: m.l, x2: W - m.r, y1: H - m.b + 0.5, y2: H - m.b + 0.5, stroke: 'var(--axis)', 'stroke-width': 1 }, svg);
+  el.innerHTML = '';
+  el.append(svg, tip);
+  const rows = bars.map((b) => `<tr><td>${esc(b.label)}</td><td class="num">${b.value === null || b.value === undefined ? '–' : esc(format(b.value))}</td></tr>`).join('');
+  el.insertAdjacentHTML('beforeend', `<details class="tableview"><summary>Show as a table</summary><div class="table-scroll"><table class="grid compact">
+    <thead><tr><th></th><th class="num">${esc(unit)}</th></tr></thead><tbody>${rows}</tbody></table></div></details>`);
+}
+
+// A small Markdown renderer for the Lab's documents: headings, paragraphs, lists, tables, quotes,
+// code, bold, italics, strikethrough, inline code and links. Lists nest by indentation. Everything is escaped first.
+const LIST_ITEM = /^(\s*)([-*]|\d+\.)\s+/;
+const BLOCK_START = /^(#{1,4}\s|```|>|\s*([-*]|\d+\.)\s+)/;
+
+function markdown(src) {
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/~~([^~]+)~~/g, '<s>$1</s>')
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|#|\/)[^)\s]*)\)/g, (_, text, href) => `<a href="${href}"${href.startsWith('http') ? ' target="_blank" rel="noopener"' : ''}>${text}</a>`);
+  const lines = src.replace(/\r/g, '').split('\n');
+  const out = [];
+  let i = 0;
+  const isTable = (l) => /^\s*\|.*\|\s*$/.test(l);
+  const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const code = [];
+      for (i += 1; i < lines.length && !/^```/.test(lines[i]); i += 1) code.push(lines[i]);
+      i += 1;
+      out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+    } else if (/^#{1,4}\s/.test(line)) {
+      const level = Math.min(4, line.match(/^#+/)[0].length + 1);
+      out.push(`<h${level}>${inline(line.replace(/^#+\s*/, ''))}</h${level}>`);
+      i += 1;
+    } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+      out.push('<hr>');
+      i += 1;
+    } else if (isTable(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const head = cells(line);
+      const body = [];
+      for (i += 2; i < lines.length && isTable(lines[i]); i += 1) body.push(cells(lines[i]));
+      out.push(`<div class="table-scroll"><table class="grid compact"><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead>`
+        + `<tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+    } else if (LIST_ITEM.test(line)) {
+      // One list: the items at this line's indent. An item owns the lines indented deeper than its
+      // marker, blank lines between them included (nested lists, more paragraphs).
+      const indent = line.match(LIST_ITEM)[1].length;
+      const ordered = /^\s*\d+\./.test(line);
+      const sameList = (l) => { const m = l.match(LIST_ITEM); return m && m[1].length === indent && /^\s*\d+\./.test(l) === ordered; };
+      const items = [];
+      while (i < lines.length) {
+        if (!lines[i].trim()) {  // blank lines between two items of this list
+          let next = i;
+          while (next < lines.length && !lines[next].trim()) next += 1;
+          if (next >= lines.length || !sameList(lines[next])) break;
+          i = next;
+        }
+        const m = lines[i].match(LIST_ITEM);
+        if (!m || m[1].length !== indent || /^\s*\d+\./.test(lines[i]) !== ordered) break;
+        const own = [];
+        for (i += 1; i < lines.length; i += 1) {
+          let next = i;
+          while (next < lines.length && !lines[next].trim()) next += 1;
+          if (next >= lines.length || lines[next].match(/^\s*/)[0].length <= indent) break;
+          own.push(...lines.slice(i, next + 1));
+          i = next;
+        }
+        const cut = Math.min(...own.filter((l) => l.trim()).map((l) => l.match(/^\s*/)[0].length));
+        const rest = own.map((l) => l.slice(Math.min(cut, l.match(/^\s*/)[0].length)));
+        // the item's first paragraph stays inline; whatever follows is rendered as blocks
+        const first = [m.input.slice(m[0].length)];
+        while (rest.length && rest[0].trim() && !BLOCK_START.test(rest[0]) && !isTable(rest[0])) first.push(rest.shift().trim());
+        items.push(`<li>${inline(first.join(' '))}${rest.some((l) => l.trim()) ? markdown(rest.join('\n')) : ''}</li>`);
+      }
+      const from = ordered ? parseInt(line.trim(), 10) : 1;
+      out.push(ordered ? `<ol${from > 1 ? ` start="${from}"` : ''}>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
+    } else if (/^>\s?/.test(line)) {
+      const quote = [];
+      for (; i < lines.length && /^>\s?/.test(lines[i]); i += 1) quote.push(lines[i].replace(/^>\s?/, ''));
+      out.push(`<blockquote>${inline(quote.join(' '))}</blockquote>`);
+    } else if (line.trim()) {
+      const para = [];
+      for (; i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i]) && !isTable(lines[i]); i += 1) para.push(lines[i].trim());
+      out.push(`<p>${inline(para.join(' '))}</p>`);
+    } else {
+      i += 1;
+    }
+  }
+  return out.join('\n');
 }
 
 // ------------------------------------------------------------------------------ boot

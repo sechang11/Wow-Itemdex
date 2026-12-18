@@ -72,9 +72,11 @@ def sales_by_variant(conn, source_id: int, taken_at: int) -> tuple[dict, float]:
         (source_id, start, taken_at)).fetchone()[0]
     if not watched:
         return {}, 0.0
+    joins, organic = sales.organic("s")  # buy-outs (a reset's sweep) aren't ordinary demand
     sold = {vid: (units, value) for vid, units, value in conn.execute(
-        "SELECT variant_id, SUM(quantity), SUM(value) FROM sales WHERE source_id = ? AND taken_at > ? AND taken_at <= ? "
-        "GROUP BY variant_id", (source_id, start, taken_at))}
+        f"SELECT s.variant_id, SUM(s.quantity), SUM(s.value) FROM sales s{joins} "
+        f"WHERE s.source_id = ? AND s.taken_at > ? AND s.taken_at <= ? AND {organic} GROUP BY s.variant_id",
+        (source_id, start, taken_at))}
     return sold, watched / 86400
 
 
@@ -153,12 +155,16 @@ def rebuild_current(conn, settings, log=print) -> None:
 
 def compact(conn, settings, now: int | None = None) -> int:
     """Roll hourly stats older than the retention window into one row per UTC day, and drop
-    estimated sales older than the week they're averaged over.
+    estimated sales older than the week they're averaged over, and auction outcomes older than
+    sales.OUTCOME_DAYS.
     (retention.prune deletes the daily rows and the deal log once they're 29 days old.)"""
     now = int(now or time.time())
     cutoff = ((now - settings.hourly_retention_days * 86400) // 86400) * 86400
     with conn:
         conn.execute("DELETE FROM sales WHERE taken_at < ?", (now - sales.KEEP_DAYS * 86400,))
+        outcomes_from = (now - sales.OUTCOME_DAYS * 86400) // 86400 * 86400
+        conn.execute("DELETE FROM outcomes WHERE day < ?", (outcomes_from,))
+        conn.execute("DELETE FROM listing_hours WHERE day < ?", (outcomes_from,))
         conn.execute("""
             INSERT OR REPLACE INTO daily (source_id, variant_id, day, min_price, market, median, quantity, samples)
             SELECT source_id, variant_id, (taken_at / 86400) * 86400, MIN(min_price),

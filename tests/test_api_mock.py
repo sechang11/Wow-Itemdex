@@ -63,6 +63,9 @@ class FakeBlizzard(BaseHTTPRequestHandler):
         return False
 
     def do_POST(self):
+        # Read the body first: the client sends it after the headers, and closing the connection with
+        # it unread makes Windows reset the connection, sometimes before the client reads the answer
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
         expected = "Basic " + base64.b64encode(b"my-id:my-secret").decode()
         if self.path != "/token" or self.headers.get("Authorization") != expected:
             return self._json({"error": "unauthorized"}, 401)

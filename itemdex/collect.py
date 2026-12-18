@@ -20,7 +20,7 @@ from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 
-from . import analyze, db, forever, items, retention, sales, stats
+from . import analyze, categories, db, forever, items, retention, sales, stats
 from .api import ApiError, NotFound
 
 LADDER_LEVELS = 25  # cheapest price levels kept per item for the "current listings" view
@@ -101,13 +101,29 @@ def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
         stat_rows.append((source_id, vid, taken_at, s.min_price, s.market, s.median, s.quantity, s.auctions))
         ladder_rows.extend((source_id, vid, price, qty, n) for price, qty, n in s.levels[:LADDER_LEVELS])
     sold: dict = {}
+    ended: dict = {}  # auctions gone since the snapshot before: {variant: [(price, bought, first seen)]}
     previous = conn.execute("SELECT last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
     if detect_sales and previous and previous[0] and 0 < taken_at - previous[0] <= sales.MAX_GAP:
         sales_gap = taken_at - previous[0]  # what the estimate covers
-        sold = sales.detect(conn, source_id, {r[1]: r[4] for r in raw_rows if r[1] > 0}, sales_gap)
+        sold = sales.detect(conn, source_id, {r[1]: r[4] for r in raw_rows if r[1] > 0}, sales_gap, ended)
+    # When each auction first showed up: as the snapshot before had it, or this snapshot for auctions
+    # new since then; unknown (NULL) when there's no snapshot just before to tell
+    seen_before = dict(conn.execute("SELECT auction_id, first_seen FROM auctions WHERE source_id = ? AND auction_id > 0",
+                                    (source_id,)))
+    new_since = taken_at if sales_gap is not None else None
+    raw_rows = [r + (seen_before[r[1]] if r[1] in seen_before else (new_since if r[1] > 0 else None),) for r in raw_rows]
+    outcome_rows, hour_rows = _outcomes(conn, source_id, taken_at, ended)
     with conn:
         conn.executemany("INSERT OR REPLACE INTO sales VALUES (?, ?, ?, ?, ?)",
                          [(source_id, vid, taken_at, units, value) for vid, (units, value) in sold.items()])
+        conn.executemany("INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                         "ON CONFLICT(source_id, variant_id, day, bucket) DO UPDATE SET ended = ended + excluded.ended, "
+                         "sold = sold + excluded.sold, hours = hours + excluded.hours, timed = timed + excluded.timed",
+                         outcome_rows)
+        conn.executemany("INSERT INTO listing_hours VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                         "ON CONFLICT(source_id, class_id, day, hour, bucket) DO UPDATE SET "
+                         "ended = ended + excluded.ended, sold = sold + excluded.sold, "
+                         "hours = hours + excluded.hours, timed = timed + excluded.timed", hour_rows)
         conn.executemany("INSERT OR IGNORE INTO items (id) VALUES (?)", [(i,) for i in {r[3] for r in raw_rows}])
         conn.executemany("INSERT OR IGNORE INTO pets (species_id) VALUES (?)",
                          [(sp,) for sp in {k[2] for k in groups if k[2]}])
@@ -118,11 +134,50 @@ def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
         conn.execute("DELETE FROM ladder WHERE source_id = ?", (source_id,))
         conn.executemany("INSERT INTO ladder VALUES (?, ?, ?, ?, ?)", ladder_rows)
         conn.execute("DELETE FROM auctions WHERE source_id = ?", (source_id,))
-        conn.executemany("INSERT OR REPLACE INTO auctions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", raw_rows)
+        conn.executemany("INSERT OR REPLACE INTO auctions (source_id, auction_id, variant_id, item_id, quantity, "
+                         "unit_price, buyout, bid, time_left, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", raw_rows)
         conn.execute("UPDATE sources SET last_modified = ?, last_taken_at = ?, last_auctions = ? WHERE id = ?",
                      (last_modified, taken_at, len(auctions), source_id))
     flagged = analyze.refresh_current(conn, source_id, taken_at, summaries, settings)
     return len(groups), flagged
+
+
+def _outcomes(conn, source_id: int, taken_at: int, ended: dict) -> tuple[list, list]:
+    """Rows to add to `outcomes` (per item) and `listing_hours` (per category and listing hour) for
+    the auctions that ended at this snapshot. Each price is put against the item's regular price,
+    or its market price while it has none, as the snapshot before had them."""
+    if not ended:
+        return [], []
+    reference, category = {}, {}
+    for vid, normal, market, class_id in conn.execute(
+            f"SELECT c.variant_id, c.normal, c.market, {categories.CLASS_SQL} FROM current c "
+            "LEFT JOIN items i ON i.id = c.item_id AND i.name IS NOT NULL WHERE c.source_id = ?", (source_id,)):
+        reference[vid] = normal or market
+        category[vid] = -1 if class_id is None else class_id
+    day = taken_at // 86400 * 86400
+    per_item: dict = {}
+    per_hour: dict = {}
+    for vid, gone in ended.items():
+        for price, bought, first_seen in gone:
+            bucket = sales.price_bucket(price, reference.get(vid))
+            if bucket is None:
+                continue
+            age = round((taken_at - first_seen) / 3600) if bought and first_seen else None
+            counts = per_item.setdefault((vid, bucket), [0, 0, 0, 0])
+            counts[0] += 1
+            counts[1] += bought
+            if age is not None:
+                counts[2] += age
+                counts[3] += 1
+            if first_seen:  # listing hour known
+                counts = per_hour.setdefault((category.get(vid, -1), first_seen // 3600 % 24, bucket), [0, 0, 0, 0])
+                counts[0] += 1
+                counts[1] += bought
+                if age is not None:
+                    counts[2] += age
+                    counts[3] += 1
+    return ([(source_id, vid, day, bucket, *c) for (vid, bucket), c in per_item.items()],
+            [(source_id, cls, day, hour, bucket, *c) for (cls, hour, bucket), c in per_hour.items()])
 
 
 # --- realms and sources ------------------------------------------------------------------

@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, categories, collect, db, retention, suffixes
+from . import addon, analyze, categories, collect, db, lab, retention, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -37,6 +37,7 @@ CONTENT_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
+    ".md": "text/markdown; charset=utf-8",  # the Lab's documents
 }
 
 
@@ -675,7 +676,30 @@ class Api:
         budget = int(body.get("budget") or 0)
         with closing(db.connect(self.db_path, init=False)) as conn:
             source = self._source_id(conn, {"source": str(body.get("source") or "")})
-            return addon.data_file(conn, source, items, budget)
+            return addon.data_file(conn, source, items, budget, targets=body.get("targets"))
+
+    # --- the Lab (unlisted): market statistics for trading experiments, see lab.py ----------
+
+    def get_lab_top(self, conn, q):
+        source = self._source_id(conn, q)
+        return {"source": source, "rows": lab.top(
+            conn, source, group=_choice(q, "group", lab.GROUPS, "item"), by=_choice(q, "by", ("units", "gold"), "units"),
+            limit=_int(q, "limit", 50, 1, 200))}
+
+    def get_lab_hours(self, conn, q):
+        source = self._source_id(conn, q)
+        return {"source": source, **lab.hours(conn, source, class_id=_int(q, "class"))}
+
+    def get_lab_flips(self, conn, q):
+        source = self._source_id(conn, q)
+        faction = conn.execute("SELECT faction FROM sources WHERE id = ?", (source,)).fetchone()[0]
+        cut = analyze.ah_cut(faction)
+        return {"source": source, "cut": cut, "rows": lab.gap_flips(conn, source, cut=cut, limit=_int(q, "limit", 100, 1, 300))}
+
+    def get_lab_sellthrough(self, conn, q):
+        source = self._source_id(conn, q)
+        return {"source": source, **lab.sellthrough(conn, source, variant_id=_int(q, "variant"),
+                                                    class_id=_int(q, "class"))}
 
     def get_ah_listings(self, conn, q):
         """Every auction for one item in one house, cheapest buyout first (bid-only last)."""

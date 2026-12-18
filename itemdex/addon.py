@@ -8,7 +8,13 @@ folder; the game reads it when you log in or type /reload. It holds:
             long-term average. Keyed "itemID" or "itemID:suffixBonusID".
   shopping  the list you picked on the website: what to buy, at most at what price each, how many
   budget    the most to spend on the whole list, in copper (0 = no cap)
+  targets   optional sell plan per item key: the most to post at each (`price`), optionally the
+            least (`floor`), and a note saying why. The addon posts an item that has one at that
+            price, or just under the cheapest other seller when that's lower, never under the floor,
+            instead of using its selling rules
+  cut       the share of a sale the auction house keeps, for the addon's "a vendor pays more" check
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
+Version 2 added targets and cut; the addon still reads version 1 files.
 """
 from __future__ import annotations
 
@@ -20,7 +26,9 @@ from pathlib import Path
 from . import analyze, sales, suffixes
 
 ADDON_DIR = Path(__file__).with_name("addon") / "Itemdex"
-MAX_ITEMS = 2000  # most entries one shopping list may have
+DATA_VERSION = 2
+MAX_ITEMS = 2000  # most entries one shopping list (or sell plan) may have
+MAX_NOTE = 200    # longest note a sell plan entry may carry
 
 
 def lua_string(text: str) -> str:
@@ -62,23 +70,29 @@ def price_table(conn, source_id: int) -> dict[str, int]:
     return out
 
 
+def _variant(conn, vid: int):
+    """The item behind a variant id, or None when it's gone or a battle pet (not supported by the addon)."""
+    row = conn.execute("""
+        SELECT v.item_id, v.bonus_key, v.pet_species, i.name FROM variants v
+        LEFT JOIN items i ON i.id = v.item_id
+        WHERE v.id = ?""", (vid,)).fetchone()
+    return None if row is None or row["pet_species"] else row
+
+
 def shopping_list(conn, items: list) -> list[dict]:
-    """Validated entries for the variants picked on the website."""
+    """Validated entries for the variants picked on the website. Every entry needs a count: the
+    addon never buys without a limit."""
     out = []
     for entry in items[:MAX_ITEMS]:
         try:
             vid, max_price, units = int(entry["variant_id"]), int(entry["max"]), int(entry.get("units") or 0)
         except (KeyError, TypeError, ValueError):
-            raise ValueError("each item needs a variant_id and a max price") from None
-        if max_price <= 0 or units < 0:
-            raise ValueError("max prices must be positive and units can't be negative")
-        row = conn.execute("""
-            SELECT v.item_id, v.bonus_key, v.pet_species, i.name, p.name AS pet_name FROM variants v
-            LEFT JOIN items i ON i.id = v.item_id
-            LEFT JOIN pets p ON v.pet_species != 0 AND p.species_id = v.pet_species
-            WHERE v.id = ?""", (vid,)).fetchone()
-        if row is None or row["pet_species"]:
-            continue  # gone since the page loaded, or a battle pet (not supported by the addon)
+            raise ValueError("each item needs a variant_id, a max price and a count (units)") from None
+        if max_price <= 0 or units <= 0:
+            raise ValueError("max prices and counts (units) must be positive whole numbers")
+        row = _variant(conn, vid)
+        if row is None:
+            continue  # gone since the page loaded, or a battle pet
         out.append({"key": price_key(row["item_id"], row["bonus_key"]), "item": row["item_id"],
                     "suffix": suffixes.suffix_id(row["bonus_key"]),
                     "name": analyze.display_name(row["name"], row["item_id"], bonus_key=row["bonus_key"]),
@@ -87,23 +101,58 @@ def shopping_list(conn, items: list) -> list[dict]:
     return out
 
 
-def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None = None) -> str:
-    """Data.lua for one auction house: its prices, plus a shopping list (which may be empty)."""
-    src = conn.execute("SELECT name FROM sources WHERE id = ?", (source_id,)).fetchone()
+def target_table(conn, targets: list | None) -> dict[str, dict]:
+    """The sell plan: {key: {"price": copper each, "floor": copper each or None, "note": why}} from
+    [{"variant_id", "price", "floor" (optional), "note"}], validated like the shopping list. Several
+    variants can share a key: the first one wins."""
+    if targets is None:
+        return {}
+    if not isinstance(targets, list):
+        raise ValueError("targets must be a list")
+    out: dict[str, dict] = {}
+    for entry in targets[:MAX_ITEMS]:
+        try:
+            vid, price = int(entry["variant_id"]), int(entry["price"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("each target needs a variant_id and a price") from None
+        if vid <= 0 or price <= 0:
+            raise ValueError("target variant ids and prices must be positive whole numbers")
+        try:
+            floor = None if entry.get("floor") is None else int(entry["floor"])
+        except (TypeError, ValueError):
+            raise ValueError("a target's floor must be a whole number of copper") from None
+        if floor is not None and not 0 < floor <= price:
+            raise ValueError("a target's floor must be positive and at most its price")
+        row = _variant(conn, vid)
+        if row is None:
+            continue
+        key = price_key(row["item_id"], row["bonus_key"])
+        if key not in out:
+            out[key] = {"price": price, "floor": floor, "note": str(entry.get("note") or "")[:MAX_NOTE]}
+    return out
+
+
+def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None = None,
+              targets: list | None = None) -> str:
+    """Data.lua for one auction house: its prices, plus a shopping list and a sell plan (either
+    may be empty)."""
+    src = conn.execute("SELECT name, faction FROM sources WHERE id = ?", (source_id,)).fetchone()
     if src is None:
         raise LookupError("unknown auction house")
     now = int(now or time.time())
     shopping = shopping_list(conn, items)
+    plan = target_table(conn, targets)
     prices = price_table(conn, source_id)
     made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
     lines = [
         f"-- Itemdex addon data for {src['name']}, made {made}.",
-        "-- Put this file in Interface\\AddOns\\Itemdex\\ (replacing Data.lua), then type /reload in game.",
+        "-- Put this file in Interface\\AddOns\\Itemdex\\ as Data.lua (replacing the one there), then type /reload in game.",
         "-- Prices come from the Blizzard Developer API: the addon stops using them 29 days after this date.",
         "ItemdexData = {",
-        " version = 1,",
+        f" version = {DATA_VERSION},",
         f" generated = {now},",
         f" house = {lua_string(src['name'])},",
+        f" cut = {analyze.ah_cut(src['faction'])},",
         f" budget = {max(0, int(budget))},",
         " suffixes = {",
     ]
@@ -113,6 +162,10 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
         suffix = f", suffix = {e['suffix']}" if e["suffix"] else ""
         lines.append(f"  {{ key = {lua_string(e['key'])}, item = {e['item']}{suffix}, name = {lua_string(e['name'])}, "
                      f"base = {lua_string(e['base'])}, max = {e['max']}, units = {e['units']} }},")
+    lines += [" },", " targets = {"]
+    lines += [f"  [{lua_string(key)}] = {{ price = {t['price']}"
+              + (f", floor = {t['floor']}" if t["floor"] else "") + f", note = {lua_string(t['note'])} }},"
+              for key, t in plan.items()]
     lines += [" },", " prices = {"]
     lines += [f"  [{lua_string(key)}] = {price}," for key, price in prices.items()]
     lines += [" },", "}", ""]

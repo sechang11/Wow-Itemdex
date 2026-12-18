@@ -73,6 +73,42 @@ class SalesTests(unittest.TestCase):
         self.assertEqual(row["sold7"], 1)
         self.assertEqual(row["sold_day"], 12)     # 1 over the 2 hours watched, not over 62
 
+    def test_how_auctions_ended(self):
+        self.snap(0, [auction(1, 1, 100), auction(2, 1, 100, left="SHORT")])  # there when tracking began
+        self.snap(1, [auction(1, 1, 100), auction(2, 1, 100, left="SHORT"), auction(3, 1, 80)])  # 3 is new
+        self.snap(2, [auction(1, 1, 100), auction(3, 1, 80)])  # 2 may have run out: ended, not sold
+        self.snap(4, [auction(1, 1, 100)])  # 3 bought, three hours after it showed up
+        self.assertEqual(dict(self.conn.execute("SELECT auction_id, first_seen FROM auctions")), {1: None})
+        # against the market price the snapshot before had (80): 100 is 1.25x (bucket 5), 80 is 1.0x (bucket 3)
+        self.assertEqual([tuple(r) for r in self.conn.execute(
+            "SELECT bucket, ended, sold, hours, timed FROM outcomes ORDER BY bucket")], [(3, 1, 1, 3, 1), (5, 1, 0, 0, 0)])
+        # only auctions whose listing was seen have a listing hour
+        self.assertEqual([tuple(r) for r in self.conn.execute(
+            "SELECT class_id, hour, bucket, ended, sold, hours FROM listing_hours")],
+            [(-1, (T0 + HOUR) // HOUR % 24, 3, 1, 1, 3)])
+
+    def test_a_buy_out_is_not_ordinary_demand(self):
+        self.snap(0, [auction(1, 1, 5, qty=80, commodity=True), auction(3, 1, 30, qty=20, commodity=True),
+                      auction(2, 2, 5, qty=100, commodity=True)])
+        # a reset: someone buys the 80 cheap silk and relists them at 20; 10 linen sell as usual
+        self.snap(1, [auction(3, 1, 30, qty=20, commodity=True), auction(4, 1, 20, qty=80, commodity=True),
+                      auction(2, 2, 5, qty=90, commodity=True)])
+        sold = {r["item_id"]: (r["sold7"], r["sale_price"]) for r in self.conn.execute("SELECT * FROM current")}
+        self.assertEqual(sold, {1: (0, None), 2: (10, 5)})
+        self.assertEqual(sorted(self.sold()), [(10, 50), (80, 400)])  # still stored: the sweep happened
+
+    def test_a_fast_market_keeps_its_sales(self):
+        # most of the stock sells within the hour, but the price holds: that's demand, not a reset
+        self.snap(0, [auction(1, 1, 5, qty=30, commodity=True)])
+        self.snap(1, [auction(2, 1, 5, qty=30, commodity=True)])
+        self.assertEqual(self.conn.execute("SELECT sold7 FROM current").fetchone()[0], 30)
+
+    def test_price_buckets(self):
+        from itemdex import sales
+        self.assertEqual([sales.price_bucket(p, 100) for p in (79, 80, 95, 100, 109, 110, 130, 199, 200, 500)],
+                         [0, 1, 2, 3, 3, 4, 5, 6, 7, 7])
+        self.assertIsNone(sales.price_bucket(100, None))
+
     def test_the_rate_counts_only_hours_sales_were_tracked(self):
         for hour in range(10):  # a day of snapshots before sales tracking existed
             self.snap(hour, [auction(1, 1, 10), auction(2, 1, 20)], detect=False)

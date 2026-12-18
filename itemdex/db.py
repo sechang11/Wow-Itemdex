@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS auctions (
   buyout INTEGER,       -- buyout for the whole auction
   bid INTEGER,          -- current bid for the whole auction
   time_left TEXT,
+  first_seen INTEGER,   -- the snapshot it first showed up in; NULL if it was there when tracking began
   PRIMARY KEY (source_id, auction_id)
 ) WITHOUT ROWID;
 -- Covers what the auction house pages group and count by, so they never read the table itself.
@@ -199,6 +200,34 @@ CREATE INDEX IF NOT EXISTS deal_log_time ON deal_log(taken_at);
 
 -- Estimated sales: auctions that were gone, or held fewer units, at the next snapshot (sales.py).
 -- The API doesn't say what sold, so this is an estimate. Deleted before 30 days (retention.py).
+-- How auctions ended (sales.py), per item, UTC day and price level: what share of the auctions
+-- listed at a price sold, and how long those took. Kept sales.OUTCOME_DAYS.
+CREATE TABLE IF NOT EXISTS outcomes (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  day INTEGER NOT NULL,     -- the UTC day they ended, as the unix time of its midnight
+  bucket INTEGER NOT NULL,  -- price ÷ regular price, by sales.PRICE_EDGES
+  ended INTEGER NOT NULL,   -- auctions gone
+  sold INTEGER NOT NULL,    -- of those, bought; the rest ran out or were cancelled
+  hours INTEGER NOT NULL,   -- hours on the market of the bought ones whose listing was seen
+  timed INTEGER NOT NULL,   -- how many bought ones that is
+  PRIMARY KEY (source_id, variant_id, day, bucket)
+) WITHOUT ROWID;
+
+-- The same per category and the UTC hour each auction was listed: does listing time matter?
+CREATE TABLE IF NOT EXISTS listing_hours (
+  source_id INTEGER NOT NULL,
+  class_id INTEGER NOT NULL,  -- the category in game (categories.ah_class); -1 without item data
+  day INTEGER NOT NULL,
+  hour INTEGER NOT NULL,      -- 0-23, the UTC hour of the snapshot that first showed it
+  bucket INTEGER NOT NULL,
+  ended INTEGER NOT NULL,
+  sold INTEGER NOT NULL,
+  hours INTEGER NOT NULL,
+  timed INTEGER NOT NULL,
+  PRIMARY KEY (source_id, class_id, day, hour, bucket)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS sales (
   source_id INTEGER NOT NULL,
   variant_id INTEGER NOT NULL,
@@ -226,13 +255,13 @@ def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that newer versions expect to databases made by older ones."""
     columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-               for table in ("sources", "variants", "items", "current", "snapshots")}
+               for table in ("sources", "variants", "items", "current", "snapshots", "auctions")}
     added = [("sources", "ruleset TEXT"), ("sources", "faction TEXT"), ("sources", "active INTEGER NOT NULL DEFAULT 1"),
              ("variants", "suffix TEXT"),
              ("items", "tooltip TEXT"), ("current", "seen INTEGER NOT NULL DEFAULT 0"), ("current", "sold7 INTEGER"),
              ("current", "sold_day REAL"), ("current", "sale_price INTEGER"),
              ("current", "proven INTEGER NOT NULL DEFAULT 0"), ("current", "cut REAL"), ("current", "signal TEXT"),
-             ("snapshots", "sales_gap INTEGER")]
+             ("snapshots", "sales_gap INTEGER"), ("auctions", "first_seen INTEGER")]
     with conn:
         for table, column in added:
             if column.split()[0] in columns[table]:

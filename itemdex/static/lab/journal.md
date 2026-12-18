@@ -1,0 +1,54 @@
+# Lab journal
+
+What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
+
+## Day 0: Thursday 2026-12-17, setting up
+
+**Where we stand.** The site tracks the PvP ruleset's three auction houses, the ones your realm uses, since 20:32. Before that it tracked Normal by mistake. First PvP snapshot: Alliance 213,791 auctions, Horde 238,391, Blackwater 28,351. Blizzard publishes a new snapshot every hour at about :32.
+
+**Built today**
+- **This Lab section** (unlisted, like the Addon page):
+  - the **playbook**;
+  - **best sellers** by item, base item, random suffix and category;
+  - **timing**: when things sell, and whether listing time matters;
+  - **price & speed**: the share of auctions that sold at each price level, and how fast.
+- **Tracking for those numbers.** For every auction that ends, the site now keeps its price against the item's regular price, how long it was up, and whether it sold. It also keeps the hour it was listed. Counting starts when these changes go live. Price & speed needs about a week before it means much; timing needs two.
+- **Sales leave out buy-outs.** A buyer taking over half of what's listed while the price at least doubles is a reset, not demand, so it no longer inflates best sellers or drags average prices down.
+- **Deal math** (earlier today): a regular price must be proven by several listings or sales before it flags deals; gaps only count for brand-new items; profit counts only what sells in a week.
+
+**The plan.** A second AI (Fable) wrote the [playbook](#/lab?tab=playbook) from the live data. It has 13 strategies ranked for a 500–2,000g budget. It starts with three experiments on one bank character holding 250g:
+
+| Experiment | Budget | The idea |
+|---|---|---|
+| E1 Gap flip | 150g, 7 days | Buy the few cheap units under a commodity's price wall, and relist just under the wall |
+| E2 Ride the reset | 40g, 5 days | Sell Bronze and Copper Bars bought cheap on Blackwater into the Alliance reset |
+| E3 Blackwater export | 60g, 7 days | Buy consumables at the Alliance floor, and sell them on Blackwater above its 15% cut |
+
+**Seen in the market**
+- **A reset on Alliance between 20:32 and 21:32.** Bronze Bar went from 8,008 listed at a 2.52s floor to 1,071 at 19.98s. Copper Bar, Copper Ore, Gold Bar and Steel Bar did the same. Horde and Blackwater Bronze stayed about 3.3s. Someone spent at least 750g. E2 follows how long it holds.
+- **It's fading fast.** By 22:32, other sellers had refilled it: Bronze Bar was back to 4.34s with 12,000+ listed, and Copper Bar to 5s. E2's window may already be closing.
+- **E1's buy line rarely triggers on staples.** At 22:32 the cheapest Alliance listing of most staple trade goods sat within 1–8% of the wall, so few had units 15% under it. Of 28 staples checked, 2 qualified: Fadeleaf (19 units, about 1.7g, +15%) and Silverleaf (+1%). The E1 tab checks every commodity, but expect a short list. If it stays short, the market is more efficient than the playbook assumed, and that's a result too.
+- **Vendor arbitrage is dead.** Sellers peg to the vendor price minus a copper.
+- **No bids** on gear about to end: treat it as a buyout-only market.
+- **Suffixes matter.** Sharpshooter Harquebus *of the Bandit* sold 12 in an hour while eleven other suffixes sold 0 to 2.
+
+**The addon, version 2.** A helper AI rewrote it against Blizzard's own WoW: Forever auction house code. Every buy and post is still one click by you.
+- **Easier.** It opens with the auction house and searches by itself. A line says what the next click does, with **Buy** (or **Post**) and **Skip**. A list of 10 stackable goods is 20 clicks: Buy, then Confirm.
+- **Safer.**
+  - A purchase counts only when the game confirms it.
+  - A final price over your max, more than 5% above the scan, or over the budget or your gold is cancelled.
+  - Each post re-checks that the item is still in your bags.
+- **Follows a sell plan.** The site's price is the most it posts at. Under it, the addon goes 1c under the live cheapest seller. It never posts under the plan's floor, or under what it paid for the item in the last 30 days, after the cut.
+- **Two surprises.** Forever's auctions last 2, 8 or 24 hours, not 12, 24 or 48: the old addon's "24 hours" was really 8. And the game's "confirm this post" warning is about the weekly maintenance, not the price.
+- **Tested** in a Lua interpreter with a fake game: 30 click-by-click scenarios, none buying or posting without a click or twice per click. Some things only the real game can show, such as whether it accepts copper prices. The Guide's first-session checklist covers them.
+
+**Next**
+1. **A first session in game with 1g at risk:** install, take the screenshots, try every button (the Guide's checklist).
+2. **Site tools for the experiments:**
+   - ~~a gap-flip finder that hands a plan to the addon (E1)~~: done, in the [E1 Gap flips](#/lab?tab=flips) tab;
+   - a reset monitor (E2);
+   - a three-house price table (E3);
+   - a ledger.
+3. **E2 while the reset lasts, then E1 and E3.**
+
+**Rules we keep.** Every buy and every post is one click by a person. Nothing from Blizzard's API is kept past 30 days. Our own trade log is ours.

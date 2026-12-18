@@ -1,0 +1,214 @@
+# Lab playbook: can an AI trade the auction house at a profit?
+
+*Written 2026-12-17 from the live site. The AI plans; a human makes every click. Prices are per unit: 1g = 100s = 10,000c. "Net" means after the auction house cut: 5% on Alliance and Horde, 15% on Blackwater.*
+
+## 1. The market in numbers
+
+Measured from the snapshot of **Thursday 2026-12-17, 21:32 UTC** (4:32 pm Eastern). Sales cover **one hour only** (20:32 to 21:32 UTC), the first hour the site tracked PvP.
+
+| House | Auctions | Different items | Est. sold, top 600 items, 1 hour |
+|---|---|---|---|
+| PvP · Alliance | 220,032 | 25,902 | about 29,700g |
+| PvP · Horde | 243,478 | 28,665 | about 32,800g |
+| PvP · Blackwater | 29,645 | 4,953 | about 2,850g |
+
+What stands out:
+
+- **Gold is scarce, so prices are low.** Black Lotus is 15g 55s, Arcanite Bar 25g, Runecloth 5s (a vendor pays 4s), Thorium Ore 12.5s. A 500 to 2,000g budget is large here: every Bronze Bar on the Alliance house costs about 230g, every Steel Bar 44g. **Capital isn't our limit. Market depth and clicks are.**
+- **Trade goods are the market.** On Alliance, 126 of the 200 best sellers are trade goods (about 12,500g of 15,000g). Consumables come second. Gear is a long tail: 19,534 armor variants listed, and the 400 best-selling moved 1,651 units, of which 1,467 had no random suffix (crafted or named items).
+- **Someone ran a reset while we watched.** Alliance Bronze Bar: 8,008 listed with a 2.52s floor at 20:32; 1,071 listed with a 19.98s floor at 21:32. Copper Bar went from 7,536 at 1.75s to 1,166 at 9.78s. Copper Ore, Gold Bar and Steel Bar show the same pattern. That is one buyer spending at least 750g. Horde Bronze Bar is still 3.32s and Blackwater 3.25s.
+- **Houses disagree.** Across 224 items traded on both, the typical Horde/Alliance price ratio is 1.03, but single items differ 2 to 5 times (Dark Iron Ore 34s vs 70s, Black Dragonscale 30s vs 86s, Shadow Oil 59s vs 2g). Blackwater is thin and often 30 to 100% dearer for consumables.
+- **Vendor prices are a hard floor.** 952 Alliance items are listed "below vendor", but 196 of the best 200 are 1 to 14 copper under it. Sellers peg to it; there is nothing to harvest.
+- **Suffixes matter.** Sharpshooter Harquebus: twelve suffixes sit at 4g 90s to 5g 94s with 0 to 2 sales each. *of the Bandit* sold 12 at 4g 88s, and the one left asks 15g.
+- **Bids:** none of the 400 gear auctions closest to ending had a bid price. Treat this market as buyout-only.
+
+**Thin or unknown.** One hour of sales is not a ranking: it includes the reset buyer's sweeps, and cancels look like sales. No item has a regular price yet (that takes 12 hourly snapshots, and 14 days to settle). All 430 current deals are "gap" signals on unproven items; only 7 of the top 300 show any estimated profit. We know nothing yet about time of day, weekdays, how long things take to sell, or deposits. Most questions below need **7 to 14 days** of snapshots.
+
+## 2. Strategies
+
+Ranked for a 500 to 2,000g budget by expected value and by how soon the data supports them.
+
+| # | Strategy | Data ready | Capital | Clicks per cycle | Expected net margin |
+|---|---|---|---|---|---|
+| 1 | Gap flip on commodities | now | 10–150g | 3–5 per item | 10–20% per cycle |
+| 2 | Ride someone else's reset | now, when one appears | 20–60g | 6–10 | −15% to +300% |
+| 3 | Cooldown and processing crafts | now, if you have the profession | 7–50g | 4–8 | +17g per transmute; 25–30% on smelts |
+| 4 | Blackwater export | now, thin | 30–80g | 15–25 | 20–100%, slow |
+| 5 | Suffix sorting | 1–2 weeks | 50–300g | 2 per unit | unknown, likely 50%+ on the few that sell |
+| 6 | Our own reset | 1–2 weeks | 50–400g | 10–40 | high variance |
+| 7 | Price by sell-through | when first-seen data lands, plus 1 week | none extra | none extra | lifts every other strategy |
+| 8 | Time-of-day posting | 2 weeks | none extra | none extra | a few percent |
+| 9 | Deal sniping (the site's deals) | 3–14 days | 20–200g | 2 per unit | 25%+ on proven items |
+| 10 | Disenchant floor | 1 week, needs an enchanter | 20–100g | 2–3 per unit | unknown |
+| 11 | Raid-night and patch speculation | 3+ weeks | 100–500g | 5–10 | unknown |
+| 12 | Vendor arbitrage | now | – | – | about zero: skip |
+| 13 | Bid sniping | not supported | – | – | skip |
+
+Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity and 1 click to post a stack. Gear costs 1 click per piece each way. That makes commodities far better per click.
+
+### 1. Gap flip on commodities
+- **How:** buy the few cheap units under the "wall" where most supply sits, and relist just under the wall. Impatient sellers pay us for waiting.
+- **Signals (now):** price ladder per item; estimated sales.
+- **Example:** Alliance Dark Iron Ore, 1,039 listed. 35 units at 34s, then nothing until 41.89s. Buy 35 for 11g 90s, post at 41.88s, net 39.79s: **+5.8s each, 2g 03s, 17%**, in 3 clicks.
+- **Risks:** the wall drops; other flippers undercut by 1c; the sale average (37.7s here) may be below our price.
+- **Stop-loss:** unsold after 48 hours, repost 1c under the cheapest, down to break-even (cost ÷ 0.95). After 72 hours sell at market.
+- **Success:** net profit per click and per day; share sold within 24 hours.
+
+### 2. Ride someone else's reset
+- **How:** when another player buys out an item and relists it several times higher, we sell into their price with stock bought where it is still cheap. They carry the risk; we take the margin.
+- **Signals (now):** floor jumps 2.5 times or more between snapshots while half the units vanish; the price on the other houses.
+- **Example:** Blackwater has 600 Bronze Bars from 3.25s to 5s (25g 07s in total) and 359 Copper Bars at 2.75s to 3s (about 10g). On Alliance post at 19.97s and 9.77s. Bronze nets 18.97s: selling just 132 of the 600 pays for all of it; selling all would make about 89g.
+- **Risks:** nobody buys at the reset price (the 7,916 "sales" were the resetter); copper is farmable by anyone, so the price collapses within a day or two; the trip to a Blackwater auctioneer.
+- **Stop-loss:** when the Alliance floor falls under twice our cost, post everything 1c under it. Worst case we sell near 3s, losing about 15%.
+- **Success:** units sold above twice the old price; hours the reset survived.
+
+### 3. Cooldown and processing crafts
+- **How:** turn cheap mats into goods whose price includes scarce labor or a cooldown.
+- **Signals (now):** mat and product prices. Recipes below are Classic's: **check them in Forever first.**
+- **Examples (Alliance):**
+  - Arcanite transmute: Arcane Crystal 6g 75s + Thorium Bar 14s → Arcanite Bar 25g 19s, net 23g 93s: **+17g per cooldown**.
+  - Mooncloth: about 43g against two Felcloth (42s each on Horde).
+  - Steel Bar: Iron Bar 3.84s + Coal 5.54s → 12.88s, net 12.24s: **+2.9s, 30%**.
+  - Bolt of Woolen Cloth: 3 Wool at 1.33s → 5.24s: **+1.0s, 25%**.
+- **Not worth it:** Mageweave and Runecloth bolts, Thorium Bars, Enchanted Thorium Bars and Elixir of the Mongoose leave 4 to 9%. Flask of the Titans sells about 4g 70s *below* its mats.
+- **Risks:** the cooldown caps volume; smelting margins vanish when the reset unwinds.
+- **Stop-loss:** stop a craft when net product price is under 1.1 times mat cost.
+- **Success:** profit per cooldown and per crafting minute.
+
+### 4. Blackwater export
+- **How:** players away from cities pay more at the neutral house. Buy on Alliance, sell on Blackwater at its price, and clear the 15% cut.
+- **Signals (now, thin):** both ladders; Blackwater sales.
+- **Examples (Alliance floor → Blackwater post → net → profit):**
+  - Hi-Explosive Bomb: 9.53s → 23.99s → 20.39s: **+10.9s, 114%** (24 sold in the hour).
+  - Major Healing Potion: 33.63s → 59.96s → 50.97s: **+17.3s, 52%** (22 sold).
+  - Heavy Thorium Bar: 28.88s → 47.93s → 40.74s: **+11.9s, 41%** (20 sold).
+  - Greater Arcane Elixir: 1g 86s → 2g 80s → 2g 38s: **+51s, 28%** (5 sold).
+- **Risks:** low volume; a single seller (546 Dense Weightstones in one auction) can undercut all day; Classic charged far higher deposits at neutral houses.
+- **Stop-loss:** after two expiries, carry it back and sell at the Alliance floor.
+- **Success:** units sold per day per item; profit net of lost deposits.
+
+### 5. Suffix sorting
+- **How:** sellers price every suffix of an item alike, a little over vendor. Buyers want a few (Bandit, Eagle, Owl, Sorcerer...). Buy the wanted ones at the common price; relist at what that suffix sells for.
+- **Signals:** sales per suffix, slot and level bracket. Too thin now: suffix gear sold about 180 units in the hour across all Alliance armor. Needs 1 to 2 weeks.
+- **Example:** Harquebus *of the Bandit* sold 12 at 4g 88s while eleven other suffixes sold 0 to 2 at the same price; the last one asks 15g. Early leaders by units: Bandit, Whale, Eagle, Owl, Stamina, Sorcerer. Value sits at required level 50 to 59 (60% of armor value).
+- **Risks:** gear sells slowly and each failed listing loses its deposit; on items priced near vendor that is a real share of the price.
+- **Stop-loss:** two expiries, then vendor it. Loss is capped at price − vendor price. A Vital Orb bought at 55s vendors for 46s.
+- **Success:** sell-through within 48 hours; profit after deposits.
+
+### 6. Our own reset
+- **How:** buy every unit under a target price and relist at the target.
+- **Why it can work here:** our budget is large against these markets. Today's reset cost its owner about 240g for Bronze Bar.
+- **Pick targets with:** supply that can't be farmed fast (cooldowns, rare drops); steady demand, with daily sales at or above what's listed; a float under 100g; not sold by vendors (Rune Thread is, so its ceiling is the vendor's price); and no cheap stock on Blackwater.
+- **Signals:** 7+ days of sales to know real demand, and how the Bronze reset ends.
+- **Risks:** farmers and other houses refill the market below us; riders undercut by 1c (strategy 2, used against us); deposits; our own buying counts as "sales" on the site and inflates demand.
+- **Stop-loss:** if new listings under our price exceed 30% of what we hold within 24 hours, stop buying and sell down 1c under them.
+- **Success:** units sold at the target against units bought; total profit after cuts.
+
+### 7. Price by sell-through
+- **How:** for each item, pick the price with the best (chance of selling × net price). 1c under the cheapest isn't always best.
+- **Signals (soon):** whether each ended auction sold, by price relative to regular price. Needs about 1 week after launch, pooled by category.
+- **Success:** sell-through at 24 hours, our posts against the house average.
+
+### 8. Time-of-day posting
+- **How:** post just before buyers arrive, so ours is cheapest during the rush, not during the night's undercutting.
+- **Signals:** listing hour against sold or not. 168 hours a week: 2 weeks minimum.
+- **Test now:** split identical lots between a morning and an evening post.
+
+### 9. Deal sniping
+- **How:** the site's deals: listings 3σ and 25% under a proven regular price.
+- **Now:** nothing is proven yet. Today's 430 deals are mostly lone cheap gear with no sales. From 3 days on, use only proven items with sales.
+- **Stop-loss:** as in strategy 1.
+
+### 10. Disenchant floor
+- **How:** buy greens under the value of their dust and essence. Greater Eternal Essence is 3g 32s, Illusion Dust 18.7s, Large Brilliant Shard 2g.
+- **Needs:** an enchanter, and Forever's real disenchant yields, counted over 50 items.
+
+### 11. Raid-night and patch speculation
+- **How:** stock consumables before weekly demand peaks or announced changes.
+- **Needs:** 3+ weeks of hourly prices to see the weekly cycle. Watch new Forever items (Heavy Thorium Bar, Elixir of the Owl, Waylaid Crates) for swings.
+
+### 12–13. Skip for now
+- **Vendor arbitrage:** the 200 best Alliance cases total 49 silver. Use the vendor price only as a safety net.
+- **Bid sniping:** no bids in the data, and snapshots are up to an hour old.
+
+### When not to post
+- **Undercut wars:** Black Lotus has 206 auctions on 65 price levels within 3% of each other. Don't post when the units listed under our price exceed a day of sales.
+- **Never post below** cost ÷ (1 − cut), except under a stop-loss.
+
+## 3. The experiment program
+
+Run all three on **one bank character that holds only experiment gold.** Start it with exactly 250g.
+
+### E1. Gap flip (150g, 7 days)
+- **Hypothesis:** cheap units under a wall can be relisted just under the wall and sell within 24 hours, for 10% or more net.
+- **Items:** Alliance trade goods and consumables with 300+ units and 20+ auctions listed, not sold by vendors. Up to 15 items a session, 25g an item.
+- **Wall W:** the lowest price at which the units listed at or under it reach 20% of all units listed.
+- **Buy:** every unit priced at or under **W × 0.95 ÷ 1.12**, if those units are under 15% of all units.
+- **Sell:** post at **(cheapest remaining price − 1c)**, never above W − 1c, for 24 hours. Post half of each lot in the morning and half in the evening (this feeds strategy 8).
+- **Stop-loss:** the 48 and 72 hour rule from strategy 1. End the experiment at −30g.
+
+### E2. Ride the reset (40g, 5 days)
+- **Hypothesis:** a reset price holds long enough to sell cheap stock from another house at twice its cost or more.
+- **Items:** Bronze Bar and Copper Bar now; later any item the reset monitor flags.
+- **Buy:** on Blackwater, units at or under **(Alliance floor × 0.95) ÷ 2**. Today: Bronze up to 5s, Copper up to 3s.
+- **Sell:** on Alliance at floor − 1c, 100 units at a time, 12 hours.
+- **Stop-loss:** floor under twice our cost: post all of it 1c under. Floor under cost ÷ 0.95: hold up to 7 days, then sell.
+- **Also record, with no gold at risk:** the hourly floor and units listed for Bronze Bar, Copper Bar, Copper Ore, Gold Bar and Steel Bar until each is back within 1.5 times its old price.
+
+### E3. Blackwater export (60g, 7 days)
+- **Hypothesis:** Blackwater buyers pay a premium that clears the 15% cut.
+- **Items:** Hi-Explosive Bomb, Major Healing Potion, Heavy Thorium Bar, Greater Arcane Elixir, Major Mana Potion, Moonberry Juice.
+- **Buy:** at the Alliance floor, if **Blackwater's cheapest × 0.85 ≥ 1.25 × cost**. At most 40 units, or a quarter of Blackwater's sales that day, whichever is less.
+- **Sell:** Blackwater's cheapest − 1c, 24 hours. Carry it on the same trip as E2.
+- **Stop-loss:** two expiries, then sell at the Alliance floor. End at −15g.
+
+### What to log
+One row per lot: experiment, item, house, buy time, units, total cost, post time, post price, duration, deposit, relists, end time, units sold, revenue after the cut, deposits lost, units unsold.
+- **Profit** = revenue after cut − cost − lost deposits.
+- Also: return on cost, profit per click, hours to sell.
+
+### A logging method that can't drift
+1. **Wallet check.** Each session, write down the bank character's gold. Profit so far = gold now + unsold stock at cost − 250g. Nothing can hide from this number.
+2. **Lot ledger.** Until the addon logs by itself, copy each sale and expiry from the mailbox invoices into a sheet with the columns above. The two totals should agree.
+
+## 4. What the tools must do
+
+### The addon
+Today: *Scan list*, one *Buy next* click per auction (two per commodity), then *Scan bag* per bag and one *Post next* per item. Its selling rule refuses to post when anyone sells near average, which blocks flips. Changes, most valuable first:
+
+1. **Post targets from the plan.** Each `Data.lua` entry carries `exp` ("E1"), `price` (post target), `floor` (never post below) and `note`. The addon posts at min(`price`, cheapest other − 1c), and not under `floor`.
+2. **Know our cost.** Remember what each unit cost. Default `floor` = cost ÷ (1 − cut).
+3. **Check the live ladder.** Hourly data is stale. Before buying, recompute the wall from the live search; skip with "wall moved" if the post target no longer clears cost by 12%.
+4. **One "Next" button, bound to a key.** It runs the plan in order: buy, confirm, next item. One press per action, as Blizzard requires. Show the total first: "E1: 9 items, 87g, expected +11g, about 30 presses."
+5. **Sell from all bags at once,** only items in the plan, grouped by experiment.
+6. **My auctions tab.** Mark those undercut or past a stop-loss; *Cancel next* is one click each.
+7. **Log by itself** to saved variables: every buy and post (time, item, units, price, deposit, experiment), and every mailbox invoice (sold, expired, cut) when the mailbox opens.
+8. **Show the data's age** in large type, and warn past 2 hours.
+
+Per experiment:
+- **E1:** load list → *Next* until done (2 presses per commodity) → *Post plan* (1 press per stack).
+- **E2 and E3:** two plans, "buy here" and "post there". The addon shows the one matching the house you're standing in.
+
+### The site (Lab section)
+- **Gap-flip finder** (E1): per house and item: wall, units and cost under the buy line, post price, net margin, estimated daily sales, clicks. Exports the plan with post targets.
+- **Reset monitor** (E2, strategy 6): flags a floor jump of 2.5 times or more with half the units gone; charts how long each reset lasts; lists the other houses' prices and the ride margin.
+- **House spread table** (E3): Alliance, Horde and Blackwater floors side by side, net of the destination's cut, with the destination's sales and depth.
+- **Sell-through curves** (strategies 7 and 8): share sold by price bucket, category and listing hour.
+- **Suffix league** (strategy 5): units sold and median price by suffix, slot and level bracket, against the base item's cheapest suffix.
+- **Ledger:** upload the addon's log, kept in the browser: profit per experiment, per item and per click, next to the wallet check.
+- **Fix the sale average.** One buyer sweeping a market drags it down (Bronze Bar shows 3s against a 20s floor) and the addon then prices from it. Leave out hours where over half the units vanish, or use a median.
+- Everything built on Blizzard's data stays inside the 30-day limit. Our own trade log is ours.
+
+## 5. Open questions
+
+| Question | What answers it |
+|---|---|
+| What are deposits in Forever, and are they returned on a sale? | Post one item on each house; the addon logs the deposit |
+| Is the vendor price in the item data right for Forever? | Vendor one Eidolon Talisman (listed 2g 71s, data says 2g 88s) |
+| Which professions and level does the operator have? Is an alt parked at a Blackwater auctioneer practical? | The operator |
+| Are Classic recipes and transmute cooldowns unchanged? | Check in game before strategy 3 |
+| How much of "estimated sold" is real? | First-seen and sold-or-not data; 1 week |
+| How long does a reset hold, and does demand survive it? | E2's record of the Bronze and Copper reset; 3 to 7 days |
+| Which suffixes sell, by slot and level? | 1 to 2 weeks of gear sales |
+| Do hour and weekday change sell-through? | 2 weeks of first-seen data |
+| Which items do vendors sell (price ceilings)? | A hand-made list, starting with Rune Thread, Coal and vials |

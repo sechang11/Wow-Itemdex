@@ -298,3 +298,32 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
 .tip-line.green { color: #1eff00; }
 .tip-line.yellow { color: #ffd100; }
 .tip-line.grey { color: #9d9d9d; }
+
+/* the Lab (unlisted): tabs, pickers, charts and the Markdown documents */
+.lab-top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 18px; margin-bottom: 16px; }
+.lab-tabs { flex-wrap: wrap; }
+.lab-pickers { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
+.lab-pickers[hidden] { display: none; }
+.lab-body { padding: 16px 18px; }
+.lab-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.lab-h { margin: 6px 0 2px; }
+.lab-h + .sub { margin-bottom: 4px; }
+.lab-chart { min-height: 0; padding: 8px 0 0; margin-bottom: 18px; }
+.lab-chart.chart-empty { padding: 0; }
+.lab-note { margin: 12px 2px 0; }
+.lab-doc { max-width: 860px; line-height: 1.6; }
+.lab-doc h2 { font-size: 20px; margin: 22px 0 8px; }
+.lab-doc h3 { font-size: 16px; margin: 20px 0 6px; }
+.lab-doc h4 { font-size: 14px; margin: 16px 0 4px; }
+.lab-doc ul, .lab-doc ol { padding-left: 22px; margin: 0 0 10px; }
+.lab-doc li { margin: 2px 0; }
+.lab-doc li > ul, .lab-doc li > ol { margin: 2px 0 4px; }
+.lab-doc li > p { margin: 4px 0; }
+.lab-doc blockquote { margin: 10px 0; padding: 6px 12px; border-left: 3px solid var(--accent); color: var(--text-2); background: var(--surface-2); border-radius: 0 6px 6px 0; }
+.lab-doc pre { background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
+.lab-doc pre code { border: 0; padding: 0; background: none; }
+.lab-doc .table-scroll { margin: 8px 0 14px; border: 1px solid var(--line); border-radius: 6px; }
+.lab-doc hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.flip-controls { align-items: flex-end; }
+.flip-controls #flip-total { flex: 1; align-self: center; }
+#flip-error { color: var(--serious); margin-bottom: 6px; }

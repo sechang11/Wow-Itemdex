@@ -16,7 +16,7 @@ import random
 import time
 from pathlib import Path
 
-from . import collect, db, items, longterm
+from . import categories, collect, db, items, longterm, sales
 
 ICON = "https://render.worldofwarcraft.com/us/icons/56/{}.jpg"
 DAY = 86400
@@ -159,6 +159,41 @@ def _sell_some(conn, rng, source_id: int, taken_at: int) -> None:
         conn.executemany("INSERT OR REPLACE INTO sales VALUES (?, ?, ?, ?, ?)", rows)
 
 
+SOLD_ODDS = (0.95, 0.9, 0.85, 0.72, 0.55, 0.35, 0.2, 0.08)  # by sales.PRICE_EDGES bucket: cheaper sells likelier
+
+
+def _end_some(conn, rng, source_id: int, taken_at: int) -> None:
+    """Made-up auction endings for the Lab's statistics: the cheaper an auction against its regular
+    price, the likelier it sold, and evening listings sold a little more often than night ones."""
+    day, hour = taken_at // 86400 * 86400, taken_at // 3600 % 24
+    evening = 0.1 * math.cos((hour - 20) / 24 * 2 * math.pi)  # best around 20:00 UTC
+    per_item: dict = {}
+    per_hour: dict = {}
+    for vid, class_id in conn.execute(f"SELECT c.variant_id, {categories.CLASS_SQL} FROM current c "
+                                      "LEFT JOIN items i ON i.id = c.item_id WHERE c.source_id = ?", (source_id,)):
+        if rng.random() > 0.35:
+            continue
+        for _ in range(rng.randint(1, 3)):
+            bucket = min(len(SOLD_ODDS) - 1, max(0, int(rng.gauss(3.4, 1.7))))
+            sold = rng.random() < min(0.99, max(0.0, SOLD_ODDS[bucket] + evening))
+            age = rng.randint(1, 30) if sold else 0
+            for table, key in ((per_item, (vid, bucket)), (per_hour, (-1 if class_id is None else class_id, hour, bucket))):
+                counts = table.setdefault(key, [0, 0, 0, 0])
+                counts[0] += 1
+                counts[1] += sold
+                counts[2] += age
+                counts[3] += sold
+    with conn:
+        conn.executemany("INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                         "ON CONFLICT(source_id, variant_id, day, bucket) DO UPDATE SET ended = ended + excluded.ended, "
+                         "sold = sold + excluded.sold, hours = hours + excluded.hours, timed = timed + excluded.timed",
+                         [(source_id, vid, day, bucket, *c) for (vid, bucket), c in per_item.items()])
+        conn.executemany("INSERT INTO listing_hours VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                         "ON CONFLICT(source_id, class_id, day, hour, bucket) DO UPDATE SET ended = ended + excluded.ended, "
+                         "sold = sold + excluded.sold, hours = hours + excluded.hours, timed = timed + excluded.timed",
+                         [(source_id, cls, day, h, bucket, *c) for (cls, h, bucket), c in per_hour.items()])
+
+
 def _seed_longterm(conn, rng, catalog, phases, sources, first_day, settings) -> None:
     """Long-term averages as if the houses had been tracked since launch, when prices were higher.
     Only the averages exist for those days, as in a real database after a couple of months."""
@@ -209,6 +244,8 @@ def build(path: Path, settings, *, days: int = 10, seed: int = 7, log=print) -> 
             # every demo snapshot has new auction ids, so comparing them would call everything sold
             collect.ingest(conn, sources[house[0]], auctions, taken_at, settings, fetched_at=taken_at + 300,
                            detect_sales=False, sales_gap=3600 if hour else None)  # _sell_some covers the hour
+            if hour >= hours - sales.OUTCOME_DAYS * 24:
+                _end_some(conn, rng, sources[house[0]], taken_at)
         if hour % 48 == 0 and hour < hours:
             log(f"  demo: day {hour // 24 + 1}/{days}")
     with conn:  # the brand-new Forever items stay unknown, like they are in Blizzard's item data today

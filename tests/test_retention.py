@@ -57,7 +57,8 @@ class PruneTests(unittest.TestCase):
                 c.execute("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, "
                           "quantity, auctions) VALUES (?, ?, ?, ?, 100, 100, 1, 1)", (source, vid, item_id, taken_at))
                 c.execute("INSERT INTO ladder VALUES (?, ?, 100, 1, 1)", (source, vid))
-                c.execute("INSERT INTO auctions VALUES (?, ?, ?, ?, 1, 100, 100, NULL, 'LONG')",
+                c.execute("INSERT INTO auctions (source_id, auction_id, variant_id, item_id, quantity, unit_price, "
+                          "buyout, bid, time_left) VALUES (?, ?, ?, ?, 1, 100, 100, NULL, 'LONG')",
                           (source, vid, vid, item_id))
             c.executemany("INSERT INTO items (id, name, icon, missing, updated_at) VALUES (?, ?, ?, ?, ?)", [
                 (10, "Fresh", "i10", 0, ago(2)),

@@ -138,6 +138,24 @@ python dex.py serve --demo --open
 - **Itemdex:** search every known item.
 - **Addon** (unlisted): pick deals for a shopping list, cap it to a budget, and download it for the
   [in-game addon](#in-game-addon). It isn't in the menu: open `/#/addon`.
+- **Lab** (unlisted, `/#/lab`): our trading experiment.
+  - **Playbook:** strategies an AI drew up from the live data.
+  - **E1 Gap flips:** the playbook's first experiment, ready to run.
+    - It finds commodities with a few cheap units under their wall: the price at which a fifth of
+      all units are listed.
+    - It buys at most at wall × 0.95 ÷ 1.12, and only when those units are under 15% of supply.
+    - It posts 1c under the cheapest listing left, never above the wall.
+    - Pick items and a budget, then download the plan as `Data.lua`: the addon's shopping list, with a
+      post target for each item.
+  - **Best sellers:** by item, base item, random suffix or category, ranked by units or gold a day,
+    with each one's sold share and time to sell.
+  - **Timing:** when things sell, by hour of day, and whether the hour an auction is listed changes
+    its odds.
+  - **Price & speed:** the share of auctions that sold at each price level against the regular price,
+    and how fast.
+  - **Journal** and **Guide:** what we did and how to run an experiment.
+
+  The documents are Markdown files in `itemdex/static/lab/`.
 - **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the
   long-term average price, estimated sales, the cheapest listings, and deal history.
 - **Check now:** the top bar shows how old the snapshot is and when Blizzard's next one is due
@@ -183,24 +201,34 @@ botting, against the game's terms and Blizzard's API terms).
 Addons can't reach the internet. The website's **Addon** page makes a `Data.lua` file instead.
 The page is unlisted: it's not in the menu, but anyone with the address (`/#/addon`) can open it,
 and the download (`/downloads/Itemdex.zip`) isn't password-protected.
-1. Download the addon there (`/downloads/Itemdex.zip`) and extract it into your WoW: Forever
-   folder's `Interface\AddOns`.
+1. Download the addon there (`/downloads/Itemdex.zip`) and extract it into
+   `World of Warcraft\_forever_\Interface\AddOns`, so you get `AddOns\Itemdex\Itemdex.toc` (not
+   `Itemdex\Itemdex`). Restart the game. If the AddOns list says *Out of date*, tick *Load out of
+   date AddOns*. `HOW-TO.txt` in the zip explains every button.
 2. Pick deals for the shopping list: filter by name, category and discount, untick what you don't
    want, and set a budget in gold. Items are taken in the list's order until the budget runs out.
    Each is bought at most at its deal cutoff, the same "a deal is at or below…" price the site
-   shows. **Download Data.lua** and put it in `Interface\AddOns\Itemdex`.
-3. In game, type `/reload`. The window opens next to the auction house.
+   shows. **Download Data.lua**, save it in the Itemdex folder named exactly `Data.lua` (replacing
+   the old one), and type `/reload` in game.
+3. At the auction house the Itemdex window opens and searches by itself. Each purchase or post is
+   one click; stackable goods take a second click to confirm the final price.
 
-**Buying:** *Scan list* searches the auction house for everything on the list, live. *Buy next*
-buys the cheapest auction still under its price and inside the budget. Commodities take two
-clicks: one to get the final price, one to confirm it. If the price went up meanwhile, the addon
-skips it.
+**Buying** (*Buy* tab): the line under the list says what the next click does, e.g. "Next: buy 3 x
+Runecloth at 1g 18s each = 3g 54s". Click **Buy**, or **Skip** it. Gear is bought on that click.
+For stackable goods the game first quotes the final price and the button turns into **Confirm
+3g 54s**. The addon cancels the quote if it's over your max, more than 5% above what the scan
+showed (the game's own rule), over the budget or over your gold. A purchase counts only when the
+game confirms it.
 
-**Selling:** pick a bag; the addon searches the auction house for everything in it and decides,
-item by item. *Post next* posts the next one (24-hour auctions by default).
+**Selling** (*Sell* tab, where the window opens when nothing is left to buy): everything in your
+bags that can be auctioned, priced item by item. Trade goods, consumables and anything in the sell
+plan start ticked; gear doesn't. Each stackable item is one line, and all of it goes up in one
+post. **Post** posts the next ticked line, after checking it's still the same item in your bags.
+Auctions last 24 hours by default (2, 8 or 24).
 
 | On the auction house now | The addon |
 |---|---|
+| The file has a sell plan for it (an experiment's plan) | posts at the plan's price, or 1 copper under the cheapest when that's lower, never under the plan's floor |
 | Nobody else is selling it | posts at 150% of average |
 | Someone sells at average or cheaper (up to 10% above average counts as average) | doesn't post |
 | Everyone else is more than 10% above average | posts 1 copper under the cheapest |
@@ -210,10 +238,20 @@ The **average price** is what the item sold for on that auction house over the l
 when at least 5 sold ([estimated](#estimated-sales)): what buyers pay counts for more than what
 sellers ask. Otherwise it's the regular price, the median of its hourly market price (the average
 of the cheapest 15% listed) over the last 14 days, or the long-term average when there's no regular
-price yet. Each random suffix has its own. The addon never posts below
-what a vendor pays, and your own auctions don't count as others. Change the numbers with
-`/itemdex high 150`, `/itemdex band 10`, `/itemdex undercut 1` and `/itemdex duration 12|24|48`.
-`/itemdex reset` forgets what you bought from the current list.
+price yet. Each random suffix has its own. The addon never posts below what a vendor pays, or below
+what it paid for the item in the last 30 days (both after the auction house's cut), and your own
+auctions don't count as others.
+
+Commands: `/itemdex` opens the window; `scan` searches again; `high 150`, `band 10`, `undercut 1`
+and `duration 24` change the selling rules; `autoscan on|off`; `reset` forgets what you bought
+from the current list; `help` lists them all. The game saves the addon's record of what you
+bought only on `/reload` or logout: the **Save** button does a `/reload`.
+
+`Data.lua` (version 2) also carries the house's `cut` and an optional sell plan, `targets`: per
+item, the most to post at (`price`), optionally the least (`floor`) and a `note`. The site makes one
+from the Lab's experiment plans, through `POST /api/addon/data` with
+`targets: [{variant_id, price, floor, note}]` next to the shopping list's
+`items: [{variant_id, max, units}]` (`units` at least 1).
 
 `Data.lua` holds Blizzard API data, so the addon refuses one older than 29 days. The prices are
 for the auction house you picked on the website: use them at that house.
@@ -282,13 +320,30 @@ auction listed and bought between two snapshots is never seen. Snapshots more th
 are skipped. Sales need two snapshots an hour or more apart, so a fresh install shows "–" for its
 first hour.
 
+**Buy-outs aren't demand.** When a buyer takes over half of what's listed (20 units or more) in an
+hour and the cheapest price at least doubles, that's someone resetting the market. Those sales are
+stored but left out of sold per day and the average sale price. A fast market that sells most of its
+stock at a steady price keeps them.
+
+**How auctions end.** Each auction's first-seen snapshot is kept, so when it ends the site knows how
+long it was up. Every ended auction is added to two tables, `outcomes` and `listing_hours`:
+- whether it was bought, or ran out or was cancelled;
+- its price against the item's regular price, in levels from under 0.8× to 2× and over;
+- the hours it took, if bought;
+- per item and day in `outcomes`, and per category, day and the UTC hour it was listed in
+  `listing_hours`.
+
+The Lab's sold share, time to sell, timing and price & speed come from these. They're kept 14 days,
+and auctions that were already up when tracking began don't count toward time to sell.
+
 ## Storage
 
 One SQLite file: `data/itemdex.db`. It keeps hourly stats for 21 days, then one row per day, and
 deletes everything before it is 30 days old (see below), so price charts go back about a month.
 Beyond that there is only the long-term average: one number per item and house. It also keeps every auction of the latest snapshot per house, which the Auction House page
 browses and the next snapshot is compared with to estimate sales. Estimated sales are kept per
-item, house and snapshot, and deleted at 29 days like the rest. Tracking one ruleset's three houses is 6 requests an hour. Developers report the busiest
+item, house and snapshot, and deleted at 29 days like the rest; auction outcomes are totals per item,
+price level and day, kept 14 days. Tracking one ruleset's three houses is 6 requests an hour. Developers report the busiest
 houses at roughly 9 MB of JSON each, so expect a few tens of MB per hourly snapshot.
 
 ## Blizzard API terms
@@ -445,11 +500,13 @@ itemdex/collect.py   fetch snapshots, group auctions into variants, store stats 
 itemdex/stats.py     price math: market price, robust baseline, deviations
 itemdex/categories.py the in-game auction house's categories: order, names, what goes where
 itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
-itemdex/sales.py     estimated sales: what changed between two snapshots
+itemdex/sales.py     estimated sales: what changed between two snapshots, and how auctions ended
+itemdex/lab.py       the Lab's market statistics: best sellers, hours, sell-through by price
+itemdex/static/lab/  the Lab's documents: playbook, journal, guide (Markdown)
 itemdex/retention.py the 30-day limit from Blizzard's API terms
 itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily
 itemdex/suffixes.py  random suffix names for WoW: Forever bonus IDs (suffixes.json)
-itemdex/addon.py     the in-game addon's Data.lua (prices + shopping list) and its zip download
+itemdex/addon.py     the in-game addon's Data.lua (prices, shopping list, sell plan) and its zip download
 itemdex/addon/Itemdex/ the in-game addon (Lua): buying and selling at the auction house
 itemdex/items.py     itemdex: item details, icons, tooltips, namespace fallback, full-game crawl
 itemdex/web.py       local web server + JSON API (auction house browser, deals, history)
