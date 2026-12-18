@@ -11,7 +11,13 @@ the clicks? Then, when the list is longer than the budget or the bags allow, wha
   deposit       every listing pays a deposit, a share of the item's vendor price by how long the
                 auction runs, handed back only if it sells (DEPOSIT: Classic's rates; the addon
                 shows the real one before each post).
-  expected net  what one unit brings back: its usual price after the cut if it sells within TRIES
+  resale price  what it sells for: its average sale price over the week when enough sold, else a
+                regular price that a market or sales back. Never above the cheapest listing left
+                once the lot is bought (that one sells first: we'd post 1c under it). Gear with
+                few sales of its own resells at most at GROUP_CAP times what similar gear goes for,
+                and with too few similar items to check against, its price is unproven: one sale
+                (or a cancel that looked like one) at an asking price proves little.
+  expected net  what one unit brings back: its resale price after the cut if it sells within TRIES
                 listings, each unsold listing losing its deposit, else what a vendor pays for it.
   the margin    buy at most where the expected net beats the price by MIN_RETURN (a share: prices
                 move and estimates miss), and only lots that make MIN_GAIN or more in all (an
@@ -21,6 +27,7 @@ the clicks? Then, when the list is longer than the budget or the bags allow, wha
 from __future__ import annotations
 
 import math
+import statistics
 
 from . import addon, analyze, categories, sales, suffixes
 
@@ -36,6 +43,9 @@ DEPOSIT = {False: {2: 0.05, 8: 0.20, 24: 0.60}, True: {2: 0.75, 8: 1.50, 24: 3.0
 ITEM_WEIGHT = 4       # how many ended auctions of its group an item's own are weighed against...
 GROUP_WEIGHT = 10     # ...and a group's against its category's, and a category's against the house's
 LEVEL_BRACKET = 10    # gear's required levels pooled together: 10-19, 20-29...
+WEEK_SHARE = 0.25     # buy no more than a quarter of what sells in a week: we're one seller among many
+GROUP_CAP = 1.5       # gear with under sales.MIN_SALES sales a week resells at most at 1.5x similar gear's median...
+GROUP_MIN = 3         # ...when at least 3 similar items (itself included) have a price; fewer: its price is unproven
 LIMIT = 300           # most lots one plan lists
 
 
@@ -150,9 +160,9 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
     cut and the deposits are the selling house's; the listings and their prices the buying house's.
     Every item listed under its resale price after the cut is worth a look, and gets a verdict. A
     lot that passes has `max` (the most to pay for a unit and still clear the margin), the units
-    listed at or under it (no more than sell in a week where it's sold), what they cost and the
-    expected profit. Then the buying order: the best expected profit for the budget and the bag
-    space each lot takes (0 = no limit), and how many units of each fit."""
+    listed at or under it (no more than a quarter of what sells in a week where it's sold), what
+    they cost and the expected profit. Then the buying order: the best expected profit for the
+    budget and the bag space each lot takes (0 = no limit), and which lots fit, whole."""
     buy_house = _house(conn, source_id)
     sell_house = _house(conn, sell_source) if sell_source not in (None, source_id) else buy_house
     if sell_house["id"] != buy_house["id"]:
@@ -164,54 +174,87 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
     cut = analyze.ah_cut(sell_house["faction"])
     rate = deposit_rate(hours, sell_house["faction"] == "blackwater")
     budget, slots = max(0, int(budget or 0)), max(0, int(slots or 0))
-    rows = conn.execute("""
-        SELECT c.variant_id, c.item_id, c.min_price, c.normal, c.sale_price, c.sold7, c.sold_day, c.proven,
-               c.quantity, v.bonus_key, i.name, i.icon, i.quality, i.class_id, i.class_name, i.subclass_name,
-               i.inventory_type, i.required_level, i.sell_price, i.stackable, i.max_count
-        FROM current c JOIN variants v ON v.id = c.variant_id LEFT JOIN items i ON i.id = c.item_id
-        WHERE c.source_id = ? AND v.pet_species = 0 AND i.name IS NOT NULL""", (source_id,)).fetchall()
-    if sell_house["id"] == buy_house["id"]:
-        market = {r["variant_id"]: r for r in rows}
-    else:  # where it's resold: that house's prices and sales
-        market = {r["variant_id"]: r for r in conn.execute(
-            "SELECT variant_id, min_price, normal, sale_price, sold7, sold_day, proven, quantity FROM current "
-            "WHERE source_id = ?", (sell_house["id"],))}
+    same = sell_house["id"] == buy_house["id"]
+    columns = """c.variant_id, c.item_id, c.min_price, c.normal, c.sale_price, c.sold7, c.sold_day, c.proven,
+               c.quantity, v.bonus_key, i.name, i.icon, i.quality, i.class_id, i.class_name, i.subclass_id,
+               i.subclass_name, i.inventory_type, i.required_level, i.sell_price, i.stackable, i.max_count"""
+    query = (f"SELECT {columns} FROM current c JOIN variants v ON v.id = c.variant_id LEFT JOIN items i ON i.id = c.item_id "
+             "WHERE c.source_id = ? AND v.pet_species = 0 AND i.name IS NOT NULL")
+    rows = conn.execute(query, (source_id,)).fetchall()
+    # where it's resold: that house's prices and sales
+    market = {r["variant_id"]: r for r in (rows if same else conn.execute(query, (sell_house["id"],)))}
+
+    def key_of(m):
+        return demand_key(m["item_id"], m["class_id"], m["subclass_id"], m["inventory_type"], m["required_level"],
+                          m["bonus_key"], m["quality"])
+
+    # what similar gear resells for there: each group's median price and how many have one
+    priced: dict = {}
+    for m in market.values():
+        key = key_of(m)
+        price, _ = resale(m["normal"], m["sale_price"], m["sold7"], m["proven"])
+        if price and key[0] != "item":
+            priced.setdefault(key, []).append(price)
+    medians = {key: (statistics.median(p), len(p)) for key, p in priced.items()}
     looks: list = []  # listed under the resale price after the cut: worth a look
     for r in rows:
         there = market.get(r["variant_id"])
-        price, basis = resale(there["normal"], there["sale_price"], there["sold7"], there["proven"]) if there \
+        usual, basis = resale(there["normal"], there["sale_price"], there["sold7"], there["proven"]) if there \
             else (None, None)
-        if price and r["min_price"] <= price * (1 - cut) / (1 + MIN_RETURN):
-            looks.append((r, there, price, basis))
+        if usual and r["min_price"] <= usual * (1 - cut) / (1 + MIN_RETURN):
+            looks.append((r, there, usual, basis))
     chances = sell_chances(conn, sell_house["id"], [r["variant_id"] for r, *_ in looks])
     out = []
-    for r, there, price, basis in looks:
+    for r, there, usual, basis in looks:
         vid = r["variant_id"]
         demand = chances.get(vid) or {"p": 0.0, "basis": None, "ended": 0, "sold": 0, "group_ended": 0,
                                       "group_sold": 0, "kind": "item"}
         gear = demand["kind"] in ("suffix", "kind")
+        capped = None
+        unproven = False
+        if basis == "regular" and gear:  # few sales of its own: check its price against similar gear's
+            median, n = medians.get(key_of(r), (None, 0))
+            if n < GROUP_MIN:
+                unproven = True
+            elif usual > GROUP_CAP * median:
+                usual, capped = int(GROUP_CAP * median), "similar"
         vendor = r["sell_price"] or 0
         deposit = vendor * rate
-        net = expected_net(price, cut, demand["p"], deposit, vendor)
-        most = math.floor(net / (1 + MIN_RETURN))
-        week = round((there["sold_day"] or 0) * sales.WINDOW_DAYS)
         stackable = bool(r["stackable"])
-        cap = max(1, week) if stackable else 1  # gear: one at a time, sold before the next
-        units = cost = 0
-        levels = []
-        if most >= r["min_price"]:
-            for level_price, qty in conn.execute(
-                    "SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? AND price <= ? ORDER BY price",
-                    (source_id, vid, most)):
-                take = min(qty, cap - units)
-                if take <= 0:
-                    break
-                levels.append((level_price, take))
-                units += take
-                cost += level_price * take
+        week = (there["sold_day"] or 0) * sales.WINDOW_DAYS
+        cap = max(1, round(week * WEEK_SHARE)) if stackable else 1  # gear: one at a time, sold before the next
+        ladder = conn.execute("SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? ORDER BY price",
+                              (source_id, vid)).fetchall()
+
+        def buy_up_to(most):
+            """(units, cost, the cheapest listing left on the buying house): the cheapest first, up to cap"""
+            units = cost = 0
+            for level_price, qty in ladder:
+                if level_price > most or units >= cap:
+                    return units, cost, level_price
+                n = min(qty, cap - units)
+                units, cost = units + n, cost + level_price * n
+                if n < qty:
+                    return units, cost, level_price
+            return units, cost, None
+
+        # The resale price can't beat the cheapest listing left once the lot is bought: that one sells
+        # first. A lower price lowers the max, which can leave a cheaper listing: until it settles.
+        price, rival = usual, None
+        for _ in range(8):
+            net = expected_net(price, cut, demand["p"], deposit, vendor)
+            most = math.floor(net / (1 + MIN_RETURN))
+            units, cost, left = buy_up_to(most)
+            rival = left if same else there["min_price"]
+            lower = min(usual, rival - 1) if rival else usual
+            if lower >= price:
+                break
+            price, capped = lower, "rival"
         profit = round(net * units - cost)
         if demand["p"] < MIN_SELL:
             verdict = "doesn't sell"
+        elif unproven:
+            verdict = "unproven price"
         elif units == 0:
             verdict = "margin too thin"
         elif profit < MIN_GAIN:
@@ -220,13 +263,16 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
             verdict = "buy"
         stack = max(1, r["max_count"] or 1) if stackable else 1
         out.append({
-            "_net": net, "stack": stack,
+            "stack": stack,
             "variant_id": vid, "item_id": r["item_id"],
             "name": analyze.display_name(r["name"], r["item_id"], bonus_key=r["bonus_key"]),
             "icon": r["icon"], "quality": r["quality"], "class_id": categories.ah_class(r["class_id"]),
             "class_name": r["class_name"], "subclass_name": r["subclass_name"],
             "required_level": r["required_level"], "price": r["min_price"], "listed": r["quantity"],
-            "resale": price, "resale_basis": basis, "sold_day": there["sold_day"], "sold7": there["sold7"],
+            # the resale price used, and why it's lower than the usual one if it is: the cheapest listing
+            # left ("rival", at `rival`) or similar gear's prices ("similar")
+            "resale": price, "resale_basis": basis, "capped": capped, "rival": rival,
+            "sold_day": there["sold_day"], "sold7": there["sold7"],
             "there_low": there["min_price"], "there_listed": there["quantity"],  # on the selling house now
             "chance": demand["p"], "chance_basis": demand["basis"], "ended": demand["ended"], "sold": demand["sold"],
             "group_ended": demand["group_ended"], "group_sold": demand["group_sold"],
@@ -242,12 +288,12 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
             "units": units, "cost": cost, "profit": profit,
             "return": round(profit / cost, 3) if cost else None,
             "slots": math.ceil(units / stack) if units else 0, "verdict": verdict,
-            "levels": levels,
         })
     _order(out, budget, slots)
     return {"source": source_id, "sell_source": sell_house["id"], "sell_name": sell_house["name"],
             "cut": cut, "hours": hours, "deposit_rate": rate, "budget": budget, "slots": slots,
-            "rules": {"min_sell": MIN_SELL, "min_return": MIN_RETURN, "min_gain": MIN_GAIN, "tries": TRIES},
+            "rules": {"min_sell": MIN_SELL, "min_return": MIN_RETURN, "min_gain": MIN_GAIN, "tries": TRIES,
+                      "week_share": WEEK_SHARE, "group_cap": GROUP_CAP, "group_min": GROUP_MIN},
             "rows": out[:limit], "total": len(out)}
 
 
@@ -333,29 +379,18 @@ def suffix_demand(conn, source_id: int) -> dict:
 def _order(rows: list, budget: int, slots: int) -> None:
     """Sort the lots that pass by expected profit for what they use up (their share of the budget
     plus their share of the bag space; with neither limit, by profit alone), then hand out the
-    budget and the bags in that order: `take` units of each lot, cheapest first, and `gain`, what
-    those are expected to make. A lot that doesn't fit whole gets what's left. Lots that don't pass
-    follow, the cheapest against their usual price first."""
+    budget and the bags in that order, whole lots only: `take` units of each and `gain`, what they
+    should make. Part of a cheap lot isn't worth buying: what's left of it stays under the resale
+    price and sells first. Lots that don't pass follow, the cheapest against their resale price first."""
     for r in rows:
         used = (r["cost"] / budget if budget else 0) + (r["slots"] / slots if slots else 0)
         r["score"] = round(r["profit"] / used) if r["verdict"] == "buy" and used else r["profit"]
-    rows.sort(key=lambda r: (0, -r["score"]) if r["verdict"] == "buy" else (1, r["price"] / r["resale"]))
+    rows.sort(key=lambda r: (0, -r["score"]) if r["verdict"] == "buy" else (1, r["price"] / max(1, r["resale"])))
     money = budget or math.inf
     room = slots or math.inf
     for r in rows:
-        take = spend = 0
-        if r["verdict"] == "buy":
-            fits = math.inf if math.isinf(room) else int(room) * r["stack"]  # units the bags left hold
-            for price, qty in r["levels"]:
-                n = min(qty, fits - take)
-                if not math.isinf(money):
-                    n = min(n, int((money - spend) // price))
-                if n <= 0:
-                    break
-                take, spend = take + int(n), spend + int(n) * price
-            money -= spend
-            room -= math.ceil(take / r["stack"])
-        r["take"], r["spend"] = take, spend
-        r["gain"] = round(r["_net"] * take - spend)
-    for r in rows:
-        del r["levels"], r["_net"]
+        fits = r["verdict"] == "buy" and r["cost"] <= money and r["slots"] <= room
+        if fits:
+            money -= r["cost"]
+            room -= r["slots"]
+        r["take"], r["spend"], r["gain"] = (r["units"], r["cost"], r["profit"]) if fits else (0, 0, 0)

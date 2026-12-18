@@ -321,17 +321,25 @@ least 5 sold, else a regular price backed by a market or by sales) and gives eac
   stats, slot, armor or weapon type and 10-level bracket; other gear, which is just the item, by
   slot, type, quality and bracket (blue leather chests at 40–49); anything else stands alone. The
   group is pulled toward the category, and the category toward the house.
-- **margin too thin:** the expected net per unit, resold at its usual price after the cut if one of
-  three listings sells, minus the deposits of the listings that don't, plus a vendor's price if
-  none does, beats no listing by 15%. That's what sets each lot's **max price**.
+- **unproven price:** gear with fewer than 5 sales in the week whose price can't be checked: fewer
+  than 3 similar items (its group, as above) have a price. One "sale" at an asking price, or a
+  cancel that looked like one, proves little. With 3 or more, its price is capped at 1.5× their
+  median.
+- **margin too thin:** the expected net per unit, resold after the cut if one of three listings
+  sells, minus the deposits of the listings that don't, plus a vendor's price if none does, beats
+  no listing by 15%. That's what sets each lot's **max price**. The resale price is never above
+  the cheapest listing left once the lot is bought (that one sells first: you'd post 1c under
+  it), so buying part of a cheap pile and leaving the rest earns nothing.
 - **too small:** the lot's expected profit is under 10 silver.
-- **buy:** none of these. Units: what's listed at or under the max, no more than a week's sales;
-  gear one at a time.
+- **buy:** none of these. Units: what's listed at or under the max, no more than a quarter of a
+  week's sales (one seller among many); gear one at a time.
 
 Deposits use Classic's rates (`buying.DEPOSIT`: 5/20/60% of the vendor price for 2/8/24 hours,
 75/150/300% at Blackwater); the addon shows the real deposit before each post. The lots that pass
 come in buying order, by expected profit for their share of the budget plus their share of the
-bag space, with `take`, the units that fit both in that order (**Tick the best** ticks those).
+bag space, with `take`, the units of the lots that fit both in that order, whole lots only
+(**Tick the best** ticks those). Each row says why its resale price is lower than usual, if it
+is: `capped` is `"rival"` (the listing at `rival` sells first) or `"similar"`.
 
 ## How deals are found
 

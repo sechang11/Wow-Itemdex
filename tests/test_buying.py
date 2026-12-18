@@ -14,6 +14,7 @@ from itemdex import buying, db, items, web  # noqa: E402
 from itemdex.config import Settings  # noqa: E402
 
 TUNIC, ROBE, CAPE, SILK, LINEN, BLADE, SABRE = 60, 61, 62, 4306, 2589, 70, 71
+JERKIN, HUNTER, EDGE, ORE = 63, 64, 72, 2772
 EAGLE, TIGER = 12718, 12727  # random suffixes: "of the Eagle", "of the Tiger"
 T = 1_800_000_000
 
@@ -22,7 +23,9 @@ class BuyingTests(unittest.TestCase):
     """PvP Alliance (5% cut). Leather chests of the Eagle at levels 10-19 sold 12 of 20 fairly priced
     auctions; of the Tiger, 1 of 20; Silk Cloth 40 of 50. Listed now: a Gypsy Tunic of the Eagle and
     one of the Tiger at 1g against a 2g regular price, a Silk ladder from 1c under its 1.9s average,
-    a cloak of the Eagle a little under its price, and a few cheap Linen Cloth."""
+    a cloak of the Eagle a little under its price, a few cheap Linen Cloth, a blue sword at half
+    its price, a Hunting Tunic of the Eagle whose 9g "regular price" is one sale, and more cheap
+    Iron Ore than a quarter of a week's sales."""
 
     @classmethod
     def setUpClass(cls):
@@ -34,6 +37,13 @@ class BuyingTests(unittest.TestCase):
         items.save_items(conn, [
             {"id": TUNIC, "name": "Gypsy Tunic", "required_level": 15, **chest},
             {"id": ROBE, "name": "Scouting Robe", "required_level": 17, **chest},
+            {"id": JERKIN, "name": "Bandit Jerkin", "required_level": 14, **chest},
+            {"id": HUNTER, "name": "Hunting Tunic", "required_level": 16, **chest},
+            {"id": ORE, "name": "Iron Ore", "class_id": 7, "class_name": "Trade Goods", "subclass_id": 7,
+             "sell_price": 25, "stackable": 1, "max_count": 20},
+            {"id": EDGE, "name": "Edge of Dawn", "class_id": 2, "class_name": "Weapon", "subclass_id": 7,
+             "subclass_name": "Sword", "inventory_type": "WEAPON", "quality": "RARE", "required_level": 42,
+             "sell_price": 2_000, "stackable": 0, "max_count": 1},
             {"id": CAPE, "name": "Sage's Cloak", "required_level": 30, **dict(chest, subclass_id=1, subclass_name="Cloth",
                                                                               inventory_type="CLOAK", sell_price=900)},
             {"id": SILK, "name": "Silk Cloth", "class_id": 7, "class_name": "Trade Goods", "subclass_id": 5,
@@ -56,11 +66,13 @@ class BuyingTests(unittest.TestCase):
                                           faction="blackwater")["id"]
         v = db.variant_ids(conn, [(TUNIC, str(EAGLE), 0), (TUNIC, str(TIGER), 0), (ROBE, str(EAGLE), 0),
                                   (ROBE, str(TIGER), 0), (CAPE, str(EAGLE), 0), (SILK, "", 0), (LINEN, "", 0),
-                                  (BLADE, "", 0), (SABRE, "", 0)])
+                                  (BLADE, "", 0), (SABRE, "", 0), (JERKIN, str(EAGLE), 0), (HUNTER, str(EAGLE), 0),
+                                  (EDGE, "", 0), (ORE, "", 0)])
         cls.v = {"tunic eagle": v[(TUNIC, str(EAGLE), 0)], "tunic tiger": v[(TUNIC, str(TIGER), 0)],
                  "robe eagle": v[(ROBE, str(EAGLE), 0)], "robe tiger": v[(ROBE, str(TIGER), 0)],
                  "cape": v[(CAPE, str(EAGLE), 0)], "silk": v[(SILK, "", 0)], "linen": v[(LINEN, "", 0)],
-                 "blade": v[(BLADE, "", 0)], "sabre": v[(SABRE, "", 0)]}
+                 "blade": v[(BLADE, "", 0)], "sabre": v[(SABRE, "", 0)], "jerkin": v[(JERKIN, str(EAGLE), 0)],
+                 "hunter": v[(HUNTER, str(EAGLE), 0)], "edge": v[(EDGE, "", 0)], "ore": v[(ORE, "", 0)]}
         day = T // 86400 * 86400
         with conn:
             conn.executemany("INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
@@ -80,10 +92,17 @@ class BuyingTests(unittest.TestCase):
                 (cls.source, cls.v["tunic tiger"], TUNIC, T, 10_000, 10_000, 1, 1, 20_000, 0.1, 0, 0, None, 1),
                 (cls.source, cls.v["robe eagle"], ROBE, T, 21_000, 21_000, 2, 2, 20_000, 0.1, 3, 0.43, 19_000, 1),
                 (cls.source, cls.v["cape"], CAPE, T, 15_500, 15_500, 1, 1, 20_000, 0.1, 0, 0, None, 1),
-                (cls.source, cls.v["silk"], SILK, T, 100, 150, 400, 40, 200, 0.1, 70, 10, 190, 1),
+                (cls.source, cls.v["silk"], SILK, T, 100, 150, 400, 40, 200, 0.1, 280, 40, 190, 1),
                 (cls.source, cls.v["linen"], LINEN, T, 50, 90, 5, 1, 100, 0.1, 40, 6, 100, 1),
                 (cls.source, cls.v["robe tiger"], ROBE, T, 5_000, 5_000, 1, 1, None, None, 0, 0, None, 0),  # no price
                 (cls.source, cls.v["blade"], BLADE, T, 30_000, 30_000, 1, 1, 60_000, 0.1, 0, 0, None, 1),
+                (cls.source, cls.v["sabre"], SABRE, T, 58_000, 58_000, 1, 1, 55_000, 0.1, 0, 0, None, 1),
+                (cls.source, cls.v["edge"], EDGE, T, 65_000, 65_000, 1, 1, 65_000, 0.1, 0, 0, None, 1),
+                # Eagle chests go for about 2g; the Hunting Tunic's 9g "regular price" rests on one sale
+                (cls.source, cls.v["jerkin"], JERKIN, T, 21_000, 21_000, 1, 1, 21_000, 0.1, 0, 0, None, 1),
+                (cls.source, cls.v["hunter"], HUNTER, T, 15_000, 15_000, 1, 1, 90_000, 0.1, 1, 0.14, 90_000, 1),
+                # 80 Iron Ore under 1.5s against a 2s price, but only 28 sell a week: a quarter is 7
+                (cls.source, cls.v["ore"], ORE, T, 100, 120, 80, 8, 200, 0.1, 28, 4, 200, 1),
                 # on Blackwater, Silk goes for 3.8s; on Horde, 9s (Alliance can't sell there)
                 (cls.blackwater, cls.v["silk"], SILK, T, 350, 360, 50, 5, 400, 0.1, 28, 4, 380, 1),
                 (cls.horde, cls.v["silk"], SILK, T, 900, 900, 50, 5, 900, 0.1, 70, 10, 900, 1),
@@ -95,6 +114,8 @@ class BuyingTests(unittest.TestCase):
                 (cls.source, cls.v["silk"], 100, 30, 3), (cls.source, cls.v["silk"], 120, 40, 2),
                 (cls.source, cls.v["silk"], 170, 100, 5),
                 (cls.source, cls.v["linen"], 50, 5, 1),
+                (cls.source, cls.v["hunter"], 15_000, 1, 1),
+                (cls.source, cls.v["ore"], 100, 30, 3), (cls.source, cls.v["ore"], 150, 50, 5),
             ])
 
     @classmethod
@@ -149,16 +170,25 @@ class BuyingTests(unittest.TestCase):
                          ("buy", 300, round(net), int(net // 1.15)))
         self.assertEqual((tunic["units"], tunic["cost"], tunic["profit"], tunic["slots"]), (1, 10_000, round(net - 10_000), 1))
         self.assertEqual((tunic["suffix"], tunic["bracket"], tunic["resale_basis"]), ("of the Eagle", [10, 19], "regular"))
+        self.assertEqual((tunic["capped"], tunic["rival"]), (None, None))  # its 2g is in line with similar chests
         # just as cheap, but the Tiger ones hardly ever sell: left out
         self.assertEqual(rows["Gypsy Tunic of the Tiger"]["verdict"], "doesn't sell")
-        # 15.5s against 2g: after deposits and the odds the most to pay is under it
-        cape = rows["Sage's Cloak of the Eagle"]
-        self.assertEqual((cape["verdict"], cape["units"]), ("margin too thin", 0))
-        self.assertLess(cape["max"], 15_500)
-        # Silk: resold at its 1.9s average; buys what's under the max, no more than a week's sales (70)
+        # a cloth cloak of the Eagle: few sales and nothing similar priced to check its 2g against
+        self.assertEqual(rows["Sage's Cloak of the Eagle"]["verdict"], "unproven price")
+        # the Hunting Tunic's 9g rests on one sale: no more than 1.5x the similar chests' 2.05g median
+        hunter = rows["Hunting Tunic of the Eagle"]
+        self.assertEqual((hunter["capped"], hunter["resale"], hunter["verdict"]), ("similar", 30_750, "buy"))
+        # Silk: its 1.9s average, but once the 70 under the max are bought, 1.7s ones are left: 1c under
+        # them. It takes all 70: a quarter of the 280 sold a week
         silk = rows["Silk Cloth"]
-        self.assertEqual((silk["verdict"], silk["resale_basis"], silk["units"], silk["cost"], silk["slots"]),
-                         ("buy", "sales", 70, 30 * 100 + 40 * 120, 4))
+        self.assertEqual((silk["verdict"], silk["resale_basis"], silk["resale"], silk["capped"], silk["rival"]),
+                         ("buy", "sales", 169, "rival", 170))
+        self.assertEqual((silk["units"], silk["cost"], silk["slots"]), (70, 30 * 100 + 40 * 120, 4))
+        # Iron Ore: 30 at 1s under a 2s price, but a quarter of a week's sales is 7, and the 23 left at
+        # 1s would sell first: posting under them earns nothing
+        ore = rows["Iron Ore"]
+        self.assertEqual((ore["verdict"], ore["units"], ore["capped"], ore["rival"], ore["resale"]),
+                         ("margin too thin", 0, "rival", 100, 99))
         # 5 Linen at 50c: margin enough, profit too small for the clicks
         self.assertEqual(rows["Linen Cloth"]["verdict"], "too small")
         # no regular price backed by sales or a market: not even a look
@@ -169,21 +199,24 @@ class BuyingTests(unittest.TestCase):
     def test_buying_order_fits_the_budget_and_the_bags(self):
         plan = buying.plan(self.conn, self.source)
         buy = [r for r in plan["rows"] if r["verdict"] == "buy"]
-        self.assertEqual([r["name"] for r in buy], ["Blade of Hanna", "Gypsy Tunic of the Eagle", "Silk Cloth"])  # by profit
-        self.assertEqual([r["take"] for r in buy], [1, 1, 70])
+        self.assertEqual([r["name"] for r in buy],  # by profit
+                         ["Blade of Hanna", "Hunting Tunic of the Eagle", "Gypsy Tunic of the Eagle", "Silk Cloth"])
+        self.assertEqual([r["take"] for r in buy], [1, 1, 1, 70])
+        self.assertEqual([(r["gain"], r["spend"]) for r in buy], [(r["profit"], r["cost"]) for r in buy])
         self.assertEqual(plan["rows"][-1]["verdict"] != "buy", True)
-        # 50s: the blade (3g) and the tunic (1g) don't fit, so Silk: 30 at 1c and 16 at 1.2c
+        # 80s: only the Silk (78s) fits. Whole lots only: half the Silk would leave the rest under our price
+        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, budget=8_000)["rows"]}
+        self.assertEqual([rows[n]["take"] for n in ("Blade of Hanna", "Hunting Tunic of the Eagle", "Gypsy Tunic of the Eagle",
+                                                    "Silk Cloth")], [0, 0, 0, 70])
         rows = {r["name"]: r for r in buying.plan(self.conn, self.source, budget=5_000)["rows"]}
-        self.assertEqual((rows["Blade of Hanna"]["take"], rows["Gypsy Tunic of the Eagle"]["take"],
-                          rows["Silk Cloth"]["take"], rows["Silk Cloth"]["spend"]), (0, 0, 46, 30 * 100 + 16 * 120))
-        # two bag slots: the gear first (a slot each for far more than a stack of Silk makes)
+        self.assertEqual(rows["Silk Cloth"]["take"], 0)
+        # two bag slots: the gear with the most profit for a slot first, then nothing else fits
         rows = {r["name"]: r for r in buying.plan(self.conn, self.source, slots=2)["rows"]}
-        self.assertEqual((rows["Blade of Hanna"]["take"], rows["Gypsy Tunic of the Eagle"]["take"], rows["Silk Cloth"]["take"]),
-                         (1, 1, 0))
-        # three: one stack of Silk too
-        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, slots=3)["rows"]}
-        self.assertEqual(rows["Silk Cloth"]["take"], 20)
-        self.assertAlmostEqual(rows["Silk Cloth"]["gain"], rows["Silk Cloth"]["net"] * 20 - 20 * 100, delta=10)
+        self.assertEqual([rows[n]["take"] for n in ("Blade of Hanna", "Hunting Tunic of the Eagle", "Gypsy Tunic of the Eagle",
+                                                    "Silk Cloth")], [1, 1, 0, 0])
+        # seven: everything, the Silk in four stacks
+        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, slots=7)["rows"]}
+        self.assertEqual(rows["Silk Cloth"]["take"], 70)
         # shorter auctions risk smaller deposits
         self.assertGreater(self.rows(hours=8)["Gypsy Tunic of the Eagle"]["net"], self.rows()["Gypsy Tunic of the Eagle"]["net"])
 
@@ -197,15 +230,18 @@ class BuyingTests(unittest.TestCase):
         self.assertEqual((blade["kind"], blade["gear"], blade["suffix"], blade["bracket"], blade["chance_basis"]),
                          ("kind", True, None, [40, 49], "similar"))
         self.assertEqual((blade["group_ended"], blade["group_sold"]), (20, 15))
-        self.assertEqual(blade["verdict"], "buy")  # 3g against a 6g regular price, and its kind sells
+        # 3g against a 6g regular price, in line with the other blue swords' (5.5g to 6.5g), and its kind sells
+        self.assertEqual((blade["verdict"], blade["capped"]), ("buy", None))
 
     def test_blackwater_is_for_arbitrage_and_the_factions_stay_apart(self):
         # Silk bought on Alliance, resold on Blackwater: Blackwater's price, sales, cut and deposits
         plan = buying.plan(self.conn, self.source, sell_source=self.blackwater, hours=2)
         self.assertEqual((plan["sell_name"], plan["cut"], plan["deposit_rate"]), ("PvP · Blackwater", 0.15, 0.75))
         silk = next(r for r in plan["rows"] if r["name"] == "Silk Cloth")
-        self.assertEqual((silk["resale"], silk["resale_basis"], silk["there_low"], silk["deposit"]), (380, "sales", 350, 112))
-        self.assertEqual(silk["units"], 28)  # no more than Blackwater sells in a week
+        # its 3.8s average there, but 3.5s ones are listed there now: 1c under them
+        self.assertEqual((silk["resale"], silk["capped"], silk["resale_basis"], silk["there_low"], silk["deposit"]),
+                         (349, "rival", "sales", 350, 112))
+        self.assertEqual(silk["units"], 7)  # a quarter of the 28 Blackwater sells in a week
         # Blackwater's own sell chance: 6 of 10 there, pulled toward its (only) category's, not Alliance's 40 of 50
         self.assertLess(silk["chance"], 0.65)
         # a 24-hour auction at Blackwater risks 3 times the vendor price: 4.5s a try on 1.5s Silk
@@ -228,7 +264,7 @@ class BuyingTests(unittest.TestCase):
         rows = {r["suffix"]: r for r in grid["rows"]}
         eagle = rows["of the Eagle"]
         self.assertEqual((eagle["cells"]["leather"]["ended"], eagle["cells"]["leather"]["sold"],
-                          eagle["cells"]["leather"]["share"], eagle["cells"]["leather"]["items"]), (20, 12, 0.6, 2))
+                          eagle["cells"]["leather"]["share"], eagle["cells"]["leather"]["items"]), (20, 12, 0.6, 4))
         self.assertEqual(eagle["cells"]["cloak"]["ended"], 0)  # listed, nothing ended yet
         self.assertIsNone(eagle["cells"]["cloak"]["share"])
         self.assertEqual(rows["of the Tiger"]["cells"]["leather"]["share"], 0.05)
@@ -236,7 +272,7 @@ class BuyingTests(unittest.TestCase):
         # gear without a suffix comes after the suffixes, by quality
         self.assertEqual([(r["suffix"], r["group"]) for r in grid["rows"]][-1], ("Rare (blue)", "quality"))
         self.assertEqual((rows["Rare (blue)"]["cells"]["one-hand"]["ended"], rows["Rare (blue)"]["cells"]["one-hand"]["items"]),
-                         (20, 2))
+                         (20, 3))
         self.assertEqual(buying.gear_kind(2, 1, "TWOHWEAPON"), "two-hand")
         self.assertEqual(buying.gear_kind(2, 19, "RANGEDRIGHT"), "ranged")
         self.assertEqual(buying.gear_kind(4, 0, "FINGER"), "jewelry")

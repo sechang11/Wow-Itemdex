@@ -1074,7 +1074,8 @@ async function loadShop() {
 const budgetCopper = () => Number(toCopper($('#shop-form').budget.value) || 0);
 
 // The lots shown, in buying order (the server's: most profit for the budget and bags they take),
-// each ticked one with how many units fit what's left of the budget and the bags.
+// each ticked one bought whole if it fits what's left of the budget and the bags. Never part of a
+// lot: the cheap units left behind would sell before yours.
 function shopPlan() {
   const form = $('#shop-form');
   const q = form.q.value.trim().toLowerCase();
@@ -1085,12 +1086,11 @@ function shopPlan() {
   for (const r of rows) {
     r.buy = 0;
     r.pay = 0;
-    if (!shop.picked.has(r.variant_id) || r.verdict !== 'buy') continue;
-    const each = r.cost / r.units;  // the addon buys the cheapest first; this is their average
-    r.buy = Math.max(0, Math.min(r.units, Math.floor(money / each), room === Infinity ? Infinity : room * r.stack));
-    r.pay = Math.round(r.buy * each);
-    money -= r.pay;
-    room -= Math.ceil(r.buy / r.stack);
+    if (!shop.picked.has(r.variant_id) || r.verdict !== 'buy' || r.cost > money || r.slots > room) continue;
+    r.buy = r.units;
+    r.pay = r.cost;
+    money -= r.cost;
+    room -= r.slots;
   }
   return rows;
 }
@@ -1098,8 +1098,9 @@ function shopPlan() {
 // Why a lot doesn't make the list, in words.
 const VERDICTS = {
   "doesn't sell": 'Sells too rarely: a fairly priced one is bought less often than the rule asks, however cheap it is.',
-  'margin too thin': "After the cut, the deposits and the chance it doesn't sell, nothing is listed cheap enough to clear the margin.",
+  'margin too thin': "After the cut, the deposits, the chance it doesn't sell and the cheaper listings you'd have to undercut, nothing is listed cheap enough to clear the margin.",
   'too small': 'Clears the margin, but the whole lot makes too little for the clicks it takes.',
+  'unproven price': 'Fewer than 5 sales this week, and too few similar items to check its price against: it may be an asking price nobody pays.',
 };
 
 // What a lot's sell chance rests on, in words: its own auctions, or similar ones (gear with a random
@@ -1121,13 +1122,15 @@ const shopColumns = () => [
   ['Item', 'The item, and for gear with a random suffix, the similar gear its sell chance leans on', false],
   ['Max price', 'The most the addon pays for one: above it, the expected profit falls under the margin. It buys '
     + 'the cheapest first and leaves anything above this alone.', true],
-  ['Units', "Ticked: how many the addon buys, as your budget and bags allow. Otherwise: how many are listed at or "
-    + 'under the max price, no more than sold here in a week (more would sit unsold). Gear: one at a time.', true],
+  ['Units', "How many to buy: what's listed at or under the max price, no more than a quarter of what sells here "
+    + "in a week (you're one seller among many). Gear: one at a time. A lot is bought whole or not at all: cheap "
+    + 'units left behind would sell before yours.', true],
   ['Cost', 'What those units cost together, at the prices listed now.', true],
   ['Sells', "How often a fairly priced one (0.9 to 1.1× its regular price) was bought, of those whose auctions "
     + "ended over the last two weeks. With little history of its own, similar items' count too.", true],
-  ['Resells at', 'What it sells for: the average sale price over the last week when enough sold, else its regular '
-    + 'price. ' + SALE_HELP, true],
+  ['Resells at', 'What you can sell it for: the average sale price over the last week when enough sold, else its '
+    + 'regular price. Never above the cheapest listing left once you buy (that one sells first), and for gear with '
+    + 'few sales of its own, never over 1.5× what similar gear goes for. ' + SALE_HELP, true],
   ['Exp. profit', "What the lot should make: resold at that price after the auction house's cut, minus the "
     + "deposits of listings that don't sell, with a vendor's price for what never sells. Under it: the return on "
     + 'its cost.', true],
@@ -1170,8 +1173,11 @@ function drawShop() {
           : r.buy < r.units ? `<span title="As many as your budget and bags allow">${fmtInt(r.buy)} of ${fmtInt(r.units)}</span>` : fmtInt(r.buy);
     const what = r.gear ? [r.slot, r.subclass_name, `level ${r.required_level}`] : [r.subclass_name || r.class_name];
     const sells = `<span title="${esc(chanceText(r))}">${Math.round(r.chance * 100)}%</span><div class="sub">${r.chance_basis === 'item' ? 'its own' : r.chance_basis === 'similar' ? 'similar' : 'category'}</div>`;
-    const resale = `${money(r.resale)}<div class="sub">${r.resale_basis === 'sales' ? `avg sale · ${soldText(r.sold_day || 0)}/day` : 'regular price'}</div>`
-      + (away ? `<div class="sub" title="The cheapest listing on ${esc(shop.plan.sell_name)} now">there now ${money(r.there_low)}</div>` : '');
+    const why = r.capped === 'rival' ? `<span title="Its usual price is higher, but a listing at ${esc(moneyText(r.rival, false))} would sell first: you'd post 1c under it">under ${money(r.rival)} listed</span>`
+      : r.capped === 'similar' ? '<span title="Few sales of its own: never more than 1.5× what similar gear goes for">capped by similar gear</span>'
+        : r.resale_basis === 'sales' ? `avg sale · ${soldText(r.sold_day || 0)}/day` : 'regular price';
+    const resale = `${money(r.resale)}<div class="sub">${why}</div>`
+      + (away && r.capped !== 'rival' ? `<div class="sub" title="The cheapest listing on ${esc(shop.plan.sell_name)} now">there now ${money(r.there_low)}</div>` : '');
     const gain = ok ? `${money(r.profit)}<div class="sub">+${Math.round((r.return || 0) * 100)}%</div>`
       : `<span class="pill" title="${esc(VERDICTS[r.verdict] || '')}">${esc(r.verdict)}</span>`;
     return `<tr class="${ok ? (picked ? (r.buy ? '' : 'over') : 'off') : 'fail'}">

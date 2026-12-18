@@ -49,6 +49,16 @@ One hour, and "sold" meant gone early, cancels included. The direction is clear 
 
 **A wait between posts.** You hit "posting too quickly" in game. The addon now waits 2 seconds after each post (the button counts down). If the auction house refuses a post anyway, nothing goes up and the wait doubles for the rest of the visit. It never posts on its own: you still click.
 
+**Live at 18:53, and the first live buy list was too rosy.** The rule went live with addon 2.5 and the step-by-step Addon page. Checking its first Alliance list turned up three ways it overstated profits:
+- **One-sale prices.** 82 of its 168 buys rested on a "regular price" with under 5 sales. A Saltstone Sabatons of Stamina listed at 1g showed a 28g resale, a 2,224% return. That 28g was one auction that disappeared, which might have been a cancel.
+- **The competition.** 5,000 Sungrass sat at 6.9c to 8.7c while its week's average sale was 12.7c. Selling at 12.7c means waiting until all of those are gone.
+- **Lot size.** A lot could take a whole week's sales, though we're one seller among many.
+
+The fix:
+- The resale price is never above the cheapest listing left once a lot is bought.
+- Gear with few sales of its own is capped at 1.5× what similar gear goes for, or marked *unproven price* when there's too little to compare.
+- A lot is at most a quarter of a week's sales, bought whole or not at all: half a cheap pile leaves the other half under your price.
+
 **Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought. Then a first small buy from the new shopping list, posting gear at 8 hours to test the deposit idea.
 
 ## Day 0: Thursday 2026-12-17, setting up
