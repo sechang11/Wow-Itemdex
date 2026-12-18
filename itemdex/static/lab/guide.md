@@ -5,7 +5,7 @@ The AI does the thinking: what to buy, at what price, and where to sell it. You 
 ## Before the first experiment
 
 1. **Make a bank character** that holds only experiment gold: 250g to start, as the playbook suggests. Its gold is the score; nothing else touches it.
-2. **Install the addon:** follow the three steps on the [Addon page](#/addon). `HOW-TO.txt` in the zip explains every button.
+2. **Install the addon:** follow *First time only* on the [Addon page](#/addon). Its two boxes, *Sell what's in your bags* and *Buy cheap, sell for more*, walk through a session step by step. `HOW-TO.txt` in the zip explains every button.
 3. **Do a first session with 1g at risk.** See *First session* below.
 
 ## How a session runs
@@ -14,14 +14,14 @@ The AI does the thinking: what to buy, at what price, and where to sell it. You 
    - Read the experiment in the [playbook](#/lab?tab=playbook), and check the numbers behind it: [best sellers](#/lab?tab=top), [price & speed](#/lab?tab=price).
    - Make the plan:
      - for E1, the [E1 Gap flips](#/lab?tab=flips) tab: pick items, set the budget, and download the plan;
-     - for other buys, the [Addon page](#/addon): pick the house, tick what to buy, set the budget, and download.
+     - for other buys, the [Addon page](#/addon)'s shopping list: pick the house, set your budget and free bag slots, click **Tick the best**, and download. *Buying to resell* below explains what makes the list.
 
      Either way you get `Data.lua`.
    - Save `Data.lua` in the Itemdex addon folder, named exactly `Data.lua` and replacing the old one.
 2. **In game:**
    - Type `/reload` and open the auction house. The Itemdex window opens next to it and searches by itself ("scanning 4/12…").
    - **Buying** (Buy tab): the line under the list says what the next click does, like "Next: buy 3 x Runecloth at 1g 18s each = 3g 54s". Click **Buy**. For stackable goods the button then turns into **Confirm 3g 54s**: click it to pay. **Skip** leaves one out.
-   - **Selling** (Sell tab, where the window opens once nothing is left to buy): ticked lines get posted, one **Post** click each. If the game asks you to confirm a post (before the weekly maintenance), the button says **Confirm post**.
+   - **Selling** (Sell tab, where the window opens once nothing is left to buy): ticked lines get posted, one **Post** click each. Click any line to post that one next. If the game asks you to confirm a post (before the weekly maintenance), the button says **Confirm post**.
    - Click **Save** when you're done. It's a `/reload`, which is when the game saves the addon's record of what you spent.
 3. **After the session, log it** (next section).
 
@@ -29,7 +29,7 @@ Snapshots are up to an hour old, so the site's prices are a guide. The addon che
 
 ## Selling what's in your bags
 
-Your bags are the cheapest test of all: nothing is bought, so the only gold at risk is deposits. To see them priced first, on all three houses, open [Your bags](#/bags) after a `/reload`.
+Your bags are the cheapest test of all: nothing is bought, so the only gold at risk is deposits. To see them priced first, on your faction's house with Blackwater beside it, open [Your bags](#/bags) after a `/reload`.
 
 **The strategy: sell above the normal price, never below it, and let time do the rest.**
 - **Others list it above its average:** post 1c under the cheapest of them. You're first in line for the next buyer, and still above average.
@@ -43,8 +43,8 @@ The first hour of tracking agrees in direction: most auctions at or under the re
 **Steps**
 1. On the [Addon page](#/addon), pick your auction house and click **Download Data.lua for selling** (step 2 at the top). Save it as `Data.lua` in the Itemdex folder, just before you play: similar gear's listings count for 12 hours.
 2. In game, type `/reload`, then `/itemdex gear on` once, so weapons and armor are ticked too. Untick anything you want to keep.
-3. Open the auction house. The Sell tab shows each item's price, or why it won't post. **Hover a line** to see what it was compared with: its own listings, its other suffixes and similar gear.
-4. Click **Post** for each line, and **Confirm post** if the game asks. **Skip** what you'd rather keep. Ticked lines the addon held back come last as **Post anyway**, with a suggested price: post them or Skip them, your call.
+3. Open the auction house. On the Sell tab each line has a check mark (the addon posts it) or an X (held back), and three prices: **List today** (what it goes up at; grey on an X line), **Lowest now** (the cheapest anyone else asks) and **Average**. Check marks come first; the button under the list switches to your bags' order. **Hover a line** to see why, and what it was compared with: its own listings, its other suffixes and similar gear.
+4. Click **Post** for each line, and **Confirm post** if the game asks. **Skip** what you'd rather keep. **Click any line**, X or not, to post that one next: an X line goes up as **Post anyway** at its grey price. Ticked X lines also come last on their own. Your call either way. Between posts the button waits 2 seconds ("Wait 2 s"), because the auction house refuses posts that come too fast; if it refuses one anyway, nothing went up and the wait doubles for that visit.
 5. Click **Save** when you're done.
 6. A day later, unsold auctions come back by mail, without their deposits. Get a fresh `Data.lua` and run it again: the addon re-prices them against the new market.
 
@@ -54,6 +54,20 @@ The first hour of tracking agrees in direction: most auctions at or under the re
 - **Price history is thin.** The PvP auction houses have been tracked since 17 December, so many gear lines will say "no average price yet, for it or anything similar". Those stay in your bags; waiting costs nothing.
 - **Deposits.** Each post costs a deposit, shown on the line before you click. You get it back only if it sells.
 - **Similar gear comes from the website,** whose snapshot is up to an hour old when you download. The addon checks the same item's live listings before posting, but not similar gear's.
+
+## Buying to resell
+
+The [Addon page](#/addon)'s shopping list applies one rule to everything listed under its usual price on the house. It's the AI's rule; the [playbook](#/lab?tab=playbook) has the reasoning.
+
+1. **It must sell.** Of the auctions like it that ended while fairly priced (0.9 to 1.1× the regular price), at least 20% were bought. An item with little history leans on similar ones: gear with a random suffix (only greens have one) on the same suffix stats, slot, armor or weapon type and level bracket; other gear, which is just the item (blues, purples, whites, greens without a suffix), on the same slot, type, quality and level bracket; then everything on its category (see [Demand](#/lab?tab=demand)). Cheap doesn't help an item nobody buys.
+2. **It must pay.** Resold at its usual price, after the auction house's cut (5%, 15% at Blackwater), minus the deposits lost on listings that don't sell (up to three tries, then a vendor), the expected profit must be at least **15% of the cost and 10 silver a lot**. The percentage covers prices that move and estimates that miss; the silver covers your clicks. That sets the **max price**: the most the addon pays for one.
+3. **Best first.** With a budget and bag space, the list goes by expected profit for the share of each it uses, so the gold and the slots go where they make the most. **Tick the best** ticks in that order until either runs out.
+
+What you set: the **auction length** you'll post for (longer ones risk bigger deposits), your **budget**, and your free **bag space**. **Show everything** lists the cheap lots that fail, each with its reason.
+
+**Three markets.** Alliance, Horde and Blackwater are separate auction houses with their own buyers, prices and demand, and Alliance and Horde never trade. So the list compares your house with itself: an Alliance buy is judged by Alliance sales. **Blackwater is for arbitrage only:** pick it under **Sell on** to see what's worth buying on your house to sell there, after its 15% cut and its much bigger deposits (or pick Blackwater as the house and your own under Sell on, for the way back). Before you post at Blackwater, download **Data.lua for selling** with Blackwater picked, so the addon prices by that market.
+
+**Deposits are an estimate.** The site uses Classic's rates: 5%, 20% or 60% of the vendor price for 2, 8 or 24 hours, and 75%, 150% or 300% at Blackwater. The addon shows the real deposit before every post: tell us if it differs.
 
 ## Keeping score
 
@@ -74,7 +88,7 @@ Send the wallet number and the ledger after each session, and the journal gets a
 
 ## First session (1g at risk)
 
-The addon has never run in game, so the first session only checks that it works. *Selling what's in your bags* (above) tests the Sell tab with nothing bought. To test buying too: on the [E1 Gap flips](#/lab?tab=flips) tab, set the budget to **1** and download the plan. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon)'s shopping list instead: **Tick all**, set the budget to 1, and download with the list (step 4 then posts by the usual rules, without a plan's note).
+The addon has never run in game, so the first session only checks that it works. *Selling what's in your bags* (above) tests the Sell tab with nothing bought. To test buying too: on the [E1 Gap flips](#/lab?tab=flips) tab, set the budget to **1** and download the plan. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon)'s shopping list instead: set the budget to 1, click **Tick the best**, and download with the list (step 4 then posts by the usual rules, without a plan's note).
 
 1. **Install the addon and restart the game.** At character select, check that Itemdex is ticked in the AddOns list. Take a screenshot if it says *Out of date*.
 2. **Open the auction house.** Screenshot the Itemdex window after its scan.

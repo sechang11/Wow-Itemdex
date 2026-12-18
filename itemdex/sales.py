@@ -13,7 +13,10 @@ same, and are left out:
     cancelled too, often a mistyped price taken down to list again (CANCEL_SIGMA, CANCEL_RATIO).
     Commodities are left to the first rule: their cheapest listing going at a new high price is
     how a reset sells.
-A cancel at the bottom of the list still counts as a sale, so these are estimates.
+A cancel at the bottom of the list still counts as a sale, so these are estimates. (Taking gear
+down and putting it up again within the hour doesn't explain much of that: on 2026-12-18, a new
+auction of the same item showed up for 17% of the random-suffix gear counted as bought, against
+10% for gear that didn't go and 20% for gear that ran out. So there's no rule for it.)
 """
 from __future__ import annotations
 

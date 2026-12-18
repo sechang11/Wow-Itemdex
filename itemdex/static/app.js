@@ -879,8 +879,11 @@ async function toggleListings(tr, row, forceOpen = false) {
 
 // ------------------------------------------------------------------------------ addon
 
-// The shopping list: deals picked here, cut to a budget, sent to the in-game addon in Data.lua.
-const shop = { deals: [], picked: new Set(), source: '' };
+// The shopping list: what's worth buying to resell (the server's buying.plan), picked here, cut to a
+// budget and bag space, sent to the in-game addon in Data.lua.
+const shop = { rows: [], picked: new Set(), source: '', plan: null, seq: 0 };
+// The buying rule's numbers, as buying.py has them (each plan carries them too, in `rules`).
+const BUY_RULES = { min_sell: 0.2, min_return: 0.15, min_gain: 1000 };
 
 async function renderAddon(params, seq) {
   const status = await getStatus();
@@ -892,39 +895,84 @@ async function renderAddon(params, seq) {
   shop.source = status.sources.some((s) => String(s.id) === params.source) ? params.source : String(status.sources[0].id);
   app.innerHTML = `
     <h1>In-game addon</h1>
-    <p class="lede">The Itemdex addon prices what's in your bags and buys a shopping list at the auction house. Blizzard
-      only lets an addon buy or post when you click, so it's one click per auction. Addons can't reach the internet, so
-      the prices go to the addon as a file, Data.lua.</p>
-    <div class="panel steps"><ol>
-      <li><b>Install the addon (once).</b> <a href="/downloads/Itemdex.zip">Download the addon</a> and extract it into
-        <code>World of Warcraft\\_forever_\\Interface\\AddOns</code>, so you get
-        <code>AddOns\\Itemdex\\Itemdex.toc</code> (not <code>Itemdex\\Itemdex</code>). Restart the game. If the AddOns
-        list says <i>Out of date</i>, tick <i>Load out of date AddOns</i>. <code>HOW-TO.txt</code> in the zip explains
-        every button.</li>
-      <li><b>Get Data.lua</b>, the prices for your auction house, just before you play:
-        <div class="addon-get">
-          <label class="field"><span>Auction house</span><select id="addon-source">${houseOptions(status.sources, shop.source)}</select></label>
-          <button type="button" class="primary" id="sell-download">Download Data.lua for selling</button>
-        </div>
-        To buy deals as well, tick them in the shopping list below and download from there instead. Save the file in
-        the Itemdex folder named exactly <code>Data.lua</code>, replacing the old one, and type <code>/reload</code> in
-        game.</li>
-      <li><b>At the auction house</b> the Itemdex window opens and searches by itself. Each purchase or post is one click;
-        stackable goods take a second click to confirm the final price. The addon won't use a Data.lua older than 29
-        days.</li>
-    </ol>
-    <p class="sub">To see what's in your bags priced on every auction house, open <a href="#/bags">Your bags</a>.</p>
-    <div class="sub" id="sell-error"></div></div>
-    <h2 class="section-title">Shopping list (optional)</h2>
-    <p class="sub shop-intro">Deals on this auction house: listings far under the item's usual price. Tick what the addon
-      should buy; nothing starts ticked. Hover a column name to see what it means.</p>
+    <p class="lede">The Itemdex addon sells what's in your bags and buys good deals at the auction house. It works
+      out the prices; you click every buy and every sale yourself (Blizzard's rule). It can't go online, so this page
+      gives it a file of prices, <b>Data.lua</b>.</p>
+    <div class="panel steps howto-setup">
+      <h2>First time only: install it</h2>
+      <ol>
+        <li>Click <a href="/downloads/Itemdex.zip">Download the addon</a>.</li>
+        <li>Open the zip and copy the <b>Itemdex</b> folder into <code>World of Warcraft\\_forever_\\Interface\\AddOns</code>.
+          Check: you want <code>AddOns\\Itemdex\\Itemdex.toc</code>, not <code>AddOns\\Itemdex\\Itemdex\\Itemdex.toc</code>.</li>
+        <li>Restart the game. If the AddOns list says <i>Out of date</i>, tick <i>Load out of date AddOns</i>.</li>
+      </ol>
+    </div>
+    <div class="addon-get house-pick">
+      <label class="field"><span>Your auction house</span><select id="addon-source">${houseOptions(status.sources, shop.source)}</select></label>
+      <p class="sub">Pick the one you'll stand at: your realm type and your faction. Alliance and Horde are separate
+        markets; Blackwater is the neutral one in Booty Bay, Gadgetzan and Everlook.</p>
+    </div>
+    <div class="howto-grid">
+      <div class="panel steps howto-card">
+        <h2>Sell what's in your bags</h2>
+        <ol>
+          <li>Click <button type="button" class="primary" id="sell-download">Download Data.lua for selling</button></li>
+          <li>Put the file in the <b>Itemdex</b> addon folder, named exactly <code>Data.lua</code> (replace the old one).
+            In game, type <code>/reload</code>.</li>
+          <li>Open the auction house. The Itemdex window opens next to it. Click <b>Sell</b>, and wait a few seconds while
+            it checks prices.</li>
+          <li>Read the marks: <b>✓</b> means a good price, sell it. <b>✗</b> means others sell it as cheap or cheaper
+            right now, so waiting may pay more. Hover a line to see why.</li>
+          <li>Click <b>Post</b>. It sells the next ✓ item. Click Post again for the next one. Between posts the button
+            waits 2 seconds; that's the auction house's limit.</li>
+          <li>Want to sell an ✗ item anyway? Click its line, then click Post.</li>
+          <li>Done? Click <b>Save</b>.</li>
+        </ol>
+        <p class="sub">Weapons and armor start unticked so you don't sell your gear by mistake. Type
+          <code>/itemdex gear on</code> to include them. To see what your bags are worth first, open
+          <a href="#/bags">Your bags</a>.</p>
+      </div>
+      <div class="panel steps howto-card">
+        <h2>Buy cheap, sell for more</h2>
+        <ol>
+          <li>Scroll down to the <button type="button" class="linkbtn" id="shop-jump">Shopping list</button>. Type your
+            <b>Budget</b> (the most gold to spend) and <b>Bag space</b> (your free bag slots).</li>
+          <li>Click <b>Tick the best</b>. The site picks the deals worth buying: things that sell, and cheap enough to
+            make a profit after the auction house's fees.</li>
+          <li>Click <b>Download Data.lua with this list</b>. Put it in the Itemdex folder (replace the old one) and type
+            <code>/reload</code>.</li>
+          <li>Open the auction house. Itemdex finds your list by itself. Click <b>Buy</b> for each one. For stacks (cloth,
+            ore, herbs) click <b>Buy</b>, then <b>Confirm</b>.</li>
+          <li>What you buy goes to your mailbox. Take it out, then sell it the way the left side says. Itemdex never
+            sells it for less than you paid.</li>
+        </ol>
+        <p class="sub">It never spends more than your budget, or more than the max price for each deal. If a price
+          jumps while you shop, it stops and tells you.</p>
+      </div>
+    </div>
+    <p class="sub addon-fresh">Get a fresh <code>Data.lua</code> each time you play: prices change every hour, and the
+      addon won't use one older than 29 days. <code>HOW-TO.txt</code> in the zip explains every button.</p>
+    <div class="sub" id="sell-error"></div>
+    <h2 class="section-title" id="shop-anchor">Shopping list (optional)</h2>
+    <p class="sub shop-intro">What's worth buying on this auction house to sell again here. An item makes the list when
+      it <b>sells</b>: a fairly priced one is bought at least ${Math.round(BUY_RULES.min_sell * 100)}% of the time (its own
+      record, or similar items' when it has little). It also has to <b>pay</b>: after the auction house's cut, the
+      deposits and the chance it doesn't sell, the expected profit must be at least
+      ${Math.round(BUY_RULES.min_return * 100)}% of what it costs and ${moneyText(BUY_RULES.min_gain)} a lot. <b>Tick the
+      best</b> fills your budget and bags in the order that makes the most. Nothing starts ticked. Each faction's house
+      is its own market, so everything here is this house's; <b>Sell on</b> Blackwater looks for an arbitrage instead.
+      Hover a column name to see what it means. Which suffixes and kinds of gear sell: <a id="shop-demand"
+      href="#/lab?tab=demand">Lab › Demand</a>.</p>
     <form class="filters" id="shop-form" autocomplete="off">
       ${textField('q', 'Name', '')}
       <label class="field"><span>Category</span><select name="cls"><option value="">All</option></select></label>
-      <label class="field"><span>At least % off</span><input type="number" name="off" min="0" max="99" step="1" placeholder="any"></label>
-      <label class="field"><span>Sort</span><select name="sort"><option value="profit">Est. profit</option>
-        <option value="discount">Discount</option><option value="cost">Cost</option></select></label>
+      <label class="field" title="How long you'll post what you buy. Every listing pays a deposit that's only returned if it sells, and longer ones cost more: 5%, 20% or 60% of the vendor price for 2, 8 or 24 hours (Blackwater: 75%, 150%, 300%)."><span>Auction length</span>
+        <select name="hours"><option value="2">2 hours</option><option value="8">8 hours</option><option value="24" selected>24 hours</option></select></label>
       <label class="field" title="The most to spend on the whole list. The addon stops buying when it's used up."><span>Budget (gold)</span><input type="number" name="budget" min="0" step="any" placeholder="no cap"></label>
+      <label class="field" title="Free bag slots for what you buy, to post it: gear takes a slot each, goods a slot per full stack."><span>Bag space</span><input type="number" name="slots" min="0" step="1" placeholder="no limit"></label>
+      <label class="field" title="Where you'll sell what you buy. Each faction's auction house is its own market: Alliance buyers never see Horde auctions, so this house's prices and sales decide. Blackwater, the neutral house every faction can reach, is for arbitrage: buying here to sell there, or back, after its 15% cut and its much bigger deposits."><span>Sell on</span><select name="sell"></select></label>
+      <label class="field"><span>Show</span><select name="show"><option value="buy">Worth buying</option>
+        <option value="all">Everything under its usual price</option></select></label>
     </form>
     <div class="panel" id="shop-list"><div class="empty">Loading deals…</div></div>
     <div class="shop-foot"><span id="shop-total"></span>
@@ -954,9 +1002,13 @@ async function renderAddon(params, seq) {
         as a competitor for 12 hours after the website saw it, so download Data.lua just before you sell.
         <b>Hover a line</b> on the Sell tab to see what it was compared with: its own listings, its other suffixes
         and similar gear.</p>
-      <p><b>Your call wins.</b> A ticked line the addon won't post comes up after all the others as <b>Post
-        anyway</b>, with a price: 1 copper under the cheapest seller (this item or similar gear), or its average when
-        nobody sells one. Click it to post at that price, or <b>Skip</b> to keep the item.</p>
+      <p><b>Your call wins.</b> On the Sell tab a check mark means the addon posts a line, an X that it holds it back
+        (hover the line to see why). Each line shows three prices: <b>List today</b> (what it goes up at; grey on an X
+        line), <b>Lowest now</b> (the cheapest anyone else asks) and <b>Average</b>. <b>Click any line</b>, X or not,
+        and Post puts that one up next; an X line goes up as <b>Post anyway</b>, 1 copper under the cheapest seller
+        (this item or similar gear), or at its average when nobody sells one. Ticked X lines also come up after all
+        the others, for you to post anyway or <b>Skip</b>. The list puts check marks first; the button under it
+        switches to your bags' order.</p>
       <p class="sub">On its own it never posts below what a vendor pays after the auction house's cut, or below what the
         addon paid for the item in the last 30 days (after the cut): only your Post anyway click can. Your own auctions don't count as others. Weapons and armor
         start unticked, so nothing you wear goes up by mistake: <code>/itemdex gear on</code> ticks them too. Change the
@@ -964,12 +1016,28 @@ async function renderAddon(params, seq) {
         <code>/itemdex duration 24</code> (2, 8 or 24 hours). <code>/itemdex help</code> lists the rest.</p>
     </div>`;
   const form = $('#shop-form');
-  $('#addon-source').addEventListener('change', () => loadShop());
-  form.addEventListener('input', debounce(() => drawShop(), 150));
+  shop.sources = status.sources;
+  sellOptions();
+  $('#addon-source').addEventListener('change', () => { shop.picked = new Set(); sellOptions(); loadShop(); });
+  const refetch = debounce(() => loadShop(), 300);  // these change the plan itself: the server works it out again
+  form.addEventListener('input', (e) => (['hours', 'budget', 'slots', 'sell'].includes(e.target.name) ? refetch() : drawShop()));
   form.addEventListener('submit', (e) => e.preventDefault());
   $('#shop-download').addEventListener('click', () => downloadData(false));
   $('#sell-download').addEventListener('click', () => downloadData(true));
+  // a button, not a #link: the address's # part is the page
+  $('#shop-jump').addEventListener('click', () => $('#shop-anchor').scrollIntoView({ behavior: 'smooth' }));
   await loadShop();
+}
+
+// Where what's bought here can be sold: this house, or, as an arbitrage, the neutral Blackwater house
+// (from Alliance or Horde), or from Blackwater your faction's. Alliance and Horde never trade.
+function sellOptions() {
+  const select = $('#shop-form').sell;
+  const here = shop.sources.find((s) => String(s.id) === $('#addon-source').value);
+  const others = shop.sources.filter((s) => here && s.id !== here.id && s.ruleset === here.ruleset
+    && (here.faction === 'blackwater' ? s.faction !== 'blackwater' : s.faction === 'blackwater'));
+  select.innerHTML = [`<option value="">This house (${esc(here ? here.name : '?')})</option>`,
+    ...others.map((s) => `<option value="${s.id}">${esc(s.name)}${s.faction === 'blackwater' ? ' (arbitrage, 15% cut)' : ' (arbitrage)'}</option>`)].join('');
 }
 
 async function loadShop() {
@@ -977,17 +1045,24 @@ async function loadShop() {
   const house = $('#addon-source');
   shop.source = house.value;
   history.replaceState(null, '', hashFor('addon', { source: shop.source }));
+  $('#shop-demand').href = hashFor('lab', { tab: 'demand', source: form.sell.value || shop.source });
   const box = $('#shop-list');
   box.classList.add('loading');
+  const seq = ++shop.seq;
   try {
-    const data = await api('deals', { source: shop.source, sort: 'profit', limit: 1000 });
-    if (!box.isConnected || house.value !== shop.source) return;
-    shop.deals = data.deals.filter((d) => d.cut && d.deal_qty);
-    shop.picked = new Set();  // nothing to buy until you tick it: the file is for selling until then
-    const listed = new Set(shop.deals.map((d) => d.class_id));
+    const data = await api('buy', { source: shop.source, sell: form.sell.value, hours: form.hours.value,
+      budget: form.budget.value || 0, slots: form.slots.value || 0 });
+    if (seq !== shop.seq || !box.isConnected || house.value !== shop.source) return;
+    shop.plan = data;
+    shop.rows = data.rows;
+    const passing = new Set(shop.rows.filter((r) => r.verdict === 'buy').map((r) => r.variant_id));
+    shop.picked = new Set([...shop.picked].filter((v) => passing.has(v)));  // ticks that still pass stay
+    const listed = new Set(shop.rows.map((d) => d.class_id));
     const classes = (await getClasses()).filter((c) => listed.has(c.id));  // the auction house's order and names
-    if (!box.isConnected || house.value !== shop.source) return;
+    if (seq !== shop.seq || !box.isConnected || house.value !== shop.source) return;
+    const cls = form.cls.value;
     form.cls.innerHTML = [['', 'All'], ...classes.map((c) => [c.id, c.name])].map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    form.cls.value = classes.some((c) => String(c.id) === cls) ? cls : '';
     drawShop();
   } catch (err) {
     box.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
@@ -998,85 +1073,125 @@ async function loadShop() {
 
 const budgetCopper = () => Number(toCopper($('#shop-form').budget.value) || 0);
 
-// The deals shown, in order, each with how many units fit the budget (first come, first served).
+// The lots shown, in buying order (the server's: most profit for the budget and bags they take),
+// each ticked one with how many units fit what's left of the budget and the bags.
 function shopPlan() {
   const form = $('#shop-form');
   const q = form.q.value.trim().toLowerCase();
-  const off = (Number(form.off.value) || 0) / 100;
-  const rows = shop.deals.filter((d) => (!q || d.name.toLowerCase().includes(q)) && (!form.cls.value || String(d.class_id) === form.cls.value)
-    && (!off || (d.change !== null && -d.change >= off)));
-  const order = { discount: (a, b) => a.change - b.change, cost: (a, b) => a.deal_cost - b.deal_cost };
-  rows.sort(order[form.sort.value] || ((a, b) => (b.profit || 0) - (a.profit || 0)));
-  let left = budgetCopper() || Infinity;
+  const rows = shop.rows.filter((d) => (form.show.value === 'all' || d.verdict === 'buy')
+    && (!q || d.name.toLowerCase().includes(q)) && (!form.cls.value || String(d.class_id) === form.cls.value));
+  let money = budgetCopper() || Infinity;
+  let room = Number(form.slots.value) || Infinity;
   for (const r of rows) {
-    r.units = 0;
-    r.spend = 0;
-    if (!shop.picked.has(r.variant_id)) continue;
-    const each = r.deal_cost / r.deal_qty;
-    // no more than sold in a week (resell_qty): more would only sit on the auction house
-    r.units = Math.min(r.deal_qty, r.resell_qty || 0, Math.floor(left / each));
-    r.spend = Math.round(r.units * each);
-    left -= r.spend;
+    r.buy = 0;
+    r.pay = 0;
+    if (!shop.picked.has(r.variant_id) || r.verdict !== 'buy') continue;
+    const each = r.cost / r.units;  // the addon buys the cheapest first; this is their average
+    r.buy = Math.max(0, Math.min(r.units, Math.floor(money / each), room === Infinity ? Infinity : room * r.stack));
+    r.pay = Math.round(r.buy * each);
+    money -= r.pay;
+    room -= Math.ceil(r.buy / r.stack);
   }
   return rows;
+}
+
+// Why a lot doesn't make the list, in words.
+const VERDICTS = {
+  "doesn't sell": 'Sells too rarely: a fairly priced one is bought less often than the rule asks, however cheap it is.',
+  'margin too thin': "After the cut, the deposits and the chance it doesn't sell, nothing is listed cheap enough to clear the margin.",
+  'too small': 'Clears the margin, but the whole lot makes too little for the clicks it takes.',
+};
+
+// What a lot's sell chance rests on, in words: its own auctions, or similar ones (gear with a random
+// suffix: the same suffix stats; other gear, which is just the item: the same kind and quality).
+function chanceText(r) {
+  if (r.chance_basis === 'item') return `${fmtInt(r.sold)} of its ${fmtInt(r.ended)} fairly priced auctions sold`;
+  const what = [r.subclass_name, r.slot].filter(Boolean).join(' ').toLowerCase();
+  const levels = r.bracket ? `, levels ${r.bracket[0]}–${r.bracket[1]}` : '';
+  const like = r.kind === 'suffix' ? `${what} gear ${r.suffix}${levels}`
+    : r.kind === 'kind' ? `${(QUALITY[r.quality] || '').toLowerCase()} ${what} without a suffix${levels}` : 'this item';
+  if (r.chance_basis === 'similar') return `${like}: ${fmtInt(r.group_sold)} of ${fmtInt(r.group_ended)} sold`;
+  return `little sold like it yet (${like}): its category's rate`;
 }
 
 // The shopping list's columns: [name, what it means (shown on hover), numeric]. A function, as
 // SALE_HELP is declared further down.
 const shopColumns = () => [
-  ['', 'Tick to have the addon buy it', false],
-  ['Item', "The item, and why it's a deal: far below its regular price (its usual price over the last 14 days), "
-    + 'or far below the other listings right now', false],
-  ['Max price', 'The most the addon pays for one: the deal price. Anything listed above it is left alone.', true],
-  ['Units', "Ticked: how many the addon buys. That's what's listed at or under the max price, but no more than sold "
-    + 'here in the last week (more would sit unsold), and only what fits your budget. Not ticked: how many are '
-    + 'listed at or under the max price.', true],
+  ['', 'Tick to have the addon buy it. Tick the best ticks what fits your budget and bags, in the best order.', false],
+  ['Item', 'The item, and for gear with a random suffix, the similar gear its sell chance leans on', false],
+  ['Max price', 'The most the addon pays for one: above it, the expected profit falls under the margin. It buys '
+    + 'the cheapest first and leaves anything above this alone.', true],
+  ['Units', "Ticked: how many the addon buys, as your budget and bags allow. Otherwise: how many are listed at or "
+    + 'under the max price, no more than sold here in a week (more would sit unsold). Gear: one at a time.', true],
   ['Cost', 'What those units cost together, at the prices listed now.', true],
-  ['Est. profit', "What reselling them at the usual price would make after the auction house's cut (5%, or 15% at "
-    + 'Blackwater), counting no more units than sold here in a week.', true],
-  ['Sold (7 days)', 'How many sold per day over the last 7 days, and their average price. ' + SALE_HELP, true],
-  ['vs regular', "The cheapest listing against the item's regular price: −68% means 68% cheaper than usual.", true],
+  ['Sells', "How often a fairly priced one (0.9 to 1.1× its regular price) was bought, of those whose auctions "
+    + "ended over the last two weeks. With little history of its own, similar items' count too.", true],
+  ['Resells at', 'What it sells for: the average sale price over the last week when enough sold, else its regular '
+    + 'price. ' + SALE_HELP, true],
+  ['Exp. profit', "What the lot should make: resold at that price after the auction house's cut, minus the "
+    + "deposits of listings that don't sell, with a vendor's price for what never sells. Under it: the return on "
+    + 'its cost.', true],
 ];
 
 function drawShop() {
   const rows = shopPlan();
   const box = $('#shop-list');
-  const planned = rows.filter((r) => r.units > 0);
-  const units = planned.reduce((n, r) => n + r.units, 0);
-  const cost = planned.reduce((n, r) => n + r.spend, 0);
-  const profit = planned.reduce((n, r) => n + (r.profit || 0) * (r.units / r.resell_qty), 0);
+  const form = $('#shop-form');
+  const planned = rows.filter((r) => r.buy > 0);
+  const units = planned.reduce((n, r) => n + r.buy, 0);
+  const cost = planned.reduce((n, r) => n + r.pay, 0);
+  const profit = planned.reduce((n, r) => n + r.profit * (r.buy / r.units), 0);
+  const slots = planned.reduce((n, r) => n + Math.ceil(r.buy / r.stack), 0);
   const budget = budgetCopper();
   $('#shop-total').innerHTML = planned.length
     ? `${fmtInt(planned.length)} ${planned.length === 1 ? 'item' : 'items'} · ${fmtInt(units)} units · ${money(cost)}`
-      + `${budget ? ` of ${money(budget)}` : ''} · est. profit ${money(profit)}`
+      + `${budget ? ` of ${money(budget)}` : ''} · ${fmtInt(slots)} bag ${slots === 1 ? 'slot' : 'slots'} · expected profit ${money(profit)}`
     : 'Nothing ticked. Only selling? Use <b>Download Data.lua for selling</b> at the top.';
   $('#shop-download').disabled = !planned.length;
+  const passing = shop.rows.filter((r) => r.verdict === 'buy').length;
+  const away = shop.plan && String(shop.plan.sell_source) !== String(shop.source);  // an arbitrage
+  const note = away ? `<p class="sub shop-away"><b>Arbitrage:</b> buy here, then carry it to ${esc(shop.plan.sell_name)} and sell
+      it there. Its resale price, sales and sell chance are that house's, after its ${Math.round(shop.plan.cut * 100)}% cut
+      and its deposits (${Math.round(shop.plan.deposit_rate * 100)}% of the vendor price for a ${shop.plan.hours}-hour
+      auction). Before you post there, download <b>Data.lua for selling</b> with that house picked, so the addon prices
+      by its market.</p>` : '';
   if (!rows.length) {
-    box.innerHTML = `<div class="empty">${shop.deals.length ? 'No deals match these filters.' : 'No deals on this auction house right now.'}</div>`;
+    box.innerHTML = `${note}<div class="empty">${!shop.rows.length ? (away ? `Nothing listed here sells for enough more on ${esc(shop.plan.sell_name)} right now.`
+      : 'Nothing is listed under its usual price on this auction house right now.')
+      : passing ? 'Nothing matches these filters.' : `Nothing worth buying right now: ${fmtInt(shop.rows.length)} cheap ${shop.rows.length === 1 ? 'lot fails' : 'lots fail'} the rule. Show everything to see why.`}</div>`;
     return;
   }
   const body = rows.map((r) => {
-    const picked = shop.picked.has(r.variant_id);
-    const capped = r.units === r.resell_qty ? 'As many as sold there over the last week' : 'As many as your budget allows';
-    const unitsCell = !picked ? `<span title="Listed at or under the max price">${fmtInt(r.deal_qty)}</span>`
-      : !r.resell_qty ? '<span class="pill" title="None seen selling this week: nothing to resell them to">not selling</span>'
-        : r.units === 0 ? '<span class="pill">over budget</span>'
-          : r.units < r.deal_qty ? `<span title="${capped}">${fmtInt(r.units)} of ${fmtInt(r.deal_qty)}</span>` : fmtInt(r.units);
-    return `<tr class="${picked ? (r.units ? '' : 'over') : 'off'}">
-      <td><input type="checkbox" data-pick="${r.variant_id}" aria-label="Buy ${esc(r.name)}"${picked ? ' checked' : ''}></td>
+    const ok = r.verdict === 'buy';
+    const picked = ok && shop.picked.has(r.variant_id);
+    const unitsCell = !ok ? (r.units ? fmtInt(r.units) : '<span class="muted">–</span>')
+      : !picked ? fmtInt(r.units)
+        : r.buy === 0 ? '<span class="pill">doesn\'t fit</span>'
+          : r.buy < r.units ? `<span title="As many as your budget and bags allow">${fmtInt(r.buy)} of ${fmtInt(r.units)}</span>` : fmtInt(r.buy);
+    const what = r.gear ? [r.slot, r.subclass_name, `level ${r.required_level}`] : [r.subclass_name || r.class_name];
+    const sells = `<span title="${esc(chanceText(r))}">${Math.round(r.chance * 100)}%</span><div class="sub">${r.chance_basis === 'item' ? 'its own' : r.chance_basis === 'similar' ? 'similar' : 'category'}</div>`;
+    const resale = `${money(r.resale)}<div class="sub">${r.resale_basis === 'sales' ? `avg sale · ${soldText(r.sold_day || 0)}/day` : 'regular price'}</div>`
+      + (away ? `<div class="sub" title="The cheapest listing on ${esc(shop.plan.sell_name)} now">there now ${money(r.there_low)}</div>` : '');
+    const gain = ok ? `${money(r.profit)}<div class="sub">+${Math.round((r.return || 0) * 100)}%</div>`
+      : `<span class="pill" title="${esc(VERDICTS[r.verdict] || '')}">${esc(r.verdict)}</span>`;
+    return `<tr class="${ok ? (picked ? (r.buy ? '' : 'over') : 'off') : 'fail'}">
+      <td>${ok ? `<input type="checkbox" data-pick="${r.variant_id}" aria-label="Buy ${esc(r.name)}"${picked ? ' checked' : ''}>` : ''}</td>
       <td><div class="itemcell"${tipAttr(r)}>${icon(r.icon, r.quality)}<div class="meta">
-        <a class="name ${qClass(r.quality)}" href="${esc(itemHref(r))}">${esc(r.name)}</a>
-        <div class="sub">${esc([r.subclass_name || r.class_name, r.signal === 'gap' ? 'far below other listings' : 'far below its regular price'].filter(Boolean).join(' · '))}</div></div></div></td>
-      <td class="num">${money(Math.floor(r.cut), false)}</td>
+        <a class="name ${qClass(r.quality)}" href="${esc(itemHref({ ...r, source_id: shop.source }))}">${esc(r.name)}</a>
+        <div class="sub">${esc(what.filter(Boolean).join(' · '))}</div></div></div></td>
+      <td class="num">${ok || r.units ? money(r.max, false) : `<span class="muted" title="Under the cheapest listing (${esc(moneyText(r.price, false))})">${money(r.max, false)}</span>`}</td>
       <td class="num">${unitsCell}</td>
-      <td class="num">${money(picked ? r.spend : r.deal_cost)}</td>
-      <td class="num">${money(r.profit)}</td>
-      <td class="num">${salesCell(r)}</td>
-      <td class="num">${changeCell(r)}</td></tr>`;
+      <td class="num">${picked ? money(r.pay) : r.units ? money(r.cost) : '<span class="muted">–</span>'}</td>
+      <td class="num">${sells}</td>
+      <td class="num">${resale}</td>
+      <td class="num">${gain}</td></tr>`;
   }).join('');
   const head = shopColumns().map(([label, help, num]) => `<th${num ? ' class="num"' : ''}${help ? ` title="${esc(help)}"` : ''}>${label}</th>`).join('');
-  box.innerHTML = `<div class="results-head ah-head"><span>${fmtInt(rows.length)} deals · ${fmtInt(rows.filter((r) => shop.picked.has(r.variant_id)).length)} ticked</span>
-      <button type="button" class="ghost" data-all="1">Tick all</button><button type="button" class="ghost" data-all="0">Untick all</button></div>
+  const ticked = rows.filter((r) => shop.picked.has(r.variant_id)).length;
+  box.innerHTML = `${note}<div class="results-head ah-head"><span>${fmtInt(passing)} worth buying${form.show.value === 'all'
+      ? ` · ${fmtInt(shop.rows.length - passing)} cheap but not` : ''} · ${fmtInt(ticked)} ticked</span>
+      <button type="button" class="ghost" data-all="best" title="Ticks what fits your budget and bags, most profit for them first">Tick the best</button>
+      <button type="button" class="ghost" data-all="0">Untick all</button></div>
     <div class="table-scroll"><table class="grid shop"><thead><tr>${head}</tr></thead>
       <tbody>${body}</tbody></table></div>`;
   $$('[data-pick]', box).forEach((c) => c.addEventListener('change', () => {
@@ -1084,8 +1199,9 @@ function drawShop() {
     drawShop();
   }));
   $$('[data-all]', box).forEach((b) => b.addEventListener('click', () => {
-    for (const r of rows) {
-      if (b.dataset.all === '1') shop.picked.add(r.variant_id); else shop.picked.delete(r.variant_id);
+    shop.picked = new Set();
+    if (b.dataset.all === 'best') {  // the server's picks for this budget and these bags
+      for (const r of shop.rows) if (r.take > 0) shop.picked.add(r.variant_id);
     }
     drawShop();
   }));
@@ -1094,7 +1210,7 @@ function drawShop() {
 // sellOnly: prices for selling and no shopping list, whatever is ticked
 async function downloadData(sellOnly) {
   const items = sellOnly ? []
-    : shopPlan().filter((r) => r.units > 0).map((r) => ({ variant_id: r.variant_id, max: Math.floor(r.cut), units: r.units }));
+    : shopPlan().filter((r) => r.buy > 0).map((r) => ({ variant_id: r.variant_id, max: r.max, units: r.buy }));
   const error = $(sellOnly ? '#sell-error' : '#shop-error');
   error.textContent = '';
   try {
@@ -1207,7 +1323,8 @@ const BAG_NAMES = ['Backpack', 'Bag 1', 'Bag 2', 'Bag 3', 'Bag 4', 'Reagent bag'
 const BAGS_KEY = 'itemdex.bags';  // the bags read last time, kept in this browser
 const bags = { chars: null, who: '', source: '', prices: null };
 
-// The addon's settings file -> {"Name - Realm": {t, items: [{bag, slot, id, n, link, bound}]}}
+// The addon's settings file -> {"Name - Realm": {t, faction, items: [{bag, slot, id, n, link, bound}]}}
+// (the faction since addon 2.5: "Alliance" or "Horde")
 function bagsFromFile(text) {
   const saved = parseSavedVariables(text).ItemdexSettings;
   const chars = saved && saved.bags;
@@ -1216,9 +1333,22 @@ function bagsFromFile(text) {
   }
   const out = {};
   for (const [who, entry] of Object.entries(chars)) {
-    out[who] = { t: Number(entry.t) || 0, items: Object.values(entry.items || {}).filter((x) => x && x.id) };
+    out[who] = { t: Number(entry.t) || 0, faction: typeof entry.faction === 'string' ? entry.faction.toLowerCase() : '',
+      items: Object.values(entry.items || {}).filter((x) => x && x.id) };
   }
   return out;
+}
+
+// The houses a character can sell on: its faction's (Alliance and Horde are separate markets that
+// never trade) and the neutral Blackwater one. Every house when the faction isn't known (addon 2.4).
+const housesFor = (sources, faction) => (faction ? sources.filter((s) => s.faction === faction || s.faction === 'blackwater') : sources);
+
+// The other house worth comparing with, for an arbitrage: Blackwater from a faction's house; from
+// Blackwater, the character's own house.
+function otherHouse(sources, here, faction) {
+  if (!here) return null;
+  if (here.faction === 'blackwater') return faction ? sources.find((s) => s.ruleset === here.ruleset && s.faction === faction) || null : null;
+  return sources.find((s) => s.ruleset === here.ruleset && s.faction === 'blackwater') || null;
 }
 
 async function renderBags(params, seq) {
@@ -1231,8 +1361,9 @@ async function renderBags(params, seq) {
     : bags.source || String((status.sources[0] || {}).id || '');
   app.innerHTML = `
     <h1>Your bags</h1>
-    <p class="lede">What's in your bags, priced on every auction house. The Itemdex addon saves your bags in its own
-      file; pick that file here. Your browser reads it: only the item numbers go to the website, to look up prices.</p>
+    <p class="lede">What's in your bags, priced on your faction's auction house, with Blackwater beside it for an
+      arbitrage after its 15% cut. The Itemdex addon saves your bags in its own file; pick that file here. Your browser
+      reads it: only the item numbers go to the website, to look up prices.</p>
     <div class="panel steps"><ol>
       <li>With the addon installed (version 2.4 or newer, from the <a href="#/addon">Addon page</a>), log in and type
         <code>/reload</code>, or log out. That's when the game writes the addon's file.</li>
@@ -1296,8 +1427,16 @@ async function drawBags() {
     bags.prices = { who: bags.who, ...(await res.json()) };
   }
   const { houses, keys, items } = bags.prices;
+  // its own faction's house unless you picked another it can use; Horde's never for an Alliance character
+  const usable = housesFor(status.sources, char.faction);
+  if (!usable.some((s) => String(s.id) === String(bags.source))) {
+    const own = usable.find((s) => s.faction === char.faction) || usable[0];
+    bags.source = own ? String(own.id) : bags.source;
+  }
   const house = houses.find((h) => String(h.id) === String(bags.source)) || houses[0];
   if (house) bags.source = String(house.id);
+  const there = otherHouse(status.sources, status.sources.find((s) => s.id === house.id), char.faction);
+  const away = there && houses.find((h) => h.id === there.id);  // the arbitrage check: Blackwater, or home from it
   // one line per item and bag (stacks of it added up), soulbound items too
   const lines = new Map();
   sellable.forEach((x, n) => {
@@ -1313,17 +1452,17 @@ async function drawBags() {
     line.count += Number(x.n) || 1;
     lines.set(id, line);
   }
-  const net = (it, h) => { const p = it && it.houses[String(h.id)]; return p && p.avg ? p.avg * (1 - h.cut) : 0; };
+  const net = (it, h) => { const p = it && h && it.houses[String(h.id)]; return p && p.avg ? p.avg * (1 - h.cut) : 0; };
   let worth = 0;
-  const totals = new Map(houses.map((h) => [h.id, 0]));
+  let gain = 0;  // what selling there instead of here nets in all, for the lines where there nets more
   for (const line of lines.values()) {
     const it = items[line.key];
     if (line.bound || !it) continue;
     const here = it.houses[String(house.id)];
     if (here && here.avg) worth += here.avg * line.count;
-    for (const h of houses) totals.set(h.id, totals.get(h.id) + net(it, h) * line.count);
+    if (away && net(it, away) > net(it, house)) gain += (net(it, away) - net(it, house)) * line.count;
   }
-  const best = houses.reduce((a, h) => (totals.get(h.id) > totals.get(a.id) ? h : a), houses[0]);
+  const awayName = away ? away.name : 'Blackwater';
   const COLS = [
     ['Item', "The item. Hover it for its tooltip, as in game"],
     ['Count', 'How many you carry, all stacks in that bag together'],
@@ -1331,7 +1470,7 @@ async function drawBags() {
     ['Cheapest now', 'The lowest listing at the last hourly snapshot (yours included, if you listed it), and how many are listed'],
     ['Sold / day', 'How many sold per day over the last 7 days, estimated from the snapshots'],
     ['Worth', 'Count × usual price here, before the auction house cut'],
-    ['Best house', "Where it nets the most after each house's cut (5%, or 15% at Blackwater)"],
+    [`At ${awayName}`, `An arbitrage check: how much more it nets at ${awayName}, each, after that house's cut (15% at Blackwater, 5% at a faction house) against this one's. Blackwater's deposits are much bigger, up to 3 times the vendor price for a 24-hour auction, so a small edge isn't worth the trip. Alliance and Horde never trade, so the other faction's house isn't offered.`],
     ['The addon would', "Its rules with their default numbers, on the website's snapshot. In game it checks the live auction house first."],
   ];
   const head = COLS.map(([label, help], n) => `<th${n ? ' class="num"' : ''} title="${esc(help)}">${label}</th>`).join('');
@@ -1356,9 +1495,10 @@ async function drawBags() {
       continue;
     }
     const here = it.houses[String(house.id)] || {};
-    const top = houses.reduce((a, h) => (net(it, h) > net(it, a) ? h : a), houses[0]);
-    const bestCell = !net(it, top) ? '<span class="muted">–</span>'
-      : top.id === house.id ? 'here' : `${esc(top.name)}<div class="sub">+${Math.round((net(it, top) / Math.max(1, net(it, house)) - 1) * 100)}% net</div>`;
+    const more = away ? net(it, away) - net(it, house) : 0;
+    const bestCell = !away || !net(it, away) ? '<span class="muted">–</span>'
+      : more <= 0 ? '<span class="muted">no gain</span>'
+        : `+${money(more)}<div class="sub">${net(it, house) ? `+${Math.round((net(it, away) / net(it, house) - 1) * 100)}% net` : 'none here'}</div>`;
     const [hint, why] = bagHint(here.avg, here.cheapest, it.vendor, house.cut);
     rows += `<tr>${cell}<td class="num">${fmtInt(line.count)}</td>
       <td class="num">${here.avg ? money(here.avg) : '<span class="muted">–</span>'}</td>
@@ -1372,11 +1512,12 @@ async function drawBags() {
   body.innerHTML = `
     <form class="filters" id="bags-form" autocomplete="off">
       ${names.length > 1 ? selectField('who', 'Character', names.map((x) => [x, x]), bags.who) : ''}
-      <label class="field"><span>Auction house</span><select name="source">${houseOptions(status.sources, bags.source)}</select></label>
+      <label class="field"><span>Auction house</span><select name="source">${houseOptions(usable, bags.source)}</select></label>
     </form>
+    ${char.faction ? '' : '<p class="sub">This file is from addon 2.4, which didn\'t note your faction: pick your own auction house. Addon 2.5 notes it, and then only your faction\'s house and Blackwater are offered.</p>'}
     <div class="panel">
       <div class="results-head"><span>${esc(bags.who)}'s bags, saved ${esc(when)} · ${fmtInt(lines.size)} items ·
-        worth ${money(worth)} here at usual prices${best && best.id !== house.id && totals.get(best.id) > 0 ? ` · nets most on ${esc(best.name)}` : ''}</span></div>
+        worth ${money(worth)} here at usual prices${gain > 0 ? ` · ${money(gain)} more if the lines that net more at ${esc(awayName)} sell there` : ''}</span></div>
       <div class="table-scroll"><table class="grid bags"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
     </div>`;
   const form = $('#bags-form');
@@ -1921,8 +2062,8 @@ function drawChart(el, h) {
 
 // Our trading experiment: the strategy playbook, the market numbers behind it, and a log of what we
 // tried. Not in the menu; open #/lab. The documents are Markdown files in /static/lab/.
-const LAB_TABS = [['playbook', 'Playbook'], ['flips', 'E1 Gap flips'], ['top', 'Best sellers'], ['timing', 'Timing'],
-  ['price', 'Price & speed'], ['journal', 'Journal'], ['guide', 'Guide']];
+const LAB_TABS = [['playbook', 'Playbook'], ['flips', 'E1 Gap flips'], ['top', 'Best sellers'], ['demand', 'Demand'],
+  ['timing', 'Timing'], ['price', 'Price & speed'], ['journal', 'Journal'], ['guide', 'Guide']];
 const LAB_DOCS = ['playbook', 'journal', 'guide'];
 const LAB_GROUPS = [['item', 'Items'], ['base', 'Base items'], ['suffix', 'Suffixes'], ['class', 'Categories']];
 const SOLD_SHARE_HELP = 'Of the auctions that ended (bought, ran out or cancelled) over the last two weeks, the share that were bought.';
@@ -1938,6 +2079,7 @@ async function renderLab(params, seq) {
     group: LAB_GROUPS.some(([k]) => k === params.group) ? params.group : 'item',
     by: params.by === 'gold' ? 'gold' : 'units',
     class: params.class || '',
+    metric: params.metric === 'units' ? 'units' : 'share',
   };
   labState = st;
   document.title = 'Lab · Itemdex';
@@ -1951,7 +2093,7 @@ async function renderLab(params, seq) {
         `<button type="button" data-tab="${k}" aria-pressed="${k === st.tab}">${label}</button>`).join('')}</div>
       <div class="lab-pickers"${doc ? ' hidden' : ''}>
         <label class="field"><span>Auction house</span><select id="lab-source">${houseOptions(status.sources, st.source)}</select></label>
-        ${st.tab === 'top' || st.tab === 'flips' ? '' : selectField('class', 'Category', [['', 'All'], ...classes.map((c) => [c.id, c.name])], st.class)}
+        ${['top', 'flips', 'demand'].includes(st.tab) ? '' : selectField('class', 'Category', [['', 'All'], ...classes.map((c) => [c.id, c.name])], st.class)}
       </div>
     </div>
     <div class="panel lab-body" id="lab-body"><div class="empty">Loading…</div></div>`;
@@ -1966,6 +2108,7 @@ async function renderLab(params, seq) {
     return undefined;
   }
   if (st.tab === 'top') return labTop(body, st);
+  if (st.tab === 'demand') return labDemand(body, st);
   if (st.tab === 'flips') return labFlips(body, st);
   if (st.tab === 'timing') return labTiming(body, st);
   return labPrice(body, st);
@@ -2011,6 +2154,113 @@ async function labTop(box, st) {
     <p class="sub lab-note">Sales are estimates over the last week (see the Deals page's "How deals are found"). Sold share and time to sell come from auctions that ended over the last two weeks, counted since the Lab started tracking them.</p>`;
   $$('[data-group]', box).forEach((b) => b.addEventListener('click', () => labGo({ group: b.dataset.group })));
   $$('[data-by]', box).forEach((b) => b.addEventListener('click', () => labGo({ by: b.dataset.by })));
+}
+
+// Which random-suffix gear sells: suffix by kind of gear, as a heatmap (dataviz: magnitude on a grid,
+// one hue from dark to light on the dark surface, 2px gaps, a hover and focus readout per cell, a
+// table view). Too few ended auctions to say: an empty cell, not a color.
+const DEMAND_METRICS = [['share', 'Sell chance'], ['units', 'Sold a day']];
+const HEAT_MIN_ENDED = 10;  // ended auctions a cell needs before its sell chance is shown
+const HEAT_SHORT = { cloth: 'Cloth', leather: 'Leather', mail: 'Mail', plate: 'Plate', cloak: 'Cloaks', jewelry: 'Rings etc.',
+  shield: 'Off-hands', 'one-hand': '1-hand', 'two-hand': '2-hand', ranged: 'Ranged' };
+// the dataviz blue ramp, its dark-surface order: near zero sinks into the surface, the most is brightest
+const HEAT_RAMP = ['#0e3d7e', '#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7'];
+
+function heatColor(t) {
+  const x = Math.max(0, Math.min(1, t)) * (HEAT_RAMP.length - 1);
+  const i = Math.min(HEAT_RAMP.length - 2, Math.floor(x));
+  const [a, b] = [HEAT_RAMP[i], HEAT_RAMP[i + 1]].map((h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)));
+  const f = x - i;
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(',')})`;
+}
+
+async function labDemand(box, st) {
+  const data = await api('lab/demand', { source: st.source });
+  const metric = st.metric;
+  box.innerHTML = `
+    <h2 class="lab-h">Which gear sells: by kind of gear</h2>
+    <p class="sub">Weapons and armor on this auction house only: each faction's house is its own market. Rows are the
+      random suffixes (only greens have one), the best sellers first, then gear without a suffix by quality.
+      <b>Sell chance</b>: of the auctions that ended over the last two weeks while priced fairly (0.9 to 1.1× the
+      item's regular price), the share that were bought; a cell needs ${HEAT_MIN_ENDED} ended auctions. <b>Sold a
+      day</b>: estimated over the last week. The buying rule leans on these when an item has little history of its
+      own.</p>
+    <div class="lab-controls"><div class="seg">${DEMAND_METRICS.map(([k, label]) =>
+      `<button type="button" data-metric="${k}" aria-pressed="${k === metric}">${label}</button>`).join('')}</div></div>
+    <div class="heat-wrap" id="lab-heat"></div>
+    <p class="sub lab-note">Sales are estimates: an auction that's gone with time left counts as bought, so cancels can
+      look like sales. Hover a cell, or tab to it, for its numbers.</p>`;
+  $$('[data-metric]', box).forEach((b) => b.addEventListener('click', () => labGo({ metric: b.dataset.metric })));
+  heatmap($('#lab-heat'), data, metric);
+}
+
+function heatmap(el, data, metric) {
+  const rows = data.rows.filter((r) => r.units_day > 0 || r.ended > 0);
+  if (!rows.length) {
+    el.innerHTML = '<div class="empty">No random-suffix gear has sold or ended here yet: this fills in as snapshots come in.</div>';
+    return;
+  }
+  const kinds = data.kinds;
+  const value = (c) => {
+    if (!c) return null;
+    if (metric === 'share') return c.ended >= HEAT_MIN_ENDED ? c.share : null;
+    return c.units_day > 0 ? c.units_day : null;
+  };
+  const values = rows.flatMap((r) => kinds.map((k) => value(r.cells[k.key]))).filter((v) => v !== null);
+  // share: 0 to the next 10% over the highest; sold a day: a log scale, as cells run from 0.1 to hundreds
+  const top = metric === 'share' ? Math.max(0.1, Math.ceil(Math.max(0, ...values) * 10) / 10) : Math.max(1, ...values);
+  const low = 0.1;
+  const scale = (v) => (metric === 'share' ? v / top : Math.log(Math.max(v, low) / low) / Math.log(Math.max(top, low * 10) / low));
+  const label = (v) => (metric === 'share' ? `${Math.round(v * 100)}%` : `${soldText(v)} a day`);
+  const cellText = (r, k, c) => {
+    const head = `<div class="t">${esc(r.suffix)} · ${esc(k.name)}</div>`;
+    if (!c) return `${head}none listed or ended`;
+    const share = c.ended ? `${Math.round(c.share * 100)}% of ${fmtInt(c.ended)} fairly priced auctions sold` : 'no fairly priced auction has ended yet';
+    return `${head}<b>${c.ended >= HEAT_MIN_ENDED || !c.ended ? share : `${share} (too few to show)`}</b>`
+      + `<div class="sub">${soldText(c.units_day)} sold a day · ${fmtInt(c.listed)} listed now · ${fmtInt(c.items)} ${c.items === 1 ? 'item' : 'items'}</div>`;
+  };
+  const firstPlain = rows.find((r) => r.group === 'quality');
+  const cells = rows.map((r) => `${r === firstPlain ? `<div class="hgroup" style="grid-column: 1 / -1">Gear without a random
+      suffix (only greens have one): the item is just the item. By quality.</div>` : ''}<div class="hl" title="${esc(`${soldText(r.units_day)} sold a day in all`)}">${esc(r.suffix)}</div>${kinds.map((k) => {
+    const c = r.cells[k.key];
+    const v = value(c);
+    const name = `${r.suffix}, ${k.name}: ${v === null ? 'too few to say' : label(v)}`;
+    return `<div class="hc${v === null ? ' none' : ''}" tabindex="0" role="img" aria-label="${esc(name)}" data-r="${esc(r.suffix)}" data-k="${esc(k.key)}"${v === null ? '' : ` style="background:${heatColor(scale(v))}"`}></div>`;
+  }).join('')}`).join('');
+  const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => (metric === 'share' ? t * top : low * (Math.max(top, low * 10) / low) ** t));
+  el.innerHTML = `<div class="heat-legend"><span>${esc(label(stops[0]))}</span><span class="bar" style="background:linear-gradient(90deg, ${HEAT_RAMP.join(', ')})"></span>
+      <span>${esc(label(stops[4]))}</span><span class="none-key"></span><span>too few to say</span></div>
+    <div class="heat" style="grid-template-columns: minmax(120px, max-content) repeat(${kinds.length}, minmax(34px, 1fr))">
+      <div></div>${kinds.map((k) => `<div class="hh" title="${esc(k.name)}">${esc(HEAT_SHORT[k.key] || k.name)}</div>`).join('')}${cells}</div>`;
+  const tip = document.createElement('div');
+  tip.className = 'tooltip';
+  tip.hidden = true;
+  el.append(tip);
+  const byName = Object.fromEntries(rows.map((r) => [r.suffix, r]));
+  const show = (cell) => {
+    const r = byName[cell.dataset.r];
+    const k = kinds.find((x) => x.key === cell.dataset.k);
+    tip.innerHTML = cellText(r, k, r.cells[k.key]);
+    tip.hidden = false;
+    const box = el.getBoundingClientRect();
+    const at = cell.getBoundingClientRect();
+    tip.style.left = `${Math.max(0, Math.min(box.width - 260, at.left - box.left - 100))}px`;
+    tip.style.top = `${at.top - box.top - tip.offsetHeight - 6}px`;
+  };
+  $$('.hc', el).forEach((cell) => {
+    cell.addEventListener('mouseenter', () => show(cell));
+    cell.addEventListener('focus', () => show(cell));
+    cell.addEventListener('mouseleave', () => { tip.hidden = true; });
+    cell.addEventListener('blur', () => { tip.hidden = true; });
+  });
+  const table = rows.map((r) => `<tr><td>${esc(r.suffix)}</td>${kinds.map((k) => {
+    const c = r.cells[k.key];
+    if (!c) return '<td class="num"><span class="muted">–</span></td>';
+    return `<td class="num">${c.ended ? `${Math.round(c.share * 100)}%<div class="sub">of ${fmtInt(c.ended)}</div>` : '<span class="muted">–</span>'}<div class="sub">${soldText(c.units_day)}/day</div></td>`;
+  }).join('')}<td class="num">${r.ended ? `${Math.round(r.share * 100)}%` : '–'}<div class="sub">${soldText(r.units_day)}/day</div></td></tr>`).join('');
+  el.insertAdjacentHTML('beforeend', `<details class="tableview"><summary>Show as a table</summary><div class="table-scroll"><table class="grid compact">
+    <thead><tr><th>Suffix</th>${kinds.map((k) => `<th class="num">${esc(k.name)}</th>`).join('')}<th class="num">All</th></tr></thead>
+    <tbody>${table}</tbody></table></div></details>`);
 }
 
 // Experiment E1 (playbook): commodities with a few cheap units under their price wall. Pick some,

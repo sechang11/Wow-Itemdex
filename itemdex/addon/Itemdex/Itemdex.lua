@@ -17,16 +17,17 @@
 --   under average + `band`%                     -> not posted
 --   everyone else is above that                 -> posted `undercut` copper under the cheapest of them
 -- Never at a price that earns less than a vendor pays, or than Itemdex paid, after the cut.
--- Hovering a line on the Sell tab shows what it was compared with. A ticked line it won't post
--- comes up after the rest, for you to post anyway (just under the cheapest, or at its average) or
--- skip: your call, one click as always.
+-- On the Sell tab a check mark means Itemdex posts the line, an X that it holds it back; hovering a
+-- line shows why and what it was compared with. A ticked line it won't post comes up after the
+-- rest, for you to post anyway (just under the cheapest, or at its average) or skip. Clicking a
+-- line makes it the next one, X or not: your call, one click as always.
 
 local ADDON = ...
 local DATA_VERSION = 2            -- the newest Data.lua this addon reads; version 1 files still work
 local MAX_AGE = 29 * 24 * 3600    -- Blizzard's API terms: the data may be kept at most 30 days
 local WIDTH, HEIGHT = 404, 500    -- fits a 16:9 screen at UI scale 1 (1365 x 768), next to the auction house
 local ROWS, ROW_H, ROW_TOP = 8, 30, -104
-local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false }
+local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false, sort = "ready" }
 local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 } }
 local WAIT = 10                   -- seconds to wait for the auction house to answer
 local STALE = 600                 -- a sell price older than this is checked again before posting
@@ -35,10 +36,17 @@ local QUOTE_JUMP = 1.05           -- like the game's own buy dialog: refuse a fi
 local SELL_CLASSES = { [0] = true, [7] = true }  -- consumables and trade goods are ticked to sell by default
 local LOG_MAX = 1000
 local COST_DAYS = 30               -- what Itemdex paid for an item in this many days: never post under it
+local POST_GAP = 2                 -- seconds Post waits after each post: the auction house refuses posts too fast
+local POST_BACKOFF = 30            -- after a refusal the wait doubles, up to this, for the rest of the visit
 local SIMILAR_LEVELS = 3           -- similar gear: required levels this far either side
 local SIMILAR_FRESH = 12 * 3600    -- the website's listings of similar gear count this long after its snapshot
 local GEAR_CLASSES = { [2] = true, [4] = true }  -- weapons and armor: ticked by default after /itemdex gear on
 local GREY, GREEN, RED = "|cff9aa3ad", "|cff53c556", "|cffff6060"
+-- the Sell tab's marks: Itemdex posts it, holds it back, or is still checking its price
+local MARK_YES = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local MARK_NO = "Interface\\RaidFrame\\ReadyCheck-NotReady"
+local MARK_WAIT = "Interface\\RaidFrame\\ReadyCheck-Waiting"
+local SORTS = { ready = "Sort: ready first", bag = "Sort: by bag" }
 
 local AH = C_AuctionHouse
 local SORT = (Enum and Enum.AuctionHouseSortOrder) or {}
@@ -52,13 +60,14 @@ for _, name in ipairs({ "PoorQuality", "CommonQuality", "UncommonQuality", "Rare
 end
 local COMMODITY = (Enum and Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Commodity) or 2
 local NOT_ENOUGH_MONEY = (Enum and Enum.AuctionHouseError and Enum.AuctionHouseError.NotEnoughMoney) or 0
+local IS_BUSY = (Enum and Enum.AuctionHouseError and Enum.AuctionHouseError.IsBusy) or 7
 
 local settings                    -- ItemdexSettings: the game saves it on /reload and logout
 local ahOpen = false
 local ui = { tab = "buy", page = 1, message = "" }
 local visit = { spent = 0, bought = 0, posted = 0 }       -- this visit to the auction house
 local buy = { offers = {}, notes = {}, total = 0, done = 0 } -- state, pending, recent, token
-local sell = { rows = {}, scanned = false }                -- state, pending, token
+local sell = { rows = {}, scanned = false, gap = POST_GAP, readyAt = 0 } -- state, pending, token, chosen
 local frame, ahButton
 local w = {}                      -- the window's parts
 local Refresh                     -- defined with the window
@@ -862,17 +871,21 @@ local function SkipBuy()
 end
 
 -- While a quote waits for your Confirm: count down, and drop it when the game's quote runs out.
+-- While Post waits between posts: count that down on the button.
 local function QuoteTick(_, elapsed)
-  if buy.state ~= "confirm" then return end
+  local counting = ui.tab == "sell" and (sell.readyAt or 0) - GetTime() > -0.5
+  if buy.state ~= "confirm" and not counting then return end
   ui.tick = (ui.tick or 0) + elapsed
-  if ui.tick < 0.5 then return end
+  if ui.tick < 0.25 then return end
   ui.tick = 0
-  local secs = AH.GetQuoteDurationRemaining and AH.GetQuoteDurationRemaining()
-  if secs and secs <= 0 then
-    local p = buy.pending
-    pcall(AH.CancelCommoditiesPurchase)
-    ClearPurchase(p)
-    Say("The price quote for " .. p.name .. " ran out. Click Buy for a fresh one.")
+  if buy.state == "confirm" then
+    local secs = AH.GetQuoteDurationRemaining and AH.GetQuoteDurationRemaining()
+    if secs and secs <= 0 then
+      local p = buy.pending
+      pcall(AH.CancelCommoditiesPurchase)
+      ClearPurchase(p)
+      Say("The price quote for " .. p.name .. " ran out. Click Buy for a fresh one.")
+    end
   end
   Refresh()
 end
@@ -1039,6 +1052,33 @@ local function Override(row, offers)
   return nil
 end
 
+-- 1: Itemdex posts it (check mark), 2: holds it back (X), 3: still checking, 4: posted, skipped or gone.
+local function Verdict(row)
+  if row.state == "searching" then return 3 end
+  if row.state ~= "ready" then return 4 end
+  return row.price and 1 or 2
+end
+
+-- The Sell list's order: ready to post first (check marks, then X's, ticked first within each), or
+-- as your bags hold them (/itemdex sort). It's sorted when a scan starts and once every price is in,
+-- so lines don't move under your mouse while you work down the list.
+local function SortSell()
+  local order = {}
+  for i, row in ipairs(sell.rows) do order[row] = i end
+  local byBag = settings.sort == "bag"
+  table.sort(sell.rows, function(a, b)
+    if not byBag then
+      local va, vb = Verdict(a), Verdict(b)
+      if va ~= vb then return va < vb end
+      if a.checked ~= b.checked then return a.checked end
+    end
+    if a.bag ~= b.bag then return a.bag < b.bag end
+    if a.slot ~= b.slot then return a.slot < b.slot end
+    return order[a] < order[b]
+  end)
+  ui.follow = true
+end
+
 local function Decided(row, offers)
   if row.state ~= "searching" then return end
   row.state, row.decidedAt, row.offers = "ready", GetTime(), offers
@@ -1048,6 +1088,13 @@ local function Decided(row, offers)
   else
     row.price, row.reason, row.planned = Decide(row, offers)
     if not row.price then row.alt, row.altWhy = Override(row, offers) end
+  end
+  if not sell.sorted then  -- the scan's last answer: sort the list once, now every line has its mark
+    for _, r in ipairs(sell.rows) do
+      if r.state == "searching" then return end
+    end
+    sell.sorted = true
+    SortSell()
   end
 end
 
@@ -1086,7 +1133,7 @@ local function ScanBags()
   if not ahOpen then return Say("Open the auction house first.") end
   if sell.state then return Say("Wait for the post in progress to finish.") end
   sell.token = NewToken(sell.token)
-  sell.scanned = true
+  sell.scanned, sell.sorted, sell.chosen = true, false, nil
   wipe(sell.rows)
   local byKey = {}
   for _, s in ipairs(BagSlots()) do
@@ -1106,18 +1153,22 @@ local function ScanBags()
       if row.commodity then byKey[key] = row end
     end
   end
-  -- ticked first, so Post walks straight down the list (the order stays put after this)
-  local order = {}
-  for i, row in ipairs(sell.rows) do order[row] = i end
-  table.sort(sell.rows, function(a, b)
-    if a.checked ~= b.checked then return a.checked end
-    return order[a] < order[b]
-  end)
+  SortSell()  -- ticked first, so Post walks straight down the list; sorted again once the prices are in
   local searching = {}
   for _, row in ipairs(sell.rows) do
     if row.state == "searching" then searching[#searching + 1] = row end
   end
   SearchRows(searching, sell.token)
+  if not sell.sorted then
+    local waiting = false
+    for _, row in ipairs(sell.rows) do
+      if row.state == "searching" then waiting = true end
+    end
+    if not waiting then
+      sell.sorted = true
+      SortSell()
+    end
+  end
   ui.page, ui.follow = 1, true
   if #sell.rows == 0 then
     Say("Nothing in your bags can go on the auction house.", true)
@@ -1161,9 +1212,64 @@ local function NextRow()
   return nil
 end
 
+-- The line Post acts on: the one you clicked, ticked or not, while it can still go up; else the
+-- next ticked one (NextRow). The second result says Itemdex holds it back: Post anyway.
+local function Chosen()
+  local row = sell.chosen
+  if row and row.state == "ready" then return row, not row.price end
+  sell.chosen = nil
+  return NextRow()
+end
+
+-- A click on a Sell line makes it the next one to post (again to let go). A skipped line comes back.
+local function Choose(row)
+  if not row or sell.state then return end
+  if row.state == "skipped" then row.state = "ready" end
+  if row.state == "searching" then
+    return Say("Still checking the price of " .. RowName(row) .. ". Click it again in a moment.", true)
+  elseif row.state ~= "ready" then
+    return
+  end
+  sell.chosen = sell.chosen ~= row and row or nil
+  if Refresh then Refresh() end
+end
+
 local function ClearPost()
   sell.pending, sell.state = nil, nil
   ui.follow = true
+end
+
+-- The auction house turns posts down when they come too fast ("You're doing that too fast", "The
+-- Auction House is busy"). So Post waits sell.gap seconds after each post (POST_GAP), and after a
+-- refusal twice as long (up to POST_BACKOFF) for the rest of the visit. It only waits: the next
+-- post is still your click.
+local function PostWait()
+  return math.max(0, (sell.readyAt or 0) - GetTime())
+end
+
+local function Pause()
+  local at = GetTime() + sell.gap
+  sell.readyAt = at
+  C_Timer.After(sell.gap + 0.01, function()  -- the button turns back on the moment the wait is over
+    if sell.readyAt == at and Refresh then Refresh() end
+  end)
+end
+
+local function TooFast(text)
+  if type(text) ~= "string" then return false end
+  if text == ERR_GENERIC_THROTTLE or text == ERR_AUCTION_HOUSE_BUSY then return true end
+  local lower = text:lower()
+  return (lower:find("too fast", 1, true) or lower:find("too quickly", 1, true) or lower:find("busy", 1, true)) ~= nil
+end
+
+-- A post the auction house refused for coming too fast: nothing went up.
+local function Refused(p)
+  ClearPost()
+  sell.gap = math.min(POST_BACKOFF, math.max(POST_GAP * 2, sell.gap * 2))
+  Pause()
+  Say(("The auction house says you're posting too fast, so %s wasn't posted. Post turns back on in %d s; "
+    .. "Itemdex waits that long between posts for the rest of this visit."):format(p.name, math.ceil(sell.gap)))
+  if Refresh then Refresh() end
 end
 
 local function Posted(p, note)
@@ -1173,9 +1279,11 @@ local function Posted(p, note)
   else
     row.state = "posted"
   end
+  if sell.chosen == row and row.state ~= "ready" then sell.chosen = nil end
   visit.posted = visit.posted + p.qty
   Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty)
   ClearPost()
+  Pause()  -- the next post waits a moment: the auction house refuses posts that come too fast
   Say(("Posted %d x %s at %s each (%s)%s%s."):format(p.qty, p.name, Money(p.price), DurationLabel(p.duration),
     p.anyway and ", posted anyway" or "", note or ""))
   if Refresh then Refresh() end
@@ -1191,6 +1299,7 @@ local function WaitForPost(p)
       Posted(p, " (no answer from the auction house, but the items left your bags)")
     else
       ClearPost()
+      Pause()
       Say("No answer from the auction house, and " .. p.name .. " is still in your bags. Click Post to try again.")
     end
     if Refresh then Refresh() end
@@ -1250,9 +1359,13 @@ local function PostClick()  -- runs from your click: at most one post call per c
     return Refresh()
   end
   if buy.state or sell.state then return end  -- waiting for the auction house: the button is off anyway
-  local row, anyway = NextRow()
+  if PostWait() > 0 then  -- the button says "Wait"; a key binding or a quick double click still lands here
+    Say(("Wait %d s: the auction house refuses posts that come too fast."):format(math.ceil(PostWait())), true)
+    return Refresh()
+  end
+  local row, anyway = Chosen()
   if not row then
-    Say("Nothing ticked is ready to post. Tick items in the list, or click Scan bags.")
+    Say("Nothing ticked is ready to post. Tick items in the list or click a line, or click Scan bags.")
     return Refresh()
   end
   if anyway and not row.alt then
@@ -1310,12 +1423,13 @@ local function SkipSell()
     row = sell.pending.row
     ClearPost()
   else
-    row = NextRow()
+    row = Chosen()
   end
   if not row then return end
   row.state = "skipped"
+  if sell.chosen == row then sell.chosen = nil end
   ui.follow = true
-  Say("Skipped " .. RowName(row) .. ".", true)
+  Say("Skipped " .. RowName(row) .. ". Click its line to bring it back.", true)
   Refresh()
 end
 
@@ -1349,26 +1463,39 @@ local function BuyLines()
   return out
 end
 
+-- A Sell line's average: its own, else similar gear's (marked ~), else nil.
+local function LineAverage(row)
+  local avg = Average(row.itemID, row.suffix)
+  if avg then return Money(avg) end
+  local sim = Similar(row)
+  if sim and sim.avg then return "~" .. Money(sim.avg) end
+  return nil
+end
+
+-- Each line: its mark, then three prices: what it goes up at today (grey: only if you post it
+-- anyway), the cheapest someone else asks now, and its average. Why lives in the line's tooltip.
 local function SellLines()
-  local out, nextRow = {}, NextRow()
+  local out, nextRow = {}, Chosen()
+  local none = GREY .. "–|r"
   for _, row in ipairs(sell.rows) do
-    local detail
+    local detail, mark, cols
     if row.state == "searching" then
-      detail = GREY .. "checking the auction house...|r"
+      detail, mark = GREY .. "checking the auction house...|r", MARK_WAIT
     elseif row.state == "posted" then
-      detail = GREEN .. "posted|r"
+      detail, mark = GREEN .. "posted|r", MARK_YES
     elseif row.state == "gone" then
       detail = GREY .. "no longer in your bags|r"
     elseif row.state == "skipped" then
-      detail = GREY .. "skipped|r"
-    elseif row.price then
-      detail = Money(row.price) .. " each " .. GREY .. "(" .. row.reason .. ")|r"
+      detail = GREY .. "skipped: click to bring it back|r"
     else
-      detail = GREY .. "won't post: " .. (row.reason or "?") .. "|r"
+      local low = row.offers and CheapestOther(row, row.offers)
+      local list = row.price and Money(row.price) or (row.alt and (GREY .. Money(row.alt) .. "|r")) or none
+      cols = { list, low and Money(low) or (row.offers and (GREY .. "none|r") or none), LineAverage(row) or none }
+      mark = row.price and MARK_YES or MARK_NO
     end
-    out[#out + 1] = { icon = row.icon, name = Count(row.count) .. RowName(row), detail = detail, link = row.link,
-                      itemID = row.itemID, isNext = row == nextRow, row = row,
-                      dim = not row.checked or row.state ~= "ready" or not row.price,
+    out[#out + 1] = { icon = row.icon, name = Count(row.count) .. RowName(row), detail = detail, mark = mark,
+                      cols = cols, link = row.link, itemID = row.itemID, isNext = row == nextRow, row = row,
+                      dim = not row.checked or (row.state ~= "ready" and row.state ~= "searching"),
                       check = row.state ~= "posted" and row.state ~= "gone" }
   end
   return out
@@ -1419,11 +1546,33 @@ local function CompareTooltip(row)
     end
   end
   if row.price then
-    Line("So: ", "post at " .. Money(row.price))
+    Line("So: ", "post at " .. Money(row.price) .. (row.reason and (", " .. row.reason) or ""))
   else
     Line("So: ", "won't post, " .. tostring(row.reason or "?"))
-    Line("Tick it to post anyway at: ", row.alt and (Money(row.alt) .. ", " .. row.altWhy) or "no price to suggest")
+    Line("Post it anyway (click the line, then Post) at: ",
+      row.alt and (Money(row.alt) .. ", " .. row.altWhy) or "no price to suggest")
   end
+end
+
+-- The legend above the Sell list, on hover: the marks, the columns, and the selling rules' numbers.
+local function LegendTooltip(owner)
+  local yes, no = "|T" .. MARK_YES .. ":0|t", "|T" .. MARK_NO .. ":0|t"
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:SetText("The Sell list", 1, 1, 1)
+  for _, text in ipairs({
+    yes .. " Itemdex posts it at List today when you click Post.",
+    no .. " Itemdex holds it back, for now. Hover the line to see why.",
+    "Ticked lines go up one per click of Post: " .. yes .. " lines first, then " .. no
+      .. " lines, so you can post them anyway (grey List today) or Skip.",
+    "Click any line, ticked or not, to make it the next one Post puts up. Click it again to let go.",
+    "Lowest now: the cheapest anyone else asks for it. Average: what it sold for lately (~: similar gear's, "
+      .. "when it has none of its own).",
+    ("Rules: nobody else selling: %d%% of the average · don't undercut within %d%% of it · undercut by %s. "
+      .. "/itemdex help lists the commands."):format(settings.high, settings.band, Money(settings.undercut)),
+  }) do
+    GameTooltip:AddLine(text, 1, 0.82, 0, true)
+  end
+  GameTooltip:Show()
 end
 
 -- What the big button does next, in words: preview text, button label, button on.
@@ -1465,16 +1614,17 @@ local function SellPreview(d)
   elseif sell.state == "posting" then
     return ("Posting %d x %s at %s each..."):format(p.qty, p.name, Money(p.price)), "Posting...", false
   end
-  local row, anyway = NextRow()
-  if row and anyway then  -- ticked, but Itemdex held it back: yours to post anyway, or skip
+  local row, anyway = Chosen()
+  if row and anyway then  -- Itemdex held it back: yours to post anyway, or skip
     local qty = row.commodity and row.count or 1
     if not row.alt then
       return ("Itemdex won't post %d x %s and has no price to suggest."):format(qty, RowName(row))
-        .. "\n" .. GREY .. "Post it from the auction house's own Sell tab, or Skip.|r", "Post anyway", false
+        .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?")
+        .. ". Post it from the auction house's own Sell tab, or Skip.|r", "Post anyway", false
     end
     local deposit = Deposit(row, qty)
     return ("Post anyway? %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.alt), DurationLabel(settings.duration))
-      .. "\n" .. GREY .. "Held back (its line says why). Suggested: " .. row.altWhy
+      .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?")
       .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r", "Post anyway", true
   end
   if row then
@@ -1490,7 +1640,7 @@ local function SellPreview(d)
     if r.state == "searching" then return "Checking prices...", "Post", false end
   end
   if not sell.scanned then return "Click Scan bags to price what's in your bags.", "Post", false end
-  return "Nothing ticked is ready to post.", "Post", false
+  return "Nothing ticked is ready to post. Click a line to post it.", "Post", false
 end
 
 local function Summary(d)
@@ -1510,8 +1660,7 @@ local function Summary(d)
   end
   local line = ("Posted %d this visit"):format(visit.posted)
   if waiting > 0 then line = line .. (" · checking prices, %d to go..."):format(waiting) end
-  return line .. "\n" .. GREY .. ("Plan price first · nobody else: %d%% · skip within %d%% · undercut %s"):format(
-    settings.high, settings.band, Money(settings.undercut)) .. "|r"
+  return line  -- one line: the list's legend and column names sit under it (hover the legend for the rules)
 end
 
 Refresh = function()
@@ -1545,6 +1694,10 @@ Refresh = function()
   w.pageText:SetText(ui.page .. " / " .. pages)
   w.prev:SetEnabled(ui.page > 1)
   w.nextPage:SetEnabled(ui.page < pages)
+  w.header:SetShown(ui.tab == "sell")
+  w.sort:SetShown(ui.tab == "sell")
+  w.sort:SetText(SORTS[settings.sort] or SORTS.ready)
+  w.sort:SetEnabled(not sell.state)
   for r = 1, ROWS do
     local row, line = w.rows[r], lines[(ui.page - 1) * ROWS + r]
     if line then
@@ -1553,6 +1706,15 @@ Refresh = function()
       row.name:SetText(line.name)
       row.name:SetAlpha(line.dim and 0.6 or 1)
       row.detail:SetText(line.detail or "")
+      row.detail:SetPoint("BOTTOMLEFT", line.mark and 68 or 52, 2)
+      row.detail:SetShown(line.cols == nil)
+      row.mark:SetShown(line.mark ~= nil)
+      if line.mark then row.mark:SetTexture(line.mark) end
+      for c = 1, 3 do
+        row.cols[c]:SetText(line.cols and line.cols[c] or "")
+        row.cols[c]:SetShown(line.cols ~= nil)
+        row.cols[c]:SetAlpha(line.dim and 0.6 or 1)
+      end
       row.bg:SetShown(line.isNext and true or false)
       row.check:SetShown(line.check and true or false)
       row.check:SetChecked(line.row and line.row.checked or false)
@@ -1571,6 +1733,9 @@ Refresh = function()
   else
     text, label, enabled = SellPreview(d)
     if buy.state then enabled = false end
+    if enabled and not sell.state and PostWait() > 0 then  -- a moment between posts (POST_GAP)
+      label, enabled = ("Wait %d s"):format(math.ceil(PostWait())), false
+    end
   end
   w.preview:SetText(text)
   w.action:SetText(label)
@@ -1579,7 +1744,7 @@ Refresh = function()
   if ui.tab == "buy" then
     skippable = buy.state == "confirm" or (not buy.state and NextOffer() ~= nil)
   else
-    skippable = sell.state == "confirm" or (not sell.state and NextRow() ~= nil)
+    skippable = sell.state == "confirm" or (not sell.state and Chosen() ~= nil)
   end
   w.skip:SetEnabled(skippable and ahOpen)
   w.save:SetShown(visit.bought > 0 or visit.posted > 0)
@@ -1686,6 +1851,26 @@ local function MakeWindow()
   w.summary:SetPoint("TOPRIGHT", -14, -74)
   w.summary:SetJustifyH("LEFT")
 
+  -- the Sell list's legend and column names, over its three prices (hover the legend for more)
+  w.header = CreateFrame("Frame", nil, frame)
+  w.header:SetSize(WIDTH - 28, 14)
+  w.header:SetPoint("TOPLEFT", 14, ROW_TOP + 15)
+  local legend = CreateFrame("Frame", nil, w.header)
+  legend:SetSize(130, 14)
+  legend:SetPoint("LEFT", 0, 0)
+  legend:EnableMouse(true)
+  legend:SetScript("OnEnter", function(self) LegendTooltip(self) end)
+  legend:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  local key = legend:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  key:SetPoint("LEFT", 2, 0)
+  key:SetText("|T" .. MARK_YES .. ":12|t posts  |T" .. MARK_NO .. ":12|t held back")
+  for c, label in ipairs({ "List today", "Lowest now", "Average" }) do
+    local name = w.header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    name:SetPoint("RIGHT", -4 - (3 - c) * 100, 0)
+    name:SetJustifyH("RIGHT")
+    name:SetText(label)
+  end
+
   w.rows = {}
   for r = 1, ROWS do
     local row = CreateFrame("Button", nil, frame)
@@ -1712,6 +1897,25 @@ local function MakeWindow()
     row.detail:SetPoint("RIGHT", -2, 0)
     row.detail:SetJustifyH("LEFT")
     row.detail:SetWordWrap(false)
+    row.mark = row:CreateTexture(nil, "ARTWORK")  -- check mark: posts; X: held back
+    row.mark:SetSize(12, 12)
+    row.mark:SetPoint("BOTTOMLEFT", 52, 2)
+    row.cols = {}
+    for c = 1, 3 do  -- List today, Lowest now, Average: right-aligned under the header's names
+      local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      col:SetSize(96, 12)
+      col:SetPoint("BOTTOMRIGHT", -4 - (3 - c) * 100, 2)
+      col:SetJustifyH("RIGHT")
+      col:SetWordWrap(false)
+      row.cols[c] = col
+    end
+    row:SetScript("OnClick", Safely(function(self)
+      if ui.tab ~= "sell" or not self.data then return end
+      if IsModifiedClick and IsModifiedClick() and HandleModifiedItemClick and HandleModifiedItemClick(self.link) then
+        return  -- shift-click links the item in chat, as anywhere in the game
+      end
+      Choose(self.data)
+    end))
     row:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
       if self.link then GameTooltip:SetHyperlink(self.link) elseif self.itemID then GameTooltip:SetItemByID(self.itemID) end
@@ -1736,6 +1940,15 @@ local function MakeWindow()
     ui.page = ui.page + 1
     Refresh()
   end)
+  w.sort = Button(frame, SORTS.ready, 120, 20)
+  w.sort:SetPoint("TOPRIGHT", -12, ROW_TOP - ROWS * ROW_H - 2)
+  w.sort:SetScript("OnClick", Safely(function()
+    settings.sort = settings.sort == "bag" and "ready" or "bag"
+    if not sell.state then SortSell() end
+    Refresh()
+  end))
+  Tooltip(w.sort, "How the Sell list is ordered: ready to post first (check marks, then X's), or the way your "
+    .. "bags hold them. Click to switch.")
 
   w.preview = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   w.preview:SetPoint("TOPLEFT", 14, ROW_TOP - ROWS * ROW_H - 26)
@@ -1820,6 +2033,7 @@ handlers.ADDON_LOADED = function(name)
     settings[k] = Clamp(math.floor(tonumber(settings[k]) or DEFAULTS[k]), r[1], r[2])
   end
   if settings.duration ~= 1 and settings.duration ~= 2 and settings.duration ~= 3 then settings.duration = DEFAULTS.duration end
+  if not SORTS[settings.sort] then settings.sort = DEFAULTS.sort end
   for _, t in ipairs({ "spent", "got", "sell", "log" }) do
     if type(settings[t]) ~= "table" then settings[t] = {} end
   end
@@ -1837,6 +2051,7 @@ end
 handlers.AUCTION_HOUSE_SHOW = function()
   ahOpen = true
   visit = { spent = 0, bought = 0, posted = 0 }
+  sell.gap, sell.readyAt = POST_GAP, 0  -- a new visit starts with the short wait between posts
   wipe(search.queue)
   search.job = nil
   MakeAHButton()
@@ -1882,7 +2097,7 @@ handlers.AUCTION_HOUSE_CLOSED = function()
   wipe(buy.notes)
   buy.total, buy.done, buy.scanned = 0, 0, false
   wipe(sell.rows)  -- bag contents change while you're away: scan again next time
-  sell.scanned = false
+  sell.scanned, sell.chosen = false, nil
   frame:Hide()
   if visit.bought > 0 or visit.posted > 0 then
     Print(("This visit: bought %d for %s, posted %d. Type /reload to save Itemdex's record of it now "
@@ -1991,11 +2206,20 @@ handlers.AUCTION_HOUSE_SHOW_ERROR = function(err)
     Say("The auction house refused " .. p.name .. ": " .. ErrorText(err) .. " Nothing was bought.")
   elseif sell.state == "posting" then
     local p = sell.pending
+    if err == IS_BUSY then return Refused(p) end  -- "The Auction House is busy": too fast
     ClearPost()
     Say("The auction house refused " .. p.name .. ": " .. ErrorText(err) .. " Nothing was posted.")
   end
   Refresh()
 end
+
+-- The game's red error text, or a system line in chat, saying a post came too fast.
+local function PostTooFast(text)
+  local p = sell.pending
+  if p and sell.state == "posting" and GetTime() - p.at < WAIT and TooFast(text) then Refused(p) end
+end
+handlers.UI_ERROR_MESSAGE = function(a, b) PostTooFast(type(b) == "string" and b or a) end  -- (type, text)
+handlers.CHAT_MSG_SYSTEM = function(text) PostTooFast(text) end
 
 -- posting: the outcome. AUCTION_HOUSE_AUCTION_CREATED doesn't say which item; Itemdex posts one
 -- thing at a time, so it's the one waiting.
@@ -2038,7 +2262,9 @@ local function SaveBags()
   end
   if type(settings.bags) ~= "table" then settings.bags = {} end
   local who = tostring(UnitName("player") or "?") .. " - " .. tostring(GetRealmName() or "")
-  settings.bags[who] = { t = time(), items = items }
+  -- the faction says which auction house is the character's own (Blackwater is everyone's)
+  local faction = UnitFactionGroup and UnitFactionGroup("player")
+  settings.bags[who] = { t = time(), items = items, faction = type(faction) == "string" and faction or nil }
 end
 
 handlers.PLAYER_ENTERING_WORLD = function() SaveBags() end
@@ -2084,7 +2310,11 @@ Help = function()
     tostring(DurationHours(settings.duration) or settings.duration), table.concat(hours, ", "), hours[DEFAULTS.duration] or "?"))
   Print(("  /itemdex autoscan %s - scan by itself when the auction house opens [on]"):format(settings.autoscan and "on" or "off"))
   Print(("  /itemdex gear %s - tick weapons and armor to sell, like trade goods [off]"):format(settings.gear and "on" or "off"))
-  Print("  Hover a line on the Sell tab to see what it was compared with.")
+  Print(("  /itemdex sort %s - order the Sell list: ready (check marks first, then X's) or bag (as your bags hold them) "
+    .. "[ready] (the button under the list)"):format(settings.sort))
+  Print("  On the Sell tab: |T" .. MARK_YES .. ":0|t Itemdex posts it at List today; |T" .. MARK_NO
+    .. ":0|t it holds it back (hover the line to see why). Click any line, then Post, to post it now: an X line goes "
+    .. "up at its grey List today price.")
   Print("  /itemdex reset - forget what you bought from the current list (its spending and counts)")
 end
 
@@ -2122,6 +2352,10 @@ SlashCmdList.ITEMDEX = function(msg)
   elseif cmd == "autoscan" and (value == "on" or value == "off") then
     settings.autoscan = value == "on"
     Print("Scanning by itself when the auction house opens: " .. value .. ".")
+  elseif cmd == "sort" and SORTS[value] then
+    settings.sort = value
+    if not sell.state then SortSell() end
+    Print(value == "bag" and "The Sell list follows your bags." or "The Sell list shows what's ready to post first.")
   elseif cmd == "gear" and (value == "on" or value == "off") then
     settings.gear = value == "on"
     Print("Weapons and armor ticked to sell: " .. value .. ". It counts from the next bag scan; what you tick or "

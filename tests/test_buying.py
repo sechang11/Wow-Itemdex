@@ -1,0 +1,270 @@
+"""Buying to resell (buying.py): sell chance from similar items, fees, the margin, and the order."""
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from itemdex import buying, db, items, web  # noqa: E402
+from itemdex.config import Settings  # noqa: E402
+
+TUNIC, ROBE, CAPE, SILK, LINEN, BLADE, SABRE = 60, 61, 62, 4306, 2589, 70, 71
+EAGLE, TIGER = 12718, 12727  # random suffixes: "of the Eagle", "of the Tiger"
+T = 1_800_000_000
+
+
+class BuyingTests(unittest.TestCase):
+    """PvP Alliance (5% cut). Leather chests of the Eagle at levels 10-19 sold 12 of 20 fairly priced
+    auctions; of the Tiger, 1 of 20; Silk Cloth 40 of 50. Listed now: a Gypsy Tunic of the Eagle and
+    one of the Tiger at 1g against a 2g regular price, a Silk ladder from 1c under its 1.9s average,
+    a cloak of the Eagle a little under its price, and a few cheap Linen Cloth."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.settings = Settings(db_path=Path(cls.tmp.name) / "buy.db")
+        conn = cls.conn = db.connect(cls.settings.db_path)
+        chest = {"class_id": 4, "class_name": "Armor", "subclass_id": 2, "subclass_name": "Leather",
+                 "inventory_type": "CHEST", "quality": "UNCOMMON", "sell_price": 500, "stackable": 0, "max_count": 1}
+        items.save_items(conn, [
+            {"id": TUNIC, "name": "Gypsy Tunic", "required_level": 15, **chest},
+            {"id": ROBE, "name": "Scouting Robe", "required_level": 17, **chest},
+            {"id": CAPE, "name": "Sage's Cloak", "required_level": 30, **dict(chest, subclass_id=1, subclass_name="Cloth",
+                                                                              inventory_type="CLOAK", sell_price=900)},
+            {"id": SILK, "name": "Silk Cloth", "class_id": 7, "class_name": "Trade Goods", "subclass_id": 5,
+             "sell_price": 150, "stackable": 1, "max_count": 20},
+            {"id": LINEN, "name": "Linen Cloth", "class_id": 7, "class_name": "Trade Goods", "subclass_id": 5,
+             "sell_price": 13, "stackable": 1, "max_count": 20},
+            # blue swords: no random suffix, the item is just the item
+            {"id": BLADE, "name": "Blade of Hanna", "class_id": 2, "class_name": "Weapon", "subclass_id": 7,
+             "subclass_name": "Sword", "inventory_type": "WEAPON", "quality": "RARE", "required_level": 45,
+             "sell_price": 2_000, "stackable": 0, "max_count": 1},
+            {"id": SABRE, "name": "Sabre of Doom", "class_id": 2, "class_name": "Weapon", "subclass_id": 7,
+             "subclass_name": "Sword", "inventory_type": "WEAPON", "quality": "RARE", "required_level": 48,
+             "sell_price": 2_000, "stackable": 0, "max_count": 1},
+        ])
+        cls.source = db.upsert_source(conn, "forever:110", "PvP · Alliance", "house", house_id=110, ruleset="pvp",
+                                      faction="alliance")["id"]
+        cls.horde = db.upsert_source(conn, "forever:111", "PvP · Horde", "house", house_id=111, ruleset="pvp",
+                                     faction="horde")["id"]
+        cls.blackwater = db.upsert_source(conn, "forever:112", "PvP · Blackwater", "house", house_id=112, ruleset="pvp",
+                                          faction="blackwater")["id"]
+        v = db.variant_ids(conn, [(TUNIC, str(EAGLE), 0), (TUNIC, str(TIGER), 0), (ROBE, str(EAGLE), 0),
+                                  (ROBE, str(TIGER), 0), (CAPE, str(EAGLE), 0), (SILK, "", 0), (LINEN, "", 0),
+                                  (BLADE, "", 0), (SABRE, "", 0)])
+        cls.v = {"tunic eagle": v[(TUNIC, str(EAGLE), 0)], "tunic tiger": v[(TUNIC, str(TIGER), 0)],
+                 "robe eagle": v[(ROBE, str(EAGLE), 0)], "robe tiger": v[(ROBE, str(TIGER), 0)],
+                 "cape": v[(CAPE, str(EAGLE), 0)], "silk": v[(SILK, "", 0)], "linen": v[(LINEN, "", 0)],
+                 "blade": v[(BLADE, "", 0)], "sabre": v[(SABRE, "", 0)]}
+        day = T // 86400 * 86400
+        with conn:
+            conn.executemany("INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+                (cls.source, cls.v["robe eagle"], day, 2, 8, 6, 0, 0), (cls.source, cls.v["robe eagle"], day, 3, 12, 6, 0, 0),
+                (cls.source, cls.v["robe tiger"], day, 3, 20, 1, 0, 0),
+                (cls.source, cls.v["silk"], day, 3, 50, 40, 0, 0),
+                (cls.source, cls.v["silk"], day, 6, 30, 0, 0, 0),  # overpriced ones don't count
+                (cls.source, cls.v["sabre"], day, 3, 20, 15, 0, 0),  # rare one-handed swords at 40-49 sell well
+                # Blackwater: Silk sells there too, and Horde's own numbers never mix with Alliance's
+                (cls.blackwater, cls.v["silk"], day, 3, 10, 6, 0, 0),
+                (cls.horde, cls.v["robe tiger"], day, 3, 40, 40, 0, 0),
+            ])
+            cur = ("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, auctions, "
+                   "normal, spread, sold7, sold_day, sale_price, proven) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            conn.executemany(cur, [
+                (cls.source, cls.v["tunic eagle"], TUNIC, T, 10_000, 10_000, 1, 1, 20_000, 0.1, 0, 0, None, 1),
+                (cls.source, cls.v["tunic tiger"], TUNIC, T, 10_000, 10_000, 1, 1, 20_000, 0.1, 0, 0, None, 1),
+                (cls.source, cls.v["robe eagle"], ROBE, T, 21_000, 21_000, 2, 2, 20_000, 0.1, 3, 0.43, 19_000, 1),
+                (cls.source, cls.v["cape"], CAPE, T, 15_500, 15_500, 1, 1, 20_000, 0.1, 0, 0, None, 1),
+                (cls.source, cls.v["silk"], SILK, T, 100, 150, 400, 40, 200, 0.1, 70, 10, 190, 1),
+                (cls.source, cls.v["linen"], LINEN, T, 50, 90, 5, 1, 100, 0.1, 40, 6, 100, 1),
+                (cls.source, cls.v["robe tiger"], ROBE, T, 5_000, 5_000, 1, 1, None, None, 0, 0, None, 0),  # no price
+                (cls.source, cls.v["blade"], BLADE, T, 30_000, 30_000, 1, 1, 60_000, 0.1, 0, 0, None, 1),
+                # on Blackwater, Silk goes for 3.8s; on Horde, 9s (Alliance can't sell there)
+                (cls.blackwater, cls.v["silk"], SILK, T, 350, 360, 50, 5, 400, 0.1, 28, 4, 380, 1),
+                (cls.horde, cls.v["silk"], SILK, T, 900, 900, 50, 5, 900, 0.1, 70, 10, 900, 1),
+            ])
+            conn.executemany("INSERT INTO ladder VALUES (?, ?, ?, ?, ?)", [
+                (cls.source, cls.v["blade"], 30_000, 1, 1),
+                (cls.source, cls.v["tunic eagle"], 10_000, 1, 1), (cls.source, cls.v["tunic tiger"], 10_000, 1, 1),
+                (cls.source, cls.v["cape"], 15_500, 1, 1),
+                (cls.source, cls.v["silk"], 100, 30, 3), (cls.source, cls.v["silk"], 120, 40, 2),
+                (cls.source, cls.v["silk"], 170, 100, 5),
+                (cls.source, cls.v["linen"], 50, 5, 1),
+            ])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.conn.close()
+        cls.tmp.cleanup()
+
+    def rows(self, **kw):
+        return {r["name"]: r for r in buying.plan(self.conn, self.source, **kw)["rows"]}
+
+    def test_expected_net_counts_the_cut_the_deposits_and_the_odds(self):
+        # always sells: the price after the cut, and no deposit lost
+        self.assertAlmostEqual(buying.expected_net(10_000, 0.05, 1.0, 600, 1_000), 9_500)
+        # never sells: three deposits lost, then the vendor's price
+        self.assertAlmostEqual(buying.expected_net(10_000, 0.05, 0.0, 600, 1_000), 1_000 - 3 * 600)
+        # half the time: sold within 3 tries 7/8 of the time; deposits lost 1/2 + 1/4 + 1/8 of a time
+        self.assertAlmostEqual(buying.expected_net(10_000, 0.05, 0.5, 600, 1_000),
+                               9_500 * 0.875 - 600 * 0.875 + 1_000 * 0.125)
+        self.assertEqual((buying.deposit_rate(24, False), buying.deposit_rate(8, False), buying.deposit_rate(2, True)),
+                         (0.60, 0.20, 0.75))
+        with self.assertRaises(ValueError):
+            buying.deposit_rate(12, False)
+
+    def test_sell_chance_leans_on_similar_gear(self):
+        chances = buying.sell_chances(self.conn, self.source, [self.v["tunic eagle"], self.v["tunic tiger"], self.v["silk"],
+                                                               self.v["cape"]])
+        house = (12 + 1 + 40 + 15) / 110  # every fairly priced auction on Alliance that ended: 68 of 110 sold
+        leather = (13 + 10 * house) / 50
+        eagle = (12 + 10 * leather) / 30
+        self.assertAlmostEqual(chances[self.v["tunic eagle"]]["p"], round(eagle, 4))
+        self.assertEqual(chances[self.v["tunic eagle"]]["basis"], "similar")  # none of its own: the Eagle chests'
+        self.assertAlmostEqual(chances[self.v["tunic tiger"]]["p"], round((1 + 10 * leather) / 30, 4))
+        silk_group = (40 + 10 * ((40 + 10 * house) / 60)) / 60
+        self.assertAlmostEqual(chances[self.v["silk"]]["p"], round((40 + 4 * silk_group) / 54, 4))
+        self.assertEqual(chances[self.v["silk"]]["basis"], "item")
+        # a cloth cloak of the Eagle: nothing similar has ended yet, so the house's rate
+        self.assertEqual(chances[self.v["cape"]]["basis"], "category")
+        self.assertAlmostEqual(chances[self.v["cape"]]["p"], round(house, 4))
+        # suffix gear pools by suffix stats, slot, armor type and level bracket; other items stand alone
+        self.assertEqual(buying.demand_key(TUNIC, 4, 2, "CHEST", 15, str(EAGLE))[:5], ("suffix", 4, 2, "INVTYPE_CHEST", EAGLE))
+        self.assertEqual(buying.demand_key(TUNIC, 4, 2, "ROBE", 19, str(EAGLE)), buying.demand_key(ROBE, 4, 2, "CHEST", 17, str(EAGLE)))
+        self.assertNotEqual(buying.demand_key(TUNIC, 4, 2, "CHEST", 15, str(EAGLE)), buying.demand_key(TUNIC, 4, 2, "CHEST", 25, str(EAGLE)))
+        self.assertEqual(buying.demand_key(SILK, 7, 5, None, 0, ""), ("item", SILK))
+
+    def test_verdicts(self):
+        rows = self.rows()
+        tunic = rows["Gypsy Tunic of the Eagle"]
+        # sells 52.6% of the time like the other Eagle chests: 2g after the 5% cut, deposit 60% of 5s
+        p = tunic["chance"]
+        net = buying.expected_net(20_000, 0.05, p, 300, 500)
+        self.assertEqual((tunic["verdict"], tunic["deposit"], tunic["net"], tunic["max"]),
+                         ("buy", 300, round(net), int(net // 1.15)))
+        self.assertEqual((tunic["units"], tunic["cost"], tunic["profit"], tunic["slots"]), (1, 10_000, round(net - 10_000), 1))
+        self.assertEqual((tunic["suffix"], tunic["bracket"], tunic["resale_basis"]), ("of the Eagle", [10, 19], "regular"))
+        # just as cheap, but the Tiger ones hardly ever sell: left out
+        self.assertEqual(rows["Gypsy Tunic of the Tiger"]["verdict"], "doesn't sell")
+        # 15.5s against 2g: after deposits and the odds the most to pay is under it
+        cape = rows["Sage's Cloak of the Eagle"]
+        self.assertEqual((cape["verdict"], cape["units"]), ("margin too thin", 0))
+        self.assertLess(cape["max"], 15_500)
+        # Silk: resold at its 1.9s average; buys what's under the max, no more than a week's sales (70)
+        silk = rows["Silk Cloth"]
+        self.assertEqual((silk["verdict"], silk["resale_basis"], silk["units"], silk["cost"], silk["slots"]),
+                         ("buy", "sales", 70, 30 * 100 + 40 * 120, 4))
+        # 5 Linen at 50c: margin enough, profit too small for the clicks
+        self.assertEqual(rows["Linen Cloth"]["verdict"], "too small")
+        # no regular price backed by sales or a market: not even a look
+        self.assertNotIn("Scouting Robe of the Tiger", rows)
+        # neutral houses' deposits are steep: a 24-hour post at Blackwater costs three times the vendor price
+        self.assertEqual(buying.deposit_rate(24, True), 3.0)
+
+    def test_buying_order_fits_the_budget_and_the_bags(self):
+        plan = buying.plan(self.conn, self.source)
+        buy = [r for r in plan["rows"] if r["verdict"] == "buy"]
+        self.assertEqual([r["name"] for r in buy], ["Blade of Hanna", "Gypsy Tunic of the Eagle", "Silk Cloth"])  # by profit
+        self.assertEqual([r["take"] for r in buy], [1, 1, 70])
+        self.assertEqual(plan["rows"][-1]["verdict"] != "buy", True)
+        # 50s: the blade (3g) and the tunic (1g) don't fit, so Silk: 30 at 1c and 16 at 1.2c
+        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, budget=5_000)["rows"]}
+        self.assertEqual((rows["Blade of Hanna"]["take"], rows["Gypsy Tunic of the Eagle"]["take"],
+                          rows["Silk Cloth"]["take"], rows["Silk Cloth"]["spend"]), (0, 0, 46, 30 * 100 + 16 * 120))
+        # two bag slots: the gear first (a slot each for far more than a stack of Silk makes)
+        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, slots=2)["rows"]}
+        self.assertEqual((rows["Blade of Hanna"]["take"], rows["Gypsy Tunic of the Eagle"]["take"], rows["Silk Cloth"]["take"]),
+                         (1, 1, 0))
+        # three: one stack of Silk too
+        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, slots=3)["rows"]}
+        self.assertEqual(rows["Silk Cloth"]["take"], 20)
+        self.assertAlmostEqual(rows["Silk Cloth"]["gain"], rows["Silk Cloth"]["net"] * 20 - 20 * 100, delta=10)
+        # shorter auctions risk smaller deposits
+        self.assertGreater(self.rows(hours=8)["Gypsy Tunic of the Eagle"]["net"], self.rows()["Gypsy Tunic of the Eagle"]["net"])
+
+    def test_gear_without_a_suffix_leans_on_its_kind(self):
+        # blues have no random suffix: the item is just the item, pooled with its kind (rare one-handed
+        # swords at levels 40-49), then the category
+        self.assertEqual(buying.demand_key(BLADE, 2, 7, "WEAPON", 45, "", "RARE"), ("kind", 2, 7, "INVTYPE_WEAPON", "RARE", 4))
+        self.assertNotEqual(buying.demand_key(BLADE, 2, 7, "WEAPON", 45, "", "RARE"),
+                            buying.demand_key(BLADE, 2, 7, "WEAPON", 45, "", "UNCOMMON"))
+        blade = self.rows()["Blade of Hanna"]
+        self.assertEqual((blade["kind"], blade["gear"], blade["suffix"], blade["bracket"], blade["chance_basis"]),
+                         ("kind", True, None, [40, 49], "similar"))
+        self.assertEqual((blade["group_ended"], blade["group_sold"]), (20, 15))
+        self.assertEqual(blade["verdict"], "buy")  # 3g against a 6g regular price, and its kind sells
+
+    def test_blackwater_is_for_arbitrage_and_the_factions_stay_apart(self):
+        # Silk bought on Alliance, resold on Blackwater: Blackwater's price, sales, cut and deposits
+        plan = buying.plan(self.conn, self.source, sell_source=self.blackwater, hours=2)
+        self.assertEqual((plan["sell_name"], plan["cut"], plan["deposit_rate"]), ("PvP · Blackwater", 0.15, 0.75))
+        silk = next(r for r in plan["rows"] if r["name"] == "Silk Cloth")
+        self.assertEqual((silk["resale"], silk["resale_basis"], silk["there_low"], silk["deposit"]), (380, "sales", 350, 112))
+        self.assertEqual(silk["units"], 28)  # no more than Blackwater sells in a week
+        # Blackwater's own sell chance: 6 of 10 there, pulled toward its (only) category's, not Alliance's 40 of 50
+        self.assertLess(silk["chance"], 0.65)
+        # a 24-hour auction at Blackwater risks 3 times the vendor price: 4.5s a try on 1.5s Silk
+        silk24 = next(r for r in buying.plan(self.conn, self.source, sell_source=self.blackwater)["rows"]
+                      if r["name"] == "Silk Cloth")
+        self.assertEqual(silk24["deposit"], 450)
+        self.assertLess(silk24["net"], silk["net"])
+        # Alliance and Horde can't trade: Horde's 9s Silk is no use to an Alliance character
+        with self.assertRaises(ValueError):
+            buying.plan(self.conn, self.source, sell_source=self.horde)
+        # and Horde's demand never leaks into Alliance's: the Tiger robes sold 40 of 40 there
+        self.assertEqual(self.rows()["Gypsy Tunic of the Tiger"]["verdict"], "doesn't sell")
+        # back the other way: buy on Blackwater, sell at home
+        back = buying.plan(self.conn, self.blackwater, sell_source=self.source)
+        self.assertEqual((back["sell_name"], back["cut"]), ("PvP · Alliance", 0.05))
+
+    def test_suffix_demand(self):
+        grid = buying.suffix_demand(self.conn, self.source)
+        self.assertEqual([k["key"] for k in grid["kinds"]][:4], ["cloth", "leather", "mail", "plate"])
+        rows = {r["suffix"]: r for r in grid["rows"]}
+        eagle = rows["of the Eagle"]
+        self.assertEqual((eagle["cells"]["leather"]["ended"], eagle["cells"]["leather"]["sold"],
+                          eagle["cells"]["leather"]["share"], eagle["cells"]["leather"]["items"]), (20, 12, 0.6, 2))
+        self.assertEqual(eagle["cells"]["cloak"]["ended"], 0)  # listed, nothing ended yet
+        self.assertIsNone(eagle["cells"]["cloak"]["share"])
+        self.assertEqual(rows["of the Tiger"]["cells"]["leather"]["share"], 0.05)
+        self.assertEqual(grid["rows"][0]["suffix"], "of the Eagle")  # the most sold a day first
+        # gear without a suffix comes after the suffixes, by quality
+        self.assertEqual([(r["suffix"], r["group"]) for r in grid["rows"]][-1], ("Rare (blue)", "quality"))
+        self.assertEqual((rows["Rare (blue)"]["cells"]["one-hand"]["ended"], rows["Rare (blue)"]["cells"]["one-hand"]["items"]),
+                         (20, 2))
+        self.assertEqual(buying.gear_kind(2, 1, "TWOHWEAPON"), "two-hand")
+        self.assertEqual(buying.gear_kind(2, 19, "RANGEDRIGHT"), "ranged")
+        self.assertEqual(buying.gear_kind(4, 0, "FINGER"), "jewelry")
+        self.assertIsNone(buying.gear_kind(7, 5, None))
+
+    def test_api(self):
+        api = web.Api(self.settings)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), web.make_handler(api))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}/api/"
+        try:
+            with urllib.request.urlopen(f"{base}buy?source={self.source}&budget=0.5&hours=8", timeout=10) as r:
+                data = json.loads(r.read())
+            self.assertEqual((data["budget"], data["hours"], data["deposit_rate"]), (5_000, 8, 0.2))
+            tunic = next(r for r in data["rows"] if r["name"] == "Gypsy Tunic of the Eagle")
+            self.assertEqual(tunic["slot"], "Chest")
+            with urllib.request.urlopen(f"{base}lab/demand?source={self.source}", timeout=10) as r:
+                self.assertEqual(json.loads(r.read())["rows"][0]["suffix"], "of the Eagle")
+            with urllib.request.urlopen(f"{base}buy?source={self.source}&sell={self.blackwater}", timeout=10) as r:
+                self.assertEqual(json.loads(r.read())["sell_name"], "PvP · Blackwater")
+            for bad in ("hours=12", "budget=-1", f"sell={self.horde}", "sell=999"):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(f"{base}buy?source={self.source}&{bad}", timeout=10)
+                self.assertEqual(caught.exception.code, 400)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

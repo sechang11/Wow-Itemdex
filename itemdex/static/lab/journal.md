@@ -35,9 +35,21 @@ One hour, and "sold" meant gone early, cancels included. The direction is clear 
 
 **Your call wins (addon 2.3).** You asked to override "won't post". Ticked lines the rules hold back now come up after the rest as **Post anyway**, priced 1c under the cheapest seller (this item or similar gear) or at its average, one click each; Skip keeps them.
 
-**Your bags on the website (addon 2.4).** Your idea: the addon now writes each character's bags into its saved file, and [Your bags](#/bags) reads that file in your browser and prices every item on all three houses, with the best house to sell it on. Only item numbers reach the website.
+**Your bags on the website (addon 2.4).** Your idea: the addon now writes each character's bags into its saved file, and [Your bags](#/bags) reads that file in your browser and prices every item on all three houses, with the best house to sell it on. Only item numbers reach the website. Live at 14:22.
 
-**Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought.
+**Addon 2.5: marks instead of reasons.** Your call, again: the Sell tab's long "won't post" text is gone. Each line has a check mark (posts) or an X (held back; hover for why) and three prices: what it goes up at today, the lowest anyone else asks, and its average. Click any line, X or not, then Post, and that one goes up next. The list sorts check marks first once every price is in, or follows your bags (the button under it). A skipped line comes back with a click.
+
+**A buying rule.** You asked for two tests and an order, and for the AI to pick the numbers. An item must **sell**: at least 20% of fairly priced auctions like it bought, leaning on similar gear when it has little history. And it must **pay**: 15% expected profit after the cut, the deposits and the chance it doesn't sell, and 10 silver a lot. Then the budget and bag space go to the best profit for what each lot takes. The shopping list on the Addon page now works this way, with **Tick the best**; the [playbook](#/lab?tab=playbook) explains every number. The new [Demand](#/lab?tab=demand) tab maps suffix by kind of gear.
+
+**Do relists fake gear sales? Not much.** Every suffix showing 34% to 43% sold looked suspicious: maybe sellers taking gear down and putting it up again were counted as sales. We saved 11,391 uncommon armor auctions (levels 35–44, Alliance) at 14:32 and again at 15:32. Of the random-suffix gear counted as bought, 17% had a new auction of the same item show up that hour, against 10% for gear that didn't go and 20% for gear that just ran out. A relist rule would throw out about as many real sales as relists, so there isn't one. The even sell-through looks real: the market prices unpopular suffixes lower, and at their own fair prices they sell about as often.
+
+**Gear without a suffix is just the item.** You pointed out that only greens carry random suffixes: blues, purples and whites are just themselves. The buying rule now pools their demand with their kind (same slot, armor or weapon type, quality and level bracket: blue one-handed swords at 40–49), then their category, so a cheap blue with little history of its own still gets judged. The Demand tab adds rows for them by quality.
+
+**Three markets.** Your rule: Alliance, Horde and Blackwater are separate pools, so compare like with like. Every number on the site was already per house, but two places mixed them. Your bags offered Horde as the "best house" for an Alliance character, and the shopping list couldn't show Blackwater at all. Now the addon notes each character's faction, Your bags shows your own house with Blackwater beside it (what each item would net there after the 15% cut), and the shopping list's **Sell on** finds arbitrage to Blackwater with Blackwater's prices, demand, cut and deposits.
+
+**A wait between posts.** You hit "posting too quickly" in game. The addon now waits 2 seconds after each post (the button counts down). If the auction house refuses a post anyway, nothing goes up and the wait doubles for the rest of the visit. It never posts on its own: you still click.
+
+**Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought. Then a first small buy from the new shopping list, posting gear at 8 hours to test the deposit idea.
 
 ## Day 0: Thursday 2026-12-17, setting up
 

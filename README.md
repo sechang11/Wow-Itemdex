@@ -149,6 +149,11 @@ python dex.py serve --demo --open
       post target for each item.
   - **Best sellers:** by item, base item, random suffix or category, ranked by units or gold a day,
     with each one's sold share and time to sell.
+  - **Demand:** weapons and armor on one house as a heatmap: kinds of gear (cloth, leather, mail,
+    plate, cloaks, rings, off-hands, one-hand, two-hand, ranged) by random suffix (only greens have
+    one), then gear without a suffix by quality. Colored by sell chance (the share of fairly priced
+    auctions bought over two weeks; 10 ended or more) or by units sold a day, with a readout per
+    cell on hover or focus and a table view (`GET /api/lab/demand`).
   - **Timing:** when things sell, by hour of day, and whether the hour an auction is listed changes
     its odds.
   - **Price & speed:** the share of auctions that sold at each price level against the regular price,
@@ -206,12 +211,11 @@ and the download (`/downloads/Itemdex.zip`) isn't password-protected.
    `Itemdex\Itemdex`). Restart the game. If the AddOns list says *Out of date*, tick *Load out of
    date AddOns*. `HOW-TO.txt` in the zip explains every button.
 2. Pick the auction house and click **Download Data.lua for selling**: the prices the addon sells
-   by, with no shopping list. To buy deals too, tick them in the shopping list below it (nothing
-   starts ticked; filter by name, category and discount) and set a budget in gold. Items are taken
-   in the list's order until the budget runs out, each at most at its deal cutoff, the same "a deal
-   is at or below…" price the site shows; then **Download Data.lua with this list**. Hovering a
-   column name explains it. Save the file in the Itemdex folder named exactly `Data.lua`
-   (replacing the old one), and type `/reload` in game.
+   by, with no shopping list. To buy too, use the shopping list below it (see *Buying to resell*
+   below): set your budget, free bag slots and auction length, click **Tick the best** (nothing
+   starts ticked), then **Download Data.lua with this list**. Hovering a column name explains it.
+   Save the file in the Itemdex folder named exactly `Data.lua` (replacing the old one), and type
+   `/reload` in game.
 3. At the auction house the Itemdex window opens and searches by itself. Each purchase or post is
    one click; stackable goods take a second click to confirm the final price.
 
@@ -225,11 +229,21 @@ game confirms it.
 **Selling** (*Sell* tab, where the window opens when nothing is left to buy): everything in your
 bags that can be auctioned, priced item by item. Trade goods, consumables and anything in the sell
 plan start ticked; gear doesn't, unless you type `/itemdex gear on`. Each stackable item is one
-line, and all of it goes up in one post. **Post** posts the next ticked line, after checking it's
-still the same item in your bags. Auctions last 24 hours by default (2, 8 or 24). Hovering a line
-shows what it was compared with. Ticked lines the rules hold back come up after the rest as **Post
-anyway**, priced 1 copper under the cheapest seller (this item or similar gear), or at the average
-when nobody sells one; **Skip** keeps the item. With nothing to price it by, it can only be skipped.
+line, and all of it goes up in one post. Since 2.5 each line has a check mark (it posts) or an X
+(held back; hovering says why) and three prices: **List today** (what it goes up at; grey on an X
+line, the price if you post it anyway), **Lowest now** (the cheapest someone else asks) and
+**Average** (`~` in front: similar gear's). **Post** posts the next ticked line, after checking it's
+still the same item in your bags; **clicking a line**, ticked or not, makes it the next one.
+After each post the button waits 2 seconds ("Wait 2 s"): the auction house turns posts down when
+they come too fast. When it does anyway ("You're doing that too fast" in the error text or system
+chat, or its *IsBusy* error), nothing was posted and the wait doubles, up to 30 seconds, for the
+rest of the visit. It never posts by itself when the wait is over.
+Auctions last 24 hours by default (2, 8 or 24). Hovering a line shows what it was compared with.
+Ticked lines the rules hold back come up after the rest as **Post anyway**, priced 1 copper under
+the cheapest seller (this item or similar gear), or at the average when nobody sells one; **Skip**
+keeps the item (click a skipped line to bring it back). With nothing to price it by, it can only be
+skipped. The list is sorted once every price is in, check marks first, or by bag
+(`/itemdex sort bag`, or the button under the list).
 
 | On the auction house now | The addon |
 |---|---|
@@ -261,7 +275,8 @@ auctions don't count as others.
 
 Commands: `/itemdex` opens the window; `scan` searches again; `high 150`, `band 10`, `undercut 1`
 and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
-armor to sell; `reset` forgets what you bought from the current list; `help` lists them all. The
+armor to sell; `sort ready|bag` orders the Sell list; `reset` forgets what you bought from the
+current list; `help` lists them all, with the Sell tab's marks. The
 game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button
 does a `/reload`.
 
@@ -279,15 +294,44 @@ taken. Addons before 2.1 skip these; 2.1 grouped by suffix name, so it finds not
 for the auction house you picked on the website: use them at that house.
 
 **Your bags** (`/#/bags`, unlisted, linked from the Addon page): since 2.4 the addon keeps each
-character's bags in its saved file (`ItemdexSettings.bags["Name - Realm"] = {t, items = {{bag,
-slot, id, n, link, bound}}}`), updated as the bags change and written by the game on `/reload` or
-logout. The page reads that file (`WTF\Account\<account>\SavedVariables\Itemdex.lua`) in the
-browser with a small Lua table reader, keeps what it read in the browser's local storage until
-**Forget my bags**, and sends only item IDs and the bonus IDs of their links to
-`POST /api/bags` (`{"items": [{"id", "bonus"}]}`), which answers with each item's usual price,
-cheapest listing, units listed and sales per day on every house. The page lists the items by bag
-with their worth, the house that nets the most after its cut, and what the addon's rules would do
-with them at their default numbers.
+character's bags in its saved file (`ItemdexSettings.bags["Name - Realm"] = {t, faction, items =
+{{bag, slot, id, n, link, bound}}}`, the faction since 2.5), updated as the bags change and written
+by the game on `/reload` or logout. The page reads that file
+(`WTF\Account\<account>\SavedVariables\Itemdex.lua`) in the browser with a small Lua table reader,
+keeps what it read in the browser's local storage until **Forget my bags**, and sends only item IDs
+and the bonus IDs of their links to `POST /api/bags` (`{"items": [{"id", "bonus"}]}`), which answers
+with each item's usual price, cheapest listing, units listed and sales per day on every house. The
+page lists the items by bag on the character's own faction's house (Alliance and Horde are separate
+markets that never trade, so the other faction's house isn't offered; with a 2.4 file, any house),
+with their worth, how much more each would net at Blackwater after its 15% cut (an arbitrage
+check), and what the addon's rules would do with them at their default numbers.
+
+### Buying to resell
+
+The Addon page's shopping list is `buying.plan` (`GET /api/buy?source=&sell=&hours=&budget=&slots=`,
+budget in gold, slots in bag slots, 0 for no limit). Each house is its own market: Alliance and
+Horde buyers never meet, so a plan compares a house with itself. `sell` makes it an arbitrage:
+buy on `source`, resell on Blackwater (or from Blackwater, on a faction's house), with the selling
+house's price, sales, sell chance, cut and deposits; Alliance to Horde is refused. It looks at every
+item listed under its resale price after the cut (the average sale price over the week when at
+least 5 sold, else a regular price backed by a market or by sales) and gives each a verdict:
+- **doesn't sell:** a fairly priced listing (0.9–1.1× the regular price) of it is bought less than
+  20% of the time. That's its own share of the fairly priced auctions that ended over two weeks,
+  pulled toward its group's: gear with a random suffix (only greens have one) groups by suffix
+  stats, slot, armor or weapon type and 10-level bracket; other gear, which is just the item, by
+  slot, type, quality and bracket (blue leather chests at 40–49); anything else stands alone. The
+  group is pulled toward the category, and the category toward the house.
+- **margin too thin:** the expected net per unit, resold at its usual price after the cut if one of
+  three listings sells, minus the deposits of the listings that don't, plus a vendor's price if
+  none does, beats no listing by 15%. That's what sets each lot's **max price**.
+- **too small:** the lot's expected profit is under 10 silver.
+- **buy:** none of these. Units: what's listed at or under the max, no more than a week's sales;
+  gear one at a time.
+
+Deposits use Classic's rates (`buying.DEPOSIT`: 5/20/60% of the vendor price for 2/8/24 hours,
+75/150/300% at Blackwater); the addon shows the real deposit before each post. The lots that pass
+come in buying order, by expected profit for their share of the budget plus their share of the
+bag space, with `take`, the units that fit both in that order (**Tick the best** ticks those).
 
 ## How deals are found
 
@@ -539,6 +583,8 @@ itemdex/categories.py the in-game auction house's categories: order, names, what
 itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
 itemdex/sales.py     estimated sales: what changed between two snapshots, and how auctions ended
 itemdex/lab.py       the Lab's market statistics: best sellers, hours, sell-through by price
+itemdex/buying.py    buying to resell: sell chance (pooled with similar gear), fees, the margin,
+                     the buying order; the Demand heatmap's numbers
 itemdex/static/lab/  the Lab's documents: playbook, journal, guide (Markdown)
 itemdex/retention.py the 30-day limit from Blizzard's API terms
 itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily

@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, categories, collect, db, lab, retention, suffixes
+from . import addon, analyze, buying, categories, collect, db, lab, retention, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -709,6 +709,34 @@ class Api:
         source = self._source_id(conn, q)
         return {"source": source, **lab.sellthrough(conn, source, variant_id=_int(q, "variant"),
                                                     class_id=_int(q, "class"))}
+
+    def get_lab_demand(self, conn, q):
+        """Random-suffix gear by suffix and kind of gear: how often it sells, how much (buying.py)."""
+        return buying.suffix_demand(conn, self._source_id(conn, q))
+
+    def get_buy(self, conn, q):
+        """What to buy on one house to resell (buying.plan): there, or on Blackwater (`sell`, the house
+        to resell on: an arbitrage after its 15% cut). The lots under their resale price, each with
+        its verdict, in buying order for a budget (gold) and bag space (slots)."""
+        source = self._source_id(conn, q)
+        hours = _int(q, "hours", 24)
+        if hours not in buying.HOURS:
+            raise BadRequest(f"hours must be one of {', '.join(map(str, buying.HOURS))}")
+        budget = _float(q, "budget", 0.0)
+        if budget < 0:
+            raise BadRequest("budget must be 0 or more gold")
+        sell = _int(q, "sell")
+        if sell is not None and conn.execute("SELECT 1 FROM sources WHERE id = ?", (sell,)).fetchone() is None:
+            raise BadRequest("unknown auction house to sell on")
+        try:
+            out = buying.plan(conn, source, sell_source=sell, hours=hours, budget=round(budget * 10_000),
+                              slots=_int(q, "slots", 0, 0, 10_000))
+        except ValueError as e:
+            raise BadRequest(str(e)) from None
+        for r in out["rows"]:
+            if r["inventory_type"]:
+                r["slot"] = SLOTS.get(SLOT_ALIASES.get(r["inventory_type"], r["inventory_type"]), r["inventory_type"])
+        return out
 
     def get_ah_listings(self, conn, q):
         """Every auction for one item in one house, cheapest buyout first (bid-only last)."""

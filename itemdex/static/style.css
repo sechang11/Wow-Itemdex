@@ -249,6 +249,18 @@ button.primary:hover:not([disabled]) { background: #ffd56b; border-color: #ffd56
 /* addon page */
 .steps { padding: 6px 18px; margin: 0 0 8px; }
 .steps li { margin: 8px 0; }
+/* the Addon page: install once, your house, then how to sell and how to buy, side by side */
+.steps h2 { margin: 10px 0 2px; font-size: 16px; }
+.steps ol { padding-left: 22px; }
+.howto-setup { margin-bottom: 18px; }
+.house-pick { margin: 0 0 16px; }
+.house-pick .sub { flex: 1 1 320px; margin: 0 0 6px; }
+.howto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 16px; align-items: start; }
+.howto-grid > .howto-card { margin: 0; padding-bottom: 12px; }  /* side by side: no .panel + .panel gap on top */
+.howto-card .sub { margin: 4px 0 6px; }
+.howto-card li button.primary { margin-left: 4px; padding: 4px 12px; }
+.addon-fresh { margin: 12px 2px 0; }
+.linkbtn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .steps a, .rules a { color: var(--accent); }
 .section-title { margin: 26px 0 10px; font-size: 17px; }
 .addon-get { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; margin: 10px 0; }
@@ -262,6 +274,7 @@ button.primary:hover:not([disabled]) { background: #ffd56b; border-color: #ffd56
 /* a column name with an explanation: dotted underline, help cursor (the explanation shows on hover) */
 th[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 4px; }
 .grid.shop tr.off td, .grid.shop tr.over td { opacity: 0.55; }
+.grid.shop tr.fail td { opacity: 0.45; }  /* cheap, but fails the buying rule (its pill says why) */
 .grid.shop input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--series-1); }
 .rules { padding: 14px 18px; }
 .rules table { margin: 6px 0 12px; }
@@ -332,6 +345,21 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
 .lab-doc pre code { border: 0; padding: 0; background: none; }
 .lab-doc .table-scroll { margin: 8px 0 14px; border: 1px solid var(--line); border-radius: 6px; }
 .lab-doc hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+/* the Demand heatmap: suffix rows, gear columns, 2px gaps in the surface color between cells */
+.heat-wrap { position: relative; }
+.heat { display: grid; gap: 2px; font-size: 12.5px; max-width: 900px; }
+.heat .hh { color: var(--text-2); font-size: 11.5px; text-align: center; align-self: end; padding-bottom: 4px; white-space: nowrap; }
+.heat .hl { padding-right: 12px; white-space: nowrap; align-self: center; line-height: 18px; }
+.heat .hc { height: 18px; border-radius: 2px; }
+.heat .hc.none { box-shadow: inset 0 0 0 1px var(--line); }
+.heat .hgroup { color: var(--text-2); font-size: 12px; padding: 12px 0 4px; }
+.shop-away { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.heat .hc:hover, .heat .hc:focus-visible { outline: 2px solid var(--text); outline-offset: -1px; }
+.heat-legend { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12px; margin: 0 0 10px; }
+.heat-legend .bar { width: 160px; height: 10px; border-radius: 2px; }
+.heat-legend .none-key { width: 14px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--line); margin-left: 10px; }
+.heat-wrap .tooltip { white-space: normal; width: 260px; }
+.heat-wrap .tableview { margin-top: 12px; }
 .flip-controls { align-items: flex-end; }
 .flip-controls #flip-total { flex: 1; align-self: center; }
 #flip-error { color: var(--serious); margin-bottom: 6px; }

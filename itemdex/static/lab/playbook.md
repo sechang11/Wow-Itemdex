@@ -135,6 +135,21 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 - **Undercut wars:** Black Lotus has 206 auctions on 65 price levels within 3% of each other. Don't post when the units listed under our price exceed a day of sales.
 - **Never post below** cost ÷ (1 − cut), except under a stop-loss.
 
+### When to buy: the rule (added 2026-12-18)
+The Addon page's shopping list applies this to every item listed under its usual price after the cut. It replaces "3σ and 25% under", which said nothing about fees or demand.
+
+1. **It sells.** Of the auctions like it that ended while fairly priced (0.9–1.1× the regular price) over two weeks, at least **20%** were bought. Thin items lean on similar ones: gear with a random suffix (only greens have one) on the same suffix stats, slot, armor or weapon type and 10-level bracket; other gear, which is just the item, on the same slot, type, quality and bracket (blue leather chests at 40–49); then everything on its category. Each level is pulled toward the one above it, so five auctions can't make or break an item. At 20% per listing, three tries sell half the time; under it, most of what you buy ends at a vendor after eating deposits.
+2. **It pays.** Expected net per unit = resale × (1 − cut) × P(sold within 3 listings) − deposit × (expected unsold listings) + vendor × P(never sold). Buy only where that beats the price by **15%**, and only lots worth **10 silver** or more.
+3. **Best first.** Lots go by expected profit ÷ (their share of the budget + their share of the bag space). With only gold short, that's the best return on cost; with only bags short, the most profit per slot. Commodities never take more than a week's sales; gear one at a time.
+
+**Three markets, never mixed.** Alliance, Horde and Blackwater each have their own buyers, so every number above is one house's: an Alliance buy is judged by Alliance sales, even when Horde wants the item more. Alliance and Horde can't trade. Blackwater, which both reach, is only for arbitrage (strategy 4, E3): the shopping list's **Sell on** runs the same rule with Blackwater's price, demand, 15% cut and deposits.
+
+**A percentage or an amount? Both, because the costs come in both kinds.** The cut is a share of the sale price. The deposit is a share of the *vendor* price, per listing, whatever you paid, so it weighs most on cheap gear that might not sell. Each lot also costs a buy click and a post click. The 15% is the cushion for prices that move and estimates that miss: a regular price is a median of the cheapest listings, and sales are inferred from snapshots. The 10 silver keeps tiny lots from eating clicks.
+
+**Deposits are big here.** Classic's rates are 5%, 20% and 60% of the vendor price for 2, 8 and 24 hours at a faction house, and 75%, 150% and 300% at Blackwater; the addon shows Forever's real one before every post. On gear selling near vendor price, a failed 24-hour listing costs over half the vendor price. Fairly priced auctions that sold did so in 2–3 hours on average (one day of data), so **8-hour auctions for gear** may keep most of the sales for a third of the risk. Test it: post half a batch at 8 hours and half at 24.
+
+**What the first day says about suffixes.** On Alliance every suffix sells about the same share of its fairly priced auctions, 34% to 43%, from *of the Bandit* to *of Spirit*. The market already prices the unpopular ones lower, so demand shows in price and volume more than in whether a fair listing sells: *of the Bandit* sold about 2,050 a day, *of Concentration* about 50. That's why the rule prices each item by its own sales and leans on suffix-and-slot groups only for the sell chance. A suffix that "doesn't sell" fails test 1 for the slots where it doesn't; the [Demand](#/lab?tab=demand) tab shows where.
+
 ## 3. The experiment program
 
 Run all three on **one bank character that holds only experiment gold.** Start it with exactly 250g.

@@ -27,8 +27,13 @@ itself (Blizzard doesn't allow addons to, and it shouldn't).
 - On the Itemdex website's Addon page, pick the auction house your character uses (check the
   faction and the server type) and click "Download Data.lua for selling". Get it just before you
   sell: what similar gear is listed at counts for 12 hours after the website saw it.
-- To buy deals too, tick them in the page's shopping list, set a budget, and click "Download
-  Data.lua with this list" under it instead.
+- To buy too, use the page's shopping list: it shows what's worth buying to resell (it sells,
+  and the margin pays for the cut, the deposits and the clicks). Set a budget and your free bag
+  slots, click "Tick the best" (or tick what you like), and click "Download Data.lua with this
+  list" under it instead. Each faction's auction house is its own market, so the list compares
+  your house with itself. To buy on yours and sell at Blackwater (an arbitrage, after its 15% cut
+  and its bigger deposits), pick Blackwater under "Sell on"; before posting there, download
+  "Data.lua for selling" with Blackwater picked, so Itemdex prices by that market.
 - Put the file in ...\AddOns\Itemdex, replacing the Data.lua there. It must be named exactly
   Data.lua: if your browser saved it as "Data (1).lua", rename it.
 - In game, type /reload. The game reads Data.lua only when you log in or /reload.
@@ -53,7 +58,9 @@ The window, top to bottom:
   Budget line               Budget, spent and left for this Data.lua; what you bought or posted
                             this visit; "scanning 4/12..." while it searches.
   The list                  What's next is highlighted. Hover a line for the item's tooltip; on
-                            the Sell tab it also shows what Itemdex compared the item with.
+                            the Sell tab it also shows what Itemdex compared the item with and why
+                            it will or won't post it.
+  Sort (Sell tab)           Under the list: "Sort: ready first" or "Sort: by bag". Click to switch.
   The line under the list   Says exactly what the big button does next, and why.
   Big button                Buy, Confirm, Post or Confirm post.
   Skip                      Leaves that one out (for this visit) and moves on.
@@ -79,6 +86,16 @@ BUYING (Buy tab)
 
 SELLING (Sell tab)
 - Click Sell. Itemdex lists what in your bags can go on the auction house and checks each price.
+- Each line has a mark and three prices:
+      check mark   Itemdex posts it at List today when you click Post
+      X            Itemdex holds it back for now (hover the line to see why)
+      hourglass    still checking its price
+      List today   what it goes up at now: just under the cheapest seller, or the plan's price.
+                   Grey on an X line: the price it goes up at only if you post it anyway.
+      Lowest now   the cheapest anyone else asks for it ("none": nobody else sells one)
+      Average      what it sold for lately; "~" in front: similar gear's average, when it has
+                   none of its own
+  The legend over the list says the same; hover it for the selling rules' numbers.
 - Ticked items get posted. Trade goods and consumables start ticked, and so does anything in the
   website's sell plan. Gear and everything else start unticked, so nothing you wear goes up by
   mistake; type /itemdex gear on to tick weapons and armor too. Click a box to change it: Itemdex
@@ -88,13 +105,24 @@ SELLING (Sell tab)
       just under the cheapest, 2g 0s 0c - deposit 1s 20c
   Click Post. Stackable goods: everything you carry of it goes up in one auction. Gear: one item
   per click.
-- Ticked lines Itemdex won't post (the line says why) come up after all the others, one by one:
+- After each post the button says "Wait 2 s" and counts down: the auction house turns posts down
+  when they come too fast ("You're doing that too fast", "The Auction House is busy"). If it
+  turns one down anyway, nothing was posted, the item stays in your bags, and the wait doubles
+  (4, 8, 16... up to 30 seconds) for the rest of that visit. Itemdex only waits: the next post is
+  still your click.
+- Click any line, ticked or not, check mark or X, to make it the next one: it's highlighted and
+  the big button posts it. Click it again to let go. An X line goes up at its grey List today
+  price:
       Post anyway? 5 x Healing Potion at 79c each (24 Hours)
-      Held back (its line says why). Suggested: just under the cheapest, 80c
-  The suggestion is just under the cheapest seller (this item, or similar gear), or its average
-  when nobody sells one. Click "Post anyway" to post it at that price, or Skip to keep it. With
-  nothing to base a price on, "Post anyway" stays off: post it from the auction house's own Sell
-  tab if you like. Hovering the line shows the suggestion too.
+      Held back: others sell at or near the average (80c)
+  That price is just under the cheapest seller (this item, or similar gear), or its average when
+  nobody sells one. With nothing to base a price on, "Post anyway" stays off: post it from the
+  auction house's own Sell tab if you like.
+- Without a click, Post walks down the ticked lines: check marks first, then the X's, one by one,
+  for you to post anyway or Skip. A skipped line says so; click it to bring it back.
+- The list is sorted once every price is in, so lines don't move while you work: check marks
+  first (ticked ones first), then X's. "Sort: by bag" (the button under the list, or
+  /itemdex sort bag) keeps your bags' order instead.
 - Sometimes the game asks you to confirm a post (before the weekly maintenance it warns that
   unsold auctions come back early and you lose the deposit). The button then says "Confirm post":
   click it to post anyway, or Skip.
@@ -140,6 +168,8 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex duration 24     auction length in hours: 2, 8 or 24 [24] (the button on the Sell tab)
   /itemdex autoscan on     search by itself when the auction house opens [on]; "off" to stop
   /itemdex gear on         tick weapons and armor to sell, like trade goods [off]
+  /itemdex sort bag        order the Sell list as your bags hold it; "ready" for check marks
+                           first [ready] (the button under the list)
   /itemdex reset           forget what you bought from the current Data.lua (its budget starts over)
   /itemdex help            this list, in chat (the ? button)
 
@@ -160,13 +190,17 @@ MESSAGES
   "No answer from the auction house..."
         Itemdex checked your gold (or bags) and says whether it counted the purchase (or post).
   "Posted 20 x Thorium Ore at 1g 99s each"    Done.
-  "won't post: ..." (in the list)            The reason: a vendor pays more, it's under what you
+  An X on a line, "Held back: ..."           The reason: a vendor pays more, it's under what you
                                               paid, others sell under the plan's floor or near
                                               the average, a similar one sells near the average,
                                               or there's no average price yet, for it or
                                               anything similar. Hover the line for the details.
-                                              Ticked, it comes up last as "Post anyway?".
+                                              Click it (or tick it) to post it anyway.
   "Posted ... posted anyway"                  Done: you posted a line Itemdex had held back.
+  "Wait 2 s" on the button                    A moment between posts; it counts down by itself.
+  "The auction house says you're posting too fast..."
+        Nothing was posted. Post turns back on after the wait it names, which stays that long
+        for this visit.
   "Itemdex has no price to suggest for ..."   Post it from the auction house's own Sell tab, or
                                               Skip it.
   "You have 15 x ... now. Check the line above, then click Post again."
@@ -188,8 +222,9 @@ SAFETY
 
 YOUR BAGS ON THE WEBSITE
 Itemdex also writes down what's in each character's bags (not the bank) in that same file, under
-"bags": the item links and counts, kept up to date as your bags change. The game saves the file
-when you type /reload or log out. On the website, open Your bags (linked from the Addon page) and
-pick that file: your browser reads it there, and only the item numbers go to the website, which
-lists each item with its usual price, the cheapest listing, sales per day and the best house to
-sell it on.
+"bags": the item links and counts and the character's faction, kept up to date as your bags
+change. The game saves the file when you type /reload or log out. On the website, open Your bags
+(linked from the Addon page) and pick that file: your browser reads it there, and only the item
+numbers go to the website, which lists each item with its usual price on your faction's auction
+house, the cheapest listing, sales per day, and how much more it would net at Blackwater after
+its 15% cut. Alliance and Horde never trade, so the other faction's house isn't offered.
