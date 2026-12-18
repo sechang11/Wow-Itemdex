@@ -25,9 +25,10 @@ itself (Blizzard doesn't allow addons to, and it shouldn't).
 2. GET YOUR DATA.LUA (whenever you want fresh prices or a new list)
 -------------------------------------------------------------------
 - On the Itemdex website's Addon page, pick the auction house your character uses (check the
-  faction and the server type), pick what to buy, set a budget, and click "Download Data.lua".
-  Only selling? Click "Prices only, for selling" instead. Get it just before you sell: what
-  similar gear is listed at counts for 12 hours after the website saw it.
+  faction and the server type) and click "Download Data.lua for selling". Get it just before you
+  sell: what similar gear is listed at counts for 12 hours after the website saw it.
+- To buy deals too, tick them in the page's shopping list, set a budget, and click "Download
+  Data.lua with this list" under it instead.
 - Put the file in ...\AddOns\Itemdex, replacing the Data.lua there. It must be named exactly
   Data.lua: if your browser saved it as "Data (1).lua", rename it.
 - In game, type /reload. The game reads Data.lua only when you log in or /reload.

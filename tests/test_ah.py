@@ -153,6 +153,8 @@ class AuctionHouseApiTest(unittest.TestCase):
         self.assertEqual((rows[3]["quantity"], rows[3]["bid_each"]), (20, None))  # a commodity has no bid
         page = self.auctions(per=3, page=3)
         self.assertEqual((page["total"], len(page["results"])), (8, 2))
+        # 8 auctions of 5 items, as the category counts go: whichever way they're sorted
+        self.assertEqual((page["items"], self.auctions(sort="price")["items"]), (5, 5))
         # pages are cut from items, so a page can start or end partway through one item's auctions
         everything = [r["auction_id"] for r in rows]
         for sort in ("name", "quality", "price"):

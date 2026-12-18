@@ -205,11 +205,13 @@ and the download (`/downloads/Itemdex.zip`) isn't password-protected.
    `World of Warcraft\_forever_\Interface\AddOns`, so you get `AddOns\Itemdex\Itemdex.toc` (not
    `Itemdex\Itemdex`). Restart the game. If the AddOns list says *Out of date*, tick *Load out of
    date AddOns*. `HOW-TO.txt` in the zip explains every button.
-2. Pick deals for the shopping list: filter by name, category and discount, untick what you don't
-   want, and set a budget in gold. Items are taken in the list's order until the budget runs out.
-   Each is bought at most at its deal cutoff, the same "a deal is at or below…" price the site
-   shows. **Download Data.lua** (or **Prices only, for selling**, with no list), save it in the
-   Itemdex folder named exactly `Data.lua` (replacing the old one), and type `/reload` in game.
+2. Pick the auction house and click **Download Data.lua for selling**: the prices the addon sells
+   by, with no shopping list. To buy deals too, tick them in the shopping list below it (nothing
+   starts ticked; filter by name, category and discount) and set a budget in gold. Items are taken
+   in the list's order until the budget runs out, each at most at its deal cutoff, the same "a deal
+   is at or below…" price the site shows; then **Download Data.lua with this list**. Hovering a
+   column name explains it. Save the file in the Itemdex folder named exactly `Data.lua`
+   (replacing the old one), and type `/reload` in game.
 3. At the auction house the Itemdex window opens and searches by itself. Each purchase or post is
    one click; stackable goods take a second click to confirm the final price.
 

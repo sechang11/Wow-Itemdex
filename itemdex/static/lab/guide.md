@@ -41,7 +41,7 @@ Your bags are the cheapest test of all: nothing is bought, so the only gold at r
 The first hour of tracking agrees in direction: most auctions at or under the regular price sold before they ended, and under half of those above it did. That's one hour of data. Your sales will show whether selling above average pays for the slower sales.
 
 **Steps**
-1. On the [Addon page](#/addon), pick your auction house and click **Prices only, for selling**. Save it as `Data.lua` in the Itemdex folder, just before you play: similar gear's listings count for 12 hours.
+1. On the [Addon page](#/addon), pick your auction house and click **Download Data.lua for selling** (step 2 at the top). Save it as `Data.lua` in the Itemdex folder, just before you play: similar gear's listings count for 12 hours.
 2. In game, type `/reload`, then `/itemdex gear on` once, so weapons and armor are ticked too. Untick anything you want to keep.
 3. Open the auction house. The Sell tab shows each item's price, or why it won't post. **Hover a line** to see what it was compared with: its own listings, its other suffixes and similar gear.
 4. Click **Post** for each line, and **Confirm post** if the game asks. **Skip** what you'd rather keep.
@@ -74,7 +74,7 @@ Send the wallet number and the ledger after each session, and the journal gets a
 
 ## First session (1g at risk)
 
-The addon has never run in game, so the first session only checks that it works. *Selling what's in your bags* (above) tests the Sell tab with nothing bought. To test buying too: on the [E1 Gap flips](#/lab?tab=flips) tab, set the budget to **1** and download the plan. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon) with a budget of 1 instead (step 4 then posts by the usual rules, without a plan's note).
+The addon has never run in game, so the first session only checks that it works. *Selling what's in your bags* (above) tests the Sell tab with nothing bought. To test buying too: on the [E1 Gap flips](#/lab?tab=flips) tab, set the budget to **1** and download the plan. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon)'s shopping list instead: **Tick all**, set the budget to 1, and download with the list (step 4 then posts by the usual rules, without a plan's note).
 
 1. **Install the addon and restart the game.** At character select, check that Itemdex is ticked in the AddOns list. Take a screenshot if it says *Out of date*.
 2. **Open the auction house.** Screenshot the Itemdex window after its scan.

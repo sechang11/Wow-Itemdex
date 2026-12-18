@@ -507,7 +507,7 @@ class Api:
             "ilvl": f"i.item_level IS NULL, i.item_level {way}, {by_name}",
         }
         if sort in item_order:
-            rows, total = self._auctions_by_item(conn, p, item_where, auction_where, item_order[sort],
+            rows, total, items = self._auctions_by_item(conn, p, item_where, auction_where, item_order[sort],
                                                  page, per, deals=deals, vendor=vendor)
         else:  # orders that depend on each auction: order the auctions by their own columns, name only the page
             joins, where = [], list(auction_where)
@@ -521,7 +521,7 @@ class Api:
                              "LEFT JOIN pets pt ON v.pet_species != 0 AND pt.species_id = v.pet_species "
                              f"WHERE {' AND '.join(item_where)})")
             body = f"FROM auctions a {' '.join(joins)} WHERE {' AND '.join(where)}"
-            total = conn.execute(f"SELECT COUNT(*) {body}", p).fetchone()[0]
+            total, items = conn.execute(f"SELECT COUNT(*), COUNT(DISTINCT a.variant_id) {body}", p).fetchone()
             order = {
                 "time": f"{self.TIME_RANK} {way}, a.unit_price IS NULL, a.unit_price, a.auction_id",
                 "price": f"a.unit_price IS NULL, a.unit_price {way}, a.variant_id, a.auction_id",
@@ -531,7 +531,7 @@ class Api:
             p.update(limit=per, offset=(page - 1) * per)
             ids = [r[0] for r in conn.execute(f"SELECT a.auction_id {body} ORDER BY {order} LIMIT :limit OFFSET :offset", p)]
             rows = self._auctions_by_id(conn, source, ids)
-        return {"source": source, "total": total, "page": page, "per": per,
+        return {"source": source, "total": total, "items": items, "page": page, "per": per,
                 "results": [self._auction_row(r) for r in rows]}
 
     def _auctions_by_id(self, conn, source: int, ids: list) -> list:
@@ -546,7 +546,8 @@ class Api:
     def _auctions_by_item(self, conn, p, item_where, auction_where, order, page, per, *, deals, vendor):
         """For orders that go by item (name, rarity, levels): count each item's matching auctions,
         put the items in order, and fetch only the items on this page. Sorting a big house's
-        200,000 auctions one by one would take the better part of a second."""
+        200,000 auctions one by one would take the better part of a second. Returns (this page's
+        rows, how many auctions match, how many items they're of)."""
         joins, inner = [], list(auction_where)
         if deals:
             joins.append("LEFT JOIN current c ON c.source_id = a.source_id AND c.variant_id = a.variant_id")
@@ -574,7 +575,7 @@ class Api:
                 wanted.append(vid)
             seen += n
         if not wanted:
-            return [], total
+            return [], total, len(groups)
         p.update({f"v{n}": vid for n, vid in enumerate(wanted)})
         where = auction_where + ["a.variant_id IN (" + ", ".join(f":v{n}" for n in range(len(wanted))) + ")"]
         if vendor:
@@ -584,7 +585,7 @@ class Api:
                 WHERE {' AND '.join(where)} ORDER BY a.unit_price IS NULL, a.unit_price, a.quantity DESC""", p):
             found.setdefault(r["variant_id"], []).append(r)
         ordered = [r for vid in wanted for r in found.get(vid, [])]
-        return ordered[skip:skip + per], total
+        return ordered[skip:skip + per], total, len(groups)
 
     def _auction_row(self, r) -> dict:
         pet, price = r["pet_species"], r["unit_price"]

@@ -251,8 +251,13 @@ button.primary:hover:not([disabled]) { background: #ffd56b; border-color: #ffd56
 .steps li { margin: 8px 0; }
 .steps a, .rules a { color: var(--accent); }
 .section-title { margin: 26px 0 10px; font-size: 17px; }
+.addon-get { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; margin: 10px 0; }
+#sell-error { color: var(--serious); margin: 0 0 8px 18px; }
+.shop-intro { margin: -4px 0 12px; }
 .shop-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin: 12px 0 4px; color: var(--text-2); font-size: 13px; }
 #shop-error { text-align: right; color: var(--serious); }
+/* a column name with an explanation: dotted underline, help cursor (the explanation shows on hover) */
+th[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 4px; }
 .grid.shop tr.off td, .grid.shop tr.over td { opacity: 0.55; }
 .grid.shop input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--series-1); }
 .rules { padding: 14px 18px; }
