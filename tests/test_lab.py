@@ -60,6 +60,43 @@ class LabTests(unittest.TestCase):
         silk = lab.top(self.conn, self.source)[0]
         self.assertEqual((silk["ended"], silk["sold_share"], silk["hours_to_sell"], silk["avg_price"]), (8, 1.0, 1.0, 100))
 
+    def test_best_and_worst_sellers(self):
+        # on its own house: ten items whose ten fairly priced auctions sold 10, 9, 8... 1 of them, one with
+        # 40 of 40, and one with 3 of 3, too few to say
+        conn = self.conn
+        house = db.upsert_source(conn, "forever:112", "PvP · Horde", "house", faction="horde")["id"]
+        items.save_items(conn, [{"id": 900 + n, "name": f"Trinket {n}", "class_id": 4 if n % 2 else 7} for n in range(12)])
+        vids = db.variant_ids(conn, {(900 + n, "", 0) for n in range(12)})
+        vids = [vids[(900 + n, "", 0)] for n in range(12)]
+        outcomes = [(vids[n], 10, 10 - n) for n in range(10)] + [(vids[10], 40, 40), (vids[11], 3, 3)]
+        with conn:
+            conn.executemany("INSERT INTO outcomes VALUES (?, ?, ?, 3, ?, ?, 0, 0)",
+                             [(house, vid, T0, ended, sold) for vid, ended, sold in outcomes])
+            # what's up now and what sells: nothing of Trinket 1 (500 units in 12 auctions), 2 a day of Trinket 2
+            conn.executemany("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, "
+                             "auctions, sold7, sold_day) VALUES (?, ?, ?, ?, 10, 10, ?, ?, ?, ?)",
+                             [(house, vids[1], 901, T0, 500, 12, 0, 0.0), (house, vids[2], 902, T0, 100, 20, 14, 2.0),
+                              (house, vids[3], 903, T0, 5_000, 30, 35_000, 5_000.0), (house, vids[4], 904, T0, 9, 2, 0, 0.0)])
+        out = lab.sellers(conn, house)
+        self.assertEqual((out["items"], out["min_ended"]), (11, 10))  # 3 of 3 says too little
+        self.assertEqual(sum(b["items"] for b in out["bins"]), 11)
+        self.assertEqual([b["items"] for b in out["bins"]], [0, 1, 1, 1, 1, 1, 1, 1, 1, 3])  # 10%..., and 90%, 100%, 100%
+        self.assertEqual([r["name"] for r in out["best"][:2]], ["Trinket 10", "Trinket 0"])  # 40 of 40 beats 10 of 10
+        self.assertEqual([r["name"] for r in out["worst"][:2]], ["Trinket 9", "Trinket 8"])
+        self.assertEqual((out["worst"][0]["share"], out["worst"][0]["ended"]), (0.1, 10))
+        goods = lab.sellers(conn, house, class_id=7)
+        self.assertEqual({r["name"] for r in goods["best"]}, {f"Trinket {n}" for n in (0, 2, 4, 6, 8, 10)})
+        units = lab.sellers(conn, house, by="units")
+        self.assertEqual([(b["label"], b["items"]) for b in units["bins"] if b["items"]],
+                         [("none", 2), ("1–10", 1), ("1k–10k", 1)])
+        self.assertEqual([r["name"] for r in units["best"][:2]], ["Trinket 3", "Trinket 2"])
+        # the slowest: none of 500 sold, then 100 at 2 a day. Two auctions of Trinket 4 say too little
+        self.assertEqual([(r["name"], r["days"]) for r in units["worst"]], [("Trinket 1", None), ("Trinket 2", 50.0), ("Trinket 3", 1.0)])
+        with self.assertRaises(ValueError):
+            lab.sellers(conn, house, by="gold")
+        empty = lab.sellers(conn, db.upsert_source(conn, "forever:113", "Empty", "house")["id"])
+        self.assertEqual((empty["items"], empty["median"], empty["best"], empty["worst"]), (0, None, [], []))
+
     def test_hours(self):
         rows = {r["hour"]: r for r in lab.hours(self.conn, self.source)["hours"]}
         # the sales seen at 09:00 to 12:00 are about the half hour before each: hours 8 to 11
@@ -86,6 +123,12 @@ class LabTests(unittest.TestCase):
         site = Api(Settings(db_path=Path(self.tmp.name) / "lab.db"))
         source = str(self.source)
         self.assertEqual(site.handle("lab/top", {"source": source, "group": "suffix"})["rows"][0]["name"], "of the Monkey")
+        armor = site.handle("lab/top", {"source": source, "class": "4"})["rows"]
+        self.assertEqual([r["name"] for r in armor], ["Vital Orb of the Monkey"])
+        chart = site.handle("lab/sellers", {"source": source, "by": "units", "class": "4"})
+        self.assertEqual((chart["by"], chart["items"], chart["best"][0]["name"]), ("units", 2, "Vital Orb of the Monkey"))
+        with self.assertRaises(BadRequest):
+            site.handle("lab/sellers", {"source": source, "by": "gold"})
         self.assertEqual(site.handle("lab/hours", {"source": source})["watched_hours"], 4)
         self.assertEqual(site.handle("lab/sellthrough", {"source": source, "class": "7"})["ended"], 8)
         with self.assertRaises(BadRequest):

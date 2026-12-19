@@ -463,9 +463,10 @@ function howItWorks(d) {
     <p><b>Regular price</b> is the median of an item's hourly market price (the average of the cheapest 15% of units listed) over the last ${d.baseline_days} days. It only counts for deals once it's proven: three or more listings at a time, or sales this week at three quarters of it or more. One seller's asking price that nobody pays proves nothing, so those items show "unproven".</p>
     <p><b>Deviation (σ)</b> says how unusual the cheapest listing is compared with how much that item's price normally moves. It is measured on a log scale with robust measures (the median absolute deviation, or the spread between the quartiles when that's wider), so a single troll listing can't skew it and a price that keeps swinging between two levels isn't taken for a steady one. To count as a deal a listing must be at least ${d.sigma}σ and ${Math.round(d.discount * 100)}% below regular.</p>
     <p><b>Gap</b> is for items too new to have a regular price (that takes ${d.min_samples} hourly snapshots): the cheapest listing is at least ${Math.round(d.gap * 100)}% below where the rest of the current listings sit.</p>
-    <p><b>Sales (7 d)</b>, units sold per day and their average price, are estimates: an auction that's gone at the next hourly snapshot (or a stack with fewer units) counts as sold, unless it could have run out or a cheaper one was still there, which means it was cancelled. Blizzard's data doesn't say what sold, so a cancel at the bottom of the list still counts.</p>
+    <p><b>Buyouts only.</b> Every price here, hourly or long-term, is a buyout per unit. Auctions with no buyout, which you can only bid on, never count: not toward the cheapest, the regular price, the deals or the sales.</p>
+    <p><b>Sales (7 d)</b>, units sold per day and what they usually sold for (the middle sale, so one odd price can't move it), are estimates: an auction that's gone at the next hourly snapshot (or a stack with fewer units) counts as sold, unless it could have run out or a cheaper one was still there, which means it was cancelled. Blizzard's data doesn't say what sold, so a cancel at the bottom of the list still counts.</p>
     <p><b>"10 d of data"</b> under a regular price is how many hourly snapshots the item was listed in over the last 14 days: the more, the firmer the price.</p>
-    <p><b>Est. profit</b> is (resale price − auction house cut − deal price) for the cheapest units under the deal cutoff, but no more of them than sold over the last week: units nobody buys aren't profit. The resale price is the average sale price when at least 5 sold over the last 7 days; with fewer sales, the regular price or what they sold for, whichever is lower. Snapshots are about an hour old, so a deal may already be gone.</p>
+    <p><b>Est. profit</b> is (resale price − auction house cut − deal price) for the cheapest units under the deal cutoff, but no more of them than sold over the last week: units nobody buys aren't profit. The resale price is the usual sale price when at least 5 sold over the last 7 days; with fewer sales, the regular price or what they sold for, whichever is lower. Snapshots are about an hour old, so a deal may already be gone.</p>
   </div></details>`;
 }
 
@@ -882,8 +883,27 @@ async function toggleListings(tr, row, forceOpen = false) {
 // The shopping list: what's worth buying to resell (the server's buying.plan), picked here, cut to a
 // budget and bag space, sent to the in-game addon in Data.lua.
 const shop = { rows: [], picked: new Set(), source: '', plan: null, seq: 0 };
-// The buying rule's numbers, as buying.py has them (each plan carries them too, in `rules`).
-const BUY_RULES = { min_sell: 0.2, min_return: 0.15, min_gain: 1000 };
+// The buying rule's numbers, as buying.py has them (each plan carries them too, in `rules`). The last two
+// are where the cut-off fields start.
+const BUY_RULES = { min_sell: 0.2, min_return: 0.3, min_gain: 2500 };
+// Ready-made picks from the lots that make the list, each fitted to the budget and the bags. Chosen
+// on the live Alliance list of 2026-12-19 to differ: few goods sit this far under their price, so a
+// basket of goods was nearly always empty. `ok` says which lots one takes; best profit for the budget
+// and bags they use first (the server's order), or with `perLot` the biggest profit per lot; at most
+// `gold` and `lots` of them.
+const BASKET_BUDGET = { gold: 10, slots: 20 };  // what a basket is fitted to until you type your own
+// sells for sure, as far as its own record says: not similar gear's, nor a price from a few odd sales
+const isSure = (r) => r.chance_basis === 'item' && r.ended >= 5 && r.chance >= 0.6 && r.resale_basis === 'sales';
+const BASKETS = [
+  { key: 'best', name: 'Most profit', ok: () => true,
+    text: 'The most gold for your budget and bag space, out of everything on the list.' },
+  { key: 'sure', name: 'Surest sellers', ok: isSure,
+    text: 'Only items with a good record of their own: 5 or more sold this week, and at least 60% of their auctions sell. Less profit, fewer surprises.' },
+  { key: 'clicks', name: 'Fewest clicks', ok: () => true, perLot: true,
+    text: 'The biggest profit per lot, so fewer buys and posts for your time.' },
+  { key: 'try', name: 'First try', ok: isSure, gold: 1, lots: 5,
+    text: 'Up to five cheap, sure lots for at most 1g: enough to learn the addon, little to lose.' },
+];
 
 async function renderAddon(params, seq) {
   const status = await getStatus();
@@ -927,6 +947,8 @@ async function renderAddon(params, seq) {
             waits 2 seconds; that's the auction house's limit.</li>
           <li>Want to sell an ✗ item anyway? Click its line, then click Post.</li>
           <li>Done? Click <b>Save</b>.</li>
+          <li>Later, to see what sold: open your mailbox in game (the addon reads the auction house's mail), type
+            <code>/reload</code>, then open <a href="#/bags">Your bags</a> and pick the addon's file.</li>
         </ol>
         <p class="sub">Weapons and armor start unticked so you don't sell your gear by mistake. Type
           <code>/itemdex gear on</code> to include them. To see what your bags are worth first, open
@@ -937,8 +959,8 @@ async function renderAddon(params, seq) {
         <ol>
           <li>Scroll down to the <button type="button" class="linkbtn" id="shop-jump">Shopping list</button>. Type your
             <b>Budget</b> (the most gold to spend) and <b>Bag space</b> (your free bag slots).</li>
-          <li>Click <b>Tick the best</b>. The site picks the deals worth buying: things that sell, and cheap enough to
-            make a profit after the auction house's fees.</li>
+          <li>Pick a <b>basket</b>: a ready-made list of deals that should sell for a profit after the auction house's
+            fees. New to this? Use <i>First try</i>: a few sure items for 1 gold or less. Or tick items yourself.</li>
           <li>Click <b>Download Data.lua with this list</b>. Put it in the Itemdex folder (replace the old one) and type
             <code>/reload</code>.</li>
           <li>Open the auction house. Itemdex finds your list by itself. Click <b>Buy</b> for each one. For stacks (cloth,
@@ -957,12 +979,13 @@ async function renderAddon(params, seq) {
     <p class="sub shop-intro">What's worth buying on this auction house to sell again here. An item makes the list when
       it <b>sells</b>: a fairly priced one is bought at least ${Math.round(BUY_RULES.min_sell * 100)}% of the time (its own
       record, or similar items' when it has little). It also has to <b>pay</b>: after the auction house's cut, the
-      deposits and the chance it doesn't sell, the expected profit must be at least
-      ${Math.round(BUY_RULES.min_return * 100)}% of what it costs and ${moneyText(BUY_RULES.min_gain)} a lot. <b>Tick the
-      best</b> fills your budget and bags in the order that makes the most. Nothing starts ticked. Each faction's house
-      is its own market, so everything here is this house's; <b>Sell on</b> Blackwater looks for an arbitrage instead.
-      Hover a column name to see what it means. Which suffixes and kinds of gear sell: <a id="shop-demand"
-      href="#/lab?tab=demand">Lab › Demand</a>.</p>
+      deposits and the chance it doesn't sell, it must make the two cut-offs below: a share of what it costs, and an
+      amount for the whole lot. They start at ${Math.round(BUY_RULES.min_return * 100)}% and ${moneyText(BUY_RULES.min_gain)};
+      <i>What the cut-offs change</i> shows what others would leave you. All prices are buyouts: auctions you can only bid on
+      don't count. Pick a <b>basket</b>, or tick items yourself; nothing starts ticked. Each faction's house is its own
+      market, so everything here is this house's; <b>Sell on</b> Blackwater looks for an arbitrage instead. Hover a column
+      name to see what it means. What sells and what doesn't: <a id="shop-sellers" href="#/lab?tab=top">Lab › Best &amp; worst
+      sellers</a>; which suffixes and kinds of gear: <a id="shop-demand" href="#/lab?tab=demand">Lab › Demand</a>.</p>
     <form class="filters" id="shop-form" autocomplete="off">
       ${textField('q', 'Name', '')}
       <label class="field"><span>Category</span><select name="cls"><option value="">All</option></select></label>
@@ -970,18 +993,24 @@ async function renderAddon(params, seq) {
         <select name="hours"><option value="2">2 hours</option><option value="8">8 hours</option><option value="24" selected>24 hours</option></select></label>
       <label class="field" title="The most to spend on the whole list. The addon stops buying when it's used up."><span>Budget (gold)</span><input type="number" name="budget" min="0" step="any" placeholder="no cap"></label>
       <label class="field" title="Free bag slots for what you buy, to post it: gear takes a slot each, goods a slot per full stack."><span>Bag space</span><input type="number" name="slots" min="0" step="1" placeholder="no limit"></label>
+      <label class="field" title="The least profit, as a share of the price, for every unit: after the auction house's cut, the deposits and the chance it doesn't sell. A higher share lowers the max prices. Prices move and estimates miss: at 15%, an item that sells 10% lower than expected makes next to nothing."><span>Profit at least (%)</span><input type="number" name="back" min="0" max="1000" step="5" value="${Math.round(BUY_RULES.min_return * 100)}" placeholder="${Math.round(BUY_RULES.min_return * 100)}"></label>
+      <label class="field" title="The least profit for a whole lot, in silver (100 = 1 gold). Every lot takes about four clicks (buy, confirm, take it from the mail, post) and a trip to the mailbox, whatever it makes."><span>And per lot (silver)</span><input type="number" name="gain" min="0" step="5" value="${BUY_RULES.min_gain / 100}" placeholder="${BUY_RULES.min_gain / 100}"></label>
       <label class="field" title="Where you'll sell what you buy. Each faction's auction house is its own market: Alliance buyers never see Horde auctions, so this house's prices and sales decide. Blackwater, the neutral house every faction can reach, is for arbitrage: buying here to sell there, or back, after its 15% cut and its much bigger deposits."><span>Sell on</span><select name="sell"></select></label>
       <label class="field"><span>Show</span><select name="show"><option value="buy">Worth buying</option>
         <option value="all">Everything under its usual price</option></select></label>
     </form>
+    <div id="shop-baskets"></div>
+    <details class="panel howto" id="shop-compare"><summary>What the cut-offs change</summary>
+      <div class="howto-body" id="shop-compare-body"></div></details>
     <div class="panel" id="shop-list"><div class="empty">Loading deals…</div></div>
     <div class="shop-foot"><span id="shop-total"></span>
       <button type="button" class="primary" id="shop-download">Download Data.lua with this list</button></div>
     <div class="sub" id="shop-error"></div>
     <h2 class="section-title">How the addon prices your bags</h2>
     <div class="panel rules">
-      <p><b>Average price</b> is what the item sold for on that auction house over the last 7 days, when at least 5
-        sold (sales are estimated from the snapshots). Otherwise it's the regular price: the median of the hourly
+      <p><b>Average price</b> is what the item usually sold for on that auction house over the last 7 days: the middle
+        sale, so one sale at an odd price can't move it. It takes at least 5 sales (estimated from the snapshots).
+        Every price here is a buyout; auctions you can only bid on don't count. Otherwise it's the regular price: the median of the hourly
         market price (the average of the cheapest 15% listed) over the last 14 days, or the long-term average when
         there's no regular price yet. Each random suffix has its own.</p>
       <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
@@ -1014,7 +1043,11 @@ async function renderAddon(params, seq) {
         (hover the line to see why). Each line shows three prices: <b>List today</b> (what it goes up at; grey on an X
         line), <b>Lowest now</b> (the cheapest anyone else asks for this very item; with <b>~</b>, a similar item
         that set the price) and <b>Average</b>. <b>Click any line</b>, X or not, and Post puts that one up next; an X
-        line goes up as <b>Post anyway</b>, 1 copper under the cheapest other seller of it, or at its average. Ticked X lines also come up after all
+        line goes up as <b>Post anyway</b>, 1 copper under the cheapest other seller of it, or at its average. Gear
+        with a random suffix that has neither, and nothing with exactly the same stats, gets a <b>rough guess</b>
+        (marked <b>?</b>): 150% of the average of gear with the same suffix, slot, type and quality that asks for its
+        level or up to 3 lower, at any item level. That gear adds the same stats or a point less, so it's a floor to
+        ask above, and the addon never posts by it on its own. Ticked X lines also come up after all
         the others, for you to post anyway or <b>Skip</b>. The list puts check marks first; the button under it
         switches to your bags' order.</p>
       <p class="sub">On its own it never posts below what a vendor pays after the auction house's cut, or below what the
@@ -1028,13 +1061,129 @@ async function renderAddon(params, seq) {
   sellOptions();
   $('#addon-source').addEventListener('change', () => { shop.picked = new Set(); sellOptions(); loadShop(); });
   const refetch = debounce(() => loadShop(), 300);  // these change the plan itself: the server works it out again
-  form.addEventListener('input', (e) => (['hours', 'budget', 'slots', 'sell'].includes(e.target.name) ? refetch() : drawShop()));
+  form.addEventListener('input', (e) => (['hours', 'budget', 'slots', 'sell', 'back', 'gain'].includes(e.target.name) ? refetch() : drawShop()));
   form.addEventListener('submit', (e) => e.preventDefault());
   $('#shop-download').addEventListener('click', () => downloadData(false));
   $('#sell-download').addEventListener('click', () => downloadData(true));
   // a button, not a #link: the address's # part is the page
   $('#shop-jump').addEventListener('click', () => $('#shop-anchor').scrollIntoView({ behavior: 'smooth' }));
+  $('#shop-compare').addEventListener('toggle', (e) => { if (e.target.open) loadCompare(); });
   await loadShop();
+}
+
+// What the server needs for a plan from the form: an empty cut-off is the starting one.
+function shopQuery() {
+  const form = $('#shop-form');
+  return { source: shop.source, sell: form.sell.value, hours: form.hours.value, budget: form.budget.value || 0,
+    slots: form.slots.value || 0, back: form.back.value, gain: form.gain.value };
+}
+
+// What several pairs of cut-offs would leave, for this budget and these bags: a table to pick from.
+async function loadCompare() {
+  const box = $('#shop-compare-body');
+  if (!box || !$('#shop-compare').open) return;
+  const q = shopQuery();
+  const key = JSON.stringify(q);
+  if (shop.compared === key && box.dataset.key === key) return;
+  shop.compared = key;
+  if (!box.innerHTML) box.innerHTML = '<div class="empty small">Working it out…</div>';
+  let data;
+  try {
+    data = await api('buy', { ...q, compare: 1 });
+  } catch (err) {
+    if (shop.compared === key && box.isConnected) box.innerHTML = `<div class="empty error small">${esc(err.message)}</div>`;
+    return;
+  }
+  if (shop.compared !== key || !box.isConnected) return;
+  const cells = data.cutoffs;
+  const backs = [...new Set(cells.map((c) => c.min_return))];
+  const gains = [...new Set(cells.map((c) => c.min_gain))];
+  const at = (b, g) => cells.find((c) => c.min_return === b && c.min_gain === g);
+  const lax = at(backs[0], gains[0]);
+  const limit = [data.budget ? `${moneyText(data.budget)}` : '', data.slots ? `${fmtInt(data.slots)} bag slots` : ''].filter(Boolean).join(' and ');
+  const pick = at(BUY_RULES.min_return, BUY_RULES.min_gain);
+  const less = lax && lax.lots && pick && pick.lots < lax.lots
+    ? ` The starting cut-offs (${Math.round(BUY_RULES.min_return * 100)}% and ${moneyText(BUY_RULES.min_gain)}) buy ${fmtInt(lax.lots - pick.lots)}
+       fewer lots than ${Math.round(backs[0] * 100)}% and ${moneyText(gains[0])}, ${lax.cost > pick.cost ? `for ${money(lax.cost - pick.cost)} less gold, ` : ''}and
+       expect ${lax.profit > pick.profit ? `${money(lax.profit - pick.profit)} less profit` : 'as much profit'}.` : '';
+  box.innerHTML = `<p>Each box: how many lots you'd buy ${limit ? `with ${limit}` : 'with no budget or bag limit'}, what they cost and the
+      profit they should make.${less} Estimates miss, and a thin margin is the first thing a miss eats; small lots pay
+      little for the same clicks. Click a box to use its cut-offs.</p>
+    <div class="table-scroll"><table class="grid compact cutoffs"><thead><tr><th>Profit at least</th>${gains.map((g) => `<th class="num">${moneyText(g)} a lot</th>`).join('')}</tr></thead>
+    <tbody>${backs.map((b) => `<tr><th>${Math.round(b * 100)}%</th>${gains.map((g) => {
+      const c = at(b, g);
+      const now = data.rules.min_return === b && data.rules.min_gain === g;
+      return `<td class="num"><button type="button" class="cutoff" data-back="${Math.round(b * 100)}" data-gain="${g / 100}" aria-pressed="${now}"
+        title="Use ${Math.round(b * 100)}% and ${esc(moneyText(g))} a lot">${c.lots ? `<b>${fmtInt(c.lots)} ${c.lots === 1 ? 'lot' : 'lots'}</b><span class="sub">${money(c.cost)} → +${money(c.profit)}</span>` : '<span class="muted">nothing</span>'}</button></td>`;
+    }).join('')}</tr>`).join('')}</tbody></table></div>`;
+  box.dataset.key = key;
+  $$('[data-back]', box).forEach((b) => b.addEventListener('click', () => {
+    const form = $('#shop-form');
+    form.back.value = b.dataset.back;
+    form.gain.value = b.dataset.gain;
+    loadShop();
+  }));
+}
+
+// A basket's lots, whole ones only, as buying._order hands them out: best profit for the budget and
+// bag space each uses up first (or the biggest profit per lot, for a basket that counts clicks).
+function fillBasket(basket, budget, slots) {
+  const gold = Math.min(budget, basket.gold ? basket.gold * 10000 : Infinity);
+  const score = basket.perLot ? (r) => r.profit : (r) => r.profit / (r.cost / gold + r.slots / slots || 1);
+  const rows = shop.rows.filter((r) => r.verdict === 'buy' && r.cost && basket.ok(r)).sort((a, b) => score(b) - score(a));
+  const out = { rows: [], cost: 0, slots: 0, profit: 0 };
+  for (const r of rows) {
+    if (basket.lots && out.rows.length >= basket.lots) break;
+    if (out.cost + r.cost > gold || out.slots + r.slots > slots) continue;
+    out.rows.push(r);
+    out.cost += r.cost;
+    out.slots += r.slots;
+    out.profit += r.profit;
+  }
+  return out;
+}
+
+function drawBaskets() {
+  const box = $('#shop-baskets');
+  const form = $('#shop-form');
+  if (!box) return;
+  const buys = shop.rows.filter((r) => r.verdict === 'buy').length;
+  if (!buys) { box.innerHTML = ''; return; }
+  const own = { budget: budgetCopper(), slots: Number(form.slots.value) || 0 };
+  const budget = own.budget || BASKET_BUDGET.gold * 10000;
+  const slots = own.slots || BASKET_BUDGET.slots;
+  const limits = own.budget && own.slots ? `your ${moneyText(budget)} and ${fmtInt(slots)} bag slots`
+    : `${own.budget ? `your ${moneyText(budget)}` : `${BASKET_BUDGET.gold}g`} and ${own.slots ? `your ${fmtInt(slots)}` : BASKET_BUDGET.slots} bag slots${own.budget || own.slots ? '' : ' (type your own above)'}`;
+  box.innerHTML = `<h3 class="basket-title">Recommended baskets <span class="sub">fitted to ${limits}</span></h3>
+    <div class="baskets">${BASKETS.map((b) => {
+      const got = fillBasket(b, budget, slots);
+      const n = got.rows.length;
+      const chance = got.cost ? got.rows.reduce((t, r) => t + r.chance * r.cost, 0) / got.cost : 0;
+      const ids = new Set(got.rows.map((r) => r.variant_id));
+      const used = n > 0 && shop.picked.size === n && [...shop.picked].every((v) => ids.has(v));
+      return `<div class="panel basket${used ? ' used' : ''}"><h4>${esc(b.name)}</h4><p class="sub">${esc(b.text)}</p>
+        ${n ? `<dl class="basket-sum"><div><dt>Buy</dt><dd>${fmtInt(n)} ${n === 1 ? 'lot' : 'lots'}</dd></div>
+          <div><dt>Spend</dt><dd>${money(got.cost)}</dd></div>
+          <div><dt>Expect</dt><dd class="down">+${money(got.profit)}</dd></div>
+          <div><dt title="Profit as a share of what it costs, after fees and the chance some don't sell">Return</dt><dd>${Math.round((got.profit / got.cost) * 100)}%</dd></div>
+          <div><dt title="How often a fairly priced one of these sells per listing, weighted by what each costs">Sells</dt><dd>${Math.round(chance * 100)}%</dd></div>
+          <div><dt>Bag slots</dt><dd>${fmtInt(got.slots)}</dd></div></dl>
+          <button type="button" class="${b.key === 'best' ? 'primary' : 'ghost'}" data-basket="${b.key}"${used ? ' disabled' : ''}>${used ? 'In your list' : 'Use this basket'}</button>`
+          : '<div class="empty small">Nothing on the list fits this one right now.</div>'}</div>`;
+    }).join('')}</div>`;
+  $$('[data-basket]', box).forEach((button) => button.addEventListener('click', () => {
+    const got = fillBasket(BASKETS.find((b) => b.key === button.dataset.basket), budget, slots);
+    shop.picked = new Set(got.rows.map((r) => r.variant_id));
+    // the limits it was fitted to become the plan's, so the list and the addon keep to them
+    const grown = !own.budget || !own.slots;
+    if (!own.budget) form.budget.value = BASKET_BUDGET.gold;
+    if (!own.slots) form.slots.value = BASKET_BUDGET.slots;
+    form.show.value = 'buy';
+    form.q.value = '';
+    form.cls.value = '';
+    if (grown) loadShop(); else drawShop();
+    $('#shop-list').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
 }
 
 // Where what's bought here can be sold: this house, or, as an arbitrage, the neutral Blackwater house
@@ -1054,12 +1203,12 @@ async function loadShop() {
   shop.source = house.value;
   history.replaceState(null, '', hashFor('addon', { source: shop.source }));
   $('#shop-demand').href = hashFor('lab', { tab: 'demand', source: form.sell.value || shop.source });
+  $('#shop-sellers').href = hashFor('lab', { tab: 'top', source: form.sell.value || shop.source });
   const box = $('#shop-list');
   box.classList.add('loading');
   const seq = ++shop.seq;
   try {
-    const data = await api('buy', { source: shop.source, sell: form.sell.value, hours: form.hours.value,
-      budget: form.budget.value || 0, slots: form.slots.value || 0 });
+    const data = await api('buy', shopQuery());
     if (seq !== shop.seq || !box.isConnected || house.value !== shop.source) return;
     shop.plan = data;
     shop.rows = data.rows;
@@ -1072,6 +1221,7 @@ async function loadShop() {
     form.cls.innerHTML = [['', 'All'], ...classes.map((c) => [c.id, c.name])].map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
     form.cls.value = classes.some((c) => String(c.id) === cls) ? cls : '';
     drawShop();
+    loadCompare();
   } catch (err) {
     box.innerHTML = `<div class="empty error">${esc(err.message)}</div>`;
   } finally {
@@ -1136,7 +1286,7 @@ const shopColumns = () => [
   ['Cost', 'What those units cost together, at the prices listed now.', true],
   ['Sells', "How often a fairly priced one (0.9 to 1.1× its regular price) was bought, of those whose auctions "
     + "ended over the last two weeks. With little history of its own, similar items' count too.", true],
-  ['Resells at', 'What you can sell it for: the average sale price over the last week when enough sold, else its '
+  ['Resells at', 'What you can sell it for: what the middle one sold for over the last week when enough sold, else its '
     + 'regular price. Never above the cheapest listing left once you buy (that one sells first), and for gear with '
     + 'few sales of its own, never over 1.5× what similar gear goes for. ' + SALE_HELP, true],
   ['Exp. profit', "What the lot should make: resold at that price after the auction house's cut, minus the "
@@ -1145,6 +1295,7 @@ const shopColumns = () => [
 ];
 
 function drawShop() {
+  drawBaskets();
   const rows = shopPlan();
   const box = $('#shop-list');
   const form = $('#shop-form');
@@ -1183,7 +1334,7 @@ function drawShop() {
     const sells = `<span title="${esc(chanceText(r))}">${Math.round(r.chance * 100)}%</span><div class="sub">${r.chance_basis === 'item' ? 'its own' : r.chance_basis === 'similar' ? 'similar' : 'category'}</div>`;
     const why = r.capped === 'rival' ? `<span title="Its usual price is higher, but a listing at ${esc(moneyText(r.rival, false))} would sell first: you'd post 1c under it">under ${money(r.rival)} listed</span>`
       : r.capped === 'similar' ? '<span title="Few sales of its own: never more than 1.5× what similar gear goes for">capped by similar gear</span>'
-        : r.resale_basis === 'sales' ? `avg sale · ${soldText(r.sold_day || 0)}/day` : 'regular price';
+        : r.resale_basis === 'sales' ? `usual sale · ${soldText(r.sold_day || 0)}/day` : 'regular price';
     const resale = `${money(r.resale)}<div class="sub">${why}</div>`
       + (away && r.capped !== 'rival' ? `<div class="sub" title="The cheapest listing on ${esc(shop.plan.sell_name)} now">there now ${money(r.there_low)}</div>` : '');
     const gain = ok ? `${money(r.profit)}<div class="sub">+${Math.round((r.return || 0) * 100)}%</div>`
@@ -1337,20 +1488,111 @@ const BAG_NAMES = ['Backpack', 'Bag 1', 'Bag 2', 'Bag 3', 'Bag 4', 'Reagent bag'
 const BAGS_KEY = 'itemdex.bags';  // the bags read last time, kept in this browser
 const bags = { chars: null, who: '', source: '', prices: null };
 
-// The addon's settings file -> {"Name - Realm": {t, faction, items: [{bag, slot, id, n, link, bound}]}}
-// (the faction since addon 2.5: "Alliance" or "Horde")
+// The addon's settings file -> {"Name - Realm": {t, faction, items: [{bag, slot, id, n, link, bound}],
+// auctions}} (the faction since addon 2.5: "Alliance" or "Horde"). auctions, since 2.7 (null before):
+// what you posted with the addon and what the auction house's mail said became of it, [{t, id, link,
+// name, qty, each, hours, deposit, house, sold, soldAt, got, expired, canceled, outside}].
 function bagsFromFile(text) {
   const saved = parseSavedVariables(text).ItemdexSettings;
   const chars = saved && saved.bags;
   if (!chars || typeof chars !== 'object' || !Object.keys(chars).length) {
     throw new Error("This file has no bags in it. Use Itemdex 2.4 or newer, log in, and type /reload, then pick it again.");
   }
+  const ledgers = saved.auctions && typeof saved.auctions === 'object' ? saved.auctions : null;
   const out = {};
   for (const [who, entry] of Object.entries(chars)) {
+    const ledger = ledgers && ledgers[who];
     out[who] = { t: Number(entry.t) || 0, faction: typeof entry.faction === 'string' ? entry.faction.toLowerCase() : '',
-      items: Object.values(entry.items || {}).filter((x) => x && x.id) };
+      items: Object.values(entry.items || {}).filter((x) => x && x.id),
+      auctions: !ledgers ? null : Object.values((ledger && ledger.list) || {}).filter((a) => a && typeof a.name === 'string') };
   }
   return out;
+}
+
+// A stretch of time: "35 min", "5 h", "3 d".
+const spanText = (s) => (s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`);
+
+// What became of an auction, from the mail the addon read: {kind, text, sub}. kind: sold, partly,
+// expired, canceled, ended (its time is up, but the addon hasn't seen the mail yet) or up (on sale).
+function auctionOutcome(a, now) {
+  const qty = Number(a.qty) || 1;
+  const sold = Number(a.sold) || 0;
+  const t = Number(a.t) || 0;
+  const ends = t + (Number(a.hours) || 0) * 3600;
+  const over = Boolean(a.hours) && now >= ends;
+  const back = a.expired ? 'expired' : a.canceled ? 'canceled' : '';
+  if (sold >= qty) return { kind: 'sold', text: 'Sold', sub: a.soldAt && !a.outside ? `${spanText(Math.max(0, a.soldAt - t))} after posting` : '' };
+  if (sold > 0) {
+    return { kind: 'partly', text: `Sold ${fmtInt(sold)} of ${fmtInt(qty)}`,
+      sub: back ? `the rest ${back}` : over ? 'the rest: open your mailbox in game' : 'the rest is still up' };
+  }
+  if (back) return { kind: back, text: back === 'expired' ? 'Expired' : 'Canceled', sub: a.deposit ? `deposit lost: ${moneyText(a.deposit)}` : '' };
+  if (over) return { kind: 'ended', text: 'Ended', sub: 'open your mailbox in game, then /reload' };
+  return { kind: 'up', text: 'On sale', sub: a.hours ? `ends in about ${spanText(ends - now)}` : '' };
+}
+
+// Your auctions under your bags (addon 2.7), newest first. at[n]: where auction n's item is in the
+// price lookup (-1: not looked up).
+function auctionsPanel(list, at, prices, house) {
+  const top = '<div class="results-head"><span>Your auctions</span></div>';
+  if (!list) {
+    return `<div class="panel">${top}<div class="empty small">Addon 2.7 keeps your auctions in this file too: what you
+      posted, what sold and for how much, and what came back. Update the addon from the <a href="#/addon">Addon page</a>,
+      post with it, open your mailbox in game, then type <code>/reload</code> and pick the file again.</div></div>`;
+  }
+  if (!list.length) {
+    return `<div class="panel">${top}<div class="empty small">No auctions in this file yet. Post with the addon; when
+      they sell or come back, open your mailbox in game (the addon reads the auction house's mail), type
+      <code>/reload</code>, and pick the file again.</div></div>`;
+  }
+  const now = Date.now() / 1000;
+  const { keys, items } = prices;
+  const COLS = [
+    ['Item', 'What you posted'],
+    ['Posted', 'When it went up, for how long, and on which auction house (the one your Data.lua was for)'],
+    ['Count', 'How many in that auction'],
+    ['Each', 'Your price, each, against its usual price here'],
+    ['Usual price', 'Each, on this auction house now: what it sold for lately, the average the addon sells by'],
+    ['What happened', "From the auction house's mail, which the addon reads when you open your mailbox. Ended: its time is up, but the addon hasn't seen the mail yet."],
+    ['To you', 'What the sales brought after the auction house cut. The deposit comes back with a sale.'],
+  ];
+  const head = COLS.map(([label, help], n) => `<th${n > 1 ? ' class="num"' : ''} title="${esc(help)}">${label}</th>`).join('');
+  let rows = '';
+  const tally = { sold: 0, back: 0, up: 0, ended: 0, got: 0, lost: 0 };
+  list.forEach((a, n) => {
+    const it = at[n] >= 0 ? items[keys[at[n]]] : null;
+    const out = auctionOutcome(a, now);
+    if (out.kind === 'sold' || out.kind === 'partly') tally.sold += 1;
+    else if (out.kind === 'expired' || out.kind === 'canceled') { tally.back += 1; tally.lost += Number(a.deposit) || 0; }
+    else tally[out.kind] += 1;
+    tally.got += Number(a.got) || 0;
+    const name = it && it.known ? it.name : a.name;
+    const href = it && it.known ? `#/item/${it.item_id}?source=${house.id}${it.variant_id ? `&variant=${it.variant_id}` : ''}` : '';
+    const nameHtml = href ? `<a class="name ${qClass(it.quality)}" href="${esc(href)}">${esc(name)}</a>` : `<span class="name">${esc(name)}</span>`;
+    const ref = it && it.variant_id ? { item_id: it.item_id, variant_id: it.variant_id } : null;
+    const cell = `<td><div class="itemcell"${ref ? tipAttr(ref) : ''}>${icon(it && it.icon, it && it.quality)}<div class="meta">${nameHtml}</div></div></td>`;
+    const usual = it && it.known ? (it.houses[String(house.id)] || {}).avg : null;
+    const each = Number(a.each) || null;
+    const vs = each && usual ? `<div class="sub">${Math.abs(Math.round((each / usual - 1) * 100))}% ${each >= usual ? 'over' : 'under'} usual</div>` : '';
+    const posted = a.outside ? '<span class="muted">–</span><div class="sub">not posted with Itemdex</div>'
+      : `${esc(ago(a.t))}<div class="sub">${a.hours ? `${fmtInt(a.hours)} h` : ''}${a.house ? ` · ${esc(a.house)}` : ''}</div>`;
+    const tone = out.kind === 'sold' || out.kind === 'partly' ? 'down' : out.kind === 'expired' || out.kind === 'canceled' ? 'up' : '';
+    rows += `<tr>${cell}<td>${posted}</td><td class="num">${fmtInt(a.qty || 1)}</td>
+      <td class="num">${each ? money(each) : '<span class="muted">–</span>'}${vs}</td>
+      <td class="num">${usual ? money(usual) : '<span class="muted">–</span>'}</td>
+      <td class="num"><span class="${tone}">${esc(out.text)}</span>${out.sub ? `<div class="sub">${esc(out.sub)}</div>` : ''}</td>
+      <td class="num">${Number(a.got) ? money(Number(a.got)) : '<span class="muted">–</span>'}</td></tr>`;
+  });
+  const done = tally.sold + tally.back;
+  const summary = [`${fmtInt(list.length)} in the last 30 days`,
+    `${fmtInt(tally.sold)} sold${done ? ` (${Math.round((tally.sold / done) * 100)}% of those that ended)` : ''}`,
+    `${fmtInt(tally.back)} came back`, `${fmtInt(tally.up)} on sale`,
+    tally.ended ? `${fmtInt(tally.ended)} ended, mail not read yet` : '',
+    `${money(tally.got)} to you after the cut`, tally.lost ? `${money(tally.lost)} in deposits lost` : ''].filter(Boolean).join(' · ');
+  return `<div class="panel">
+      <div class="results-head"><span>Your auctions · ${summary}</span></div>
+      <div class="table-scroll"><table class="grid auctions"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+    </div>`;
 }
 
 // The houses a character can sell on: its faction's (Alliance and Horde are separate markets that
@@ -1376,11 +1618,14 @@ async function renderBags(params, seq) {
   app.innerHTML = `
     <h1>Your bags</h1>
     <p class="lede">What's in your bags, priced on your faction's auction house, with Blackwater beside it for an
-      arbitrage after its 15% cut. The Itemdex addon saves your bags in its own file; pick that file here. Your browser
+      arbitrage after its 15% cut, and under them your auctions: what you posted with the addon, what sold and for how
+      much, and what came back. The Itemdex addon saves all that in its own file; pick that file here. Your browser
       reads it: only the item numbers go to the website, to look up prices.</p>
     <div class="panel steps"><ol>
-      <li>With the addon installed (version 2.4 or newer, from the <a href="#/addon">Addon page</a>), log in and type
-        <code>/reload</code>, or log out. That's when the game writes the addon's file.</li>
+      <li>With the addon installed (version 2.4 or newer, from the <a href="#/addon">Addon page</a>; 2.7 or newer for your
+        auctions), log in. To catch what sold or came back, open your mailbox: the addon reads the auction house's mail
+        ("Auction successful", "Auction expired") when the mailbox shows it. Then type <code>/reload</code>, or log out.
+        That's when the game writes the addon's file.</li>
       <li>Pick <code>World of Warcraft\\_forever_\\WTF\\Account\\<i>your account</i>\\SavedVariables\\Itemdex.lua</code>
         (not the one in <code>Interface\\AddOns</code>):
         <div class="addon-get"><input type="file" id="bags-file" accept=".lua">
@@ -1433,10 +1678,19 @@ async function drawBags() {
   const char = bags.chars[bags.who];
   const sellable = char.items.filter((x) => !x.bound);
   const parsed = sellable.map((x) => parseItemLink(x.link) || { id: x.id, bonus: [], name: '' });
+  // your auctions' items go in the same price lookup, after the bags' (500 at most in all)
+  const auctions = Array.isArray(char.auctions) ? [...char.auctions].sort((a, b) => (Number(b.t) || 0) - (Number(a.t) || 0)) : null;
+  const lookup = parsed.map((p) => ({ id: p.id, bonus: p.bonus }));
+  const auctionAt = (auctions || []).map((a) => {
+    const l = parseItemLink(a.link) || (a.id ? { id: Number(a.id), bonus: [] } : null);
+    if (!l || !l.id || lookup.length >= 500) return -1;
+    lookup.push({ id: l.id, bonus: l.bonus });
+    return lookup.length - 1;
+  });
   if (!bags.prices || bags.prices.who !== bags.who) {
     body.innerHTML = '<div class="panel empty">Looking up prices…</div>';
     const res = await fetch('/api/bags', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: parsed.map((p) => ({ id: p.id, bonus: p.bonus })) }) });
+      body: JSON.stringify({ items: lookup }) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     bags.prices = { who: bags.who, ...(await res.json()) };
   }
@@ -1533,7 +1787,8 @@ async function drawBags() {
       <div class="results-head"><span>${esc(bags.who)}'s bags, saved ${esc(when)} · ${fmtInt(lines.size)} items ·
         worth ${money(worth)} here at usual prices${gain > 0 ? ` · ${money(gain)} more if the lines that net more at ${esc(awayName)} sell there` : ''}</span></div>
       <div class="table-scroll"><table class="grid bags"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-    </div>`;
+    </div>
+    ${auctionsPanel(auctions, auctionAt, bags.prices, house)}`;
   const form = $('#bags-form');
   form.addEventListener('change', async () => {
     if (form.who && form.who.value !== bags.who) { bags.who = form.who.value; bags.prices = null; }
@@ -1721,11 +1976,11 @@ function soldText(perDay) {
   return perDay < 10 ? perDay.toFixed(1) : fmtInt(Math.round(perDay));
 }
 
-// Sold per day, and under it the average price they sold at.
+// Sold per day, and under it the price they usually sold at (the middle one's).
 function salesCell(r) {
   if (r.sold_day === null || r.sold_day === undefined) return '<span class="muted" title="Needs two snapshots an hour apart">–</span>';
   return `<span title="${fmtInt(r.sold7 || 0)} sold over the last 7 days (estimated)">${soldText(r.sold_day)} / day</span>`
-    + `${r.sale_price ? `<div class="sub">avg ${money(r.sale_price)}</div>` : ''}`;
+    + `${r.sale_price ? `<div class="sub" title="What the middle one sold for">usually ${money(r.sale_price)}</div>` : ''}`;
 }
 
 function salesTile(c) {
@@ -1733,7 +1988,7 @@ function salesTile(c) {
     return tile('Sold (est.)', '<span class="muted">watching…</span>', 'needs two snapshots an hour apart', SALE_HELP);
   }
   return tile('Sold (est.)', `${soldText(c.sold_day)} <span class="sub">/ day</span>`,
-    c.sale_price ? `avg sale ${money(c.sale_price)} · last 7 days` : 'none seen sold this week', SALE_HELP);
+    c.sale_price ? `usually for ${money(c.sale_price)} · last 7 days` : 'none seen sold this week', SALE_HELP);
 }
 
 function tile(label, value, note = '', title = '') {
@@ -2076,7 +2331,7 @@ function drawChart(el, h) {
 
 // Our trading experiment: the strategy playbook, the market numbers behind it, and a log of what we
 // tried. Not in the menu; open #/lab. The documents are Markdown files in /static/lab/.
-const LAB_TABS = [['playbook', 'Playbook'], ['flips', 'E1 Gap flips'], ['top', 'Best sellers'], ['demand', 'Demand'],
+const LAB_TABS = [['playbook', 'Playbook'], ['flips', 'E1 Gap flips'], ['top', 'Best & worst sellers'], ['demand', 'Demand'],
   ['timing', 'Timing'], ['price', 'Price & speed'], ['journal', 'Journal'], ['guide', 'Guide']];
 const LAB_DOCS = ['playbook', 'journal', 'guide'];
 const LAB_GROUPS = [['item', 'Items'], ['base', 'Base items'], ['suffix', 'Suffixes'], ['class', 'Categories']];
@@ -2094,6 +2349,7 @@ async function renderLab(params, seq) {
     by: params.by === 'gold' ? 'gold' : 'units',
     class: params.class || '',
     metric: params.metric === 'units' ? 'units' : 'share',
+    chart: params.chart === 'units' ? 'units' : 'chance',
   };
   labState = st;
   document.title = 'Lab · Itemdex';
@@ -2107,7 +2363,7 @@ async function renderLab(params, seq) {
         `<button type="button" data-tab="${k}" aria-pressed="${k === st.tab}">${label}</button>`).join('')}</div>
       <div class="lab-pickers"${doc ? ' hidden' : ''}>
         <label class="field"><span>Auction house</span><select id="lab-source">${houseOptions(status.sources, st.source)}</select></label>
-        ${['top', 'flips', 'demand'].includes(st.tab) ? '' : selectField('class', 'Category', [['', 'All'], ...classes.map((c) => [c.id, c.name])], st.class)}
+        ${['flips', 'demand'].includes(st.tab) ? '' : selectField('class', 'Category', [['', 'All'], ...classes.map((c) => [c.id, c.name])], st.class)}
       </div>
     </div>
     <div class="panel lab-body" id="lab-body"><div class="empty">Loading…</div></div>`;
@@ -2141,8 +2397,106 @@ async function labDoc(box, name) {
   box.innerHTML = `<article class="prose lab-doc">${markdown(await res.text())}</article>`;
 }
 
+// Which items sell and which don't: how many sell how well, as a histogram, then the best and the
+// worst of them as bars (lab.sellers); the full list of best sellers by amount goes below.
+const SELLER_CHARTS = [['chance', 'Sell chance'], ['units', 'Sold a day']];
+
+function drawSellers(el, d, st) {
+  const chance = d.by === 'chance';
+  const seg = `<div class="lab-controls"><div class="seg">${SELLER_CHARTS.map(([k, label]) =>
+    `<button type="button" data-chart="${k}" aria-pressed="${k === d.by}">${label}</button>`).join('')}</div></div>`;
+  const intro = chance ? `<b>Sell chance</b>: of an item's auctions that ended over the last two weeks while fairly priced
+      (0.9 to 1.1× its regular price), the share that were bought. Only items with ${d.min_ended} or more such auctions count:
+      with fewer, one lucky sale would look like a best seller.`
+    : `<b>Sold a day</b>: how many units of an item sold a day over the last week, estimated${d.watched_days ? ` from
+      ${d.watched_days} days of hourly snapshots` : ''}, for every item listed now.`;
+  if (!d.items) {
+    el.innerHTML = `${seg}<p class="sub">${intro}</p><div class="empty">${chance ? `No item here has had ${d.min_ended} fairly
+      priced auctions end yet: this fills in as snapshots come in.` : 'No sales seen on this auction house yet: they need two hourly snapshots.'}</div>`;
+    $$('[data-chart]', el).forEach((b) => b.addEventListener('click', () => labGo({ chart: b.dataset.chart })));
+    return;
+  }
+  const last = d.bins.length - 1;
+  const finding = chance
+    ? `<b>Half of these items sell at least ${Math.round(d.median * 100)}% of the time.</b> Of ${fmtInt(d.items)}, ${fmtInt(d.bins[last].items)} sell
+      nine times in ten or better, and ${fmtInt(d.bins[0].items)} less than once in ten.`
+    : `<b>Half of these items sell ${d.median > 0 ? `at least ${soldText(d.median)} a day` : 'less than one a week'}.</b> Of ${fmtInt(d.items)}
+      listed, ${fmtInt(d.bins[0].items)} sold none at all this week.`;
+  const top = Math.max(...d.bins.map((b) => b.items));
+  const share = (n) => `${n && n / d.items < 0.01 ? 'under 1' : Math.round((n / d.items) * 100)}%`;
+  const cols = d.bins.map((b, n) => `<div class="hist-col" tabindex="0" role="img" data-n="${n}"
+      aria-label="${esc(`${b.label}: ${fmtInt(b.items)} ${b.items === 1 ? 'item' : 'items'}, ${share(b.items)}`)}"><div class="hist-plot"><span class="hist-n">${fmtInt(b.items)}</span>
+      ${b.items ? `<span class="hist-bar" style="--h:${(b.items / top).toFixed(4)}"></span>` : ''}</div><span class="hist-x">${esc(b.label)}</span></div>`).join('');
+  const worst = chance ? d.worst : d.worst.filter((r) => r.days !== null);
+  const slowest = Math.max(1, ...worst.map((r) => r.days || 0));
+  const busiest = Math.max(1, ...d.best.map((r) => r.units_day));
+  const row = (r, n, bad) => {
+    let value;
+    let width;
+    let sub;
+    if (chance) {
+      value = `${Math.round(r.share * 100)}%`;
+      width = r.share;
+      sub = `sold ${fmtInt(r.sold)} of ${fmtInt(r.ended)} · ${r.listed ? `${fmtInt(r.listed)} listed now` : 'none listed now'}`;
+    } else if (bad) {
+      value = r.days === null ? 'none sold' : `${fmtInt(Math.max(1, Math.round(r.days)))} days`;
+      width = r.days === null ? 0 : r.days / slowest;
+      sub = `${fmtInt(r.listed)} listed in ${fmtInt(r.auctions)} auctions · ${r.units_day ? `${soldText(r.units_day)} sold a day` : 'none sold this week'}`;
+    } else {
+      value = `${soldText(r.units_day)} a day`;
+      width = r.units_day / busiest;
+      sub = `${fmtInt(r.listed)} listed now${r.days === null ? '' : ` · ${r.days < 1 ? 'under a day' : `${fmtInt(Math.round(r.days))} ${Math.round(r.days) === 1 ? 'day' : 'days'}`} of stock`}`;
+    }
+    const href = `#/item/${r.item_id}?source=${st.source}&variant=${r.variant_id}`;
+    return `<li class="seller"><span class="sub num">${n + 1}</span>
+      <div class="itemcell"${tipAttr(r)}>${icon(r.icon, r.quality, 28)}<div class="meta"><a class="name ${qClass(r.quality)}" href="${esc(href)}">${esc(r.name)}</a>
+        <div class="sub">${esc(sub)}</div></div></div>
+      <div class="seller-bar"><span class="bar" style="width:${(width * 100).toFixed(1)}%"></span><span class="val">${esc(value)}</span></div></li>`;
+  };
+  const worstNote = chance ? 'Listed at a fair price, these seldom find a buyer: skip them, however cheap.'
+    : `The slowest to clear, of items with ${d.slow_auctions} or more auctions up: the days it would take to sell what's listed.`;
+  el.innerHTML = `${seg}<p class="sub">${intro}</p>
+    <p class="hist-finding">${finding}</p>
+    <div class="hist" style="--cols:${d.bins.length}">${cols}</div>
+    <p class="sub hist-axis">${chance ? 'Share of its fairly priced auctions that sold' : 'Units sold a day'} · how many items</p>
+    <details class="tableview"><summary>Show as a table</summary><div class="table-scroll"><table class="grid compact"><thead><tr>
+      <th>${chance ? 'Sell chance' : 'Sold a day'}</th><th class="num">Items</th><th class="num">Share of items</th></tr></thead><tbody>
+      ${d.bins.map((b) => `<tr><td>${esc(b.label)}</td><td class="num">${fmtInt(b.items)}</td><td class="num">${share(b.items)}</td></tr>`).join('')}
+      </tbody></table></div></details>
+    <div class="sellers">
+      <section><h3>Best sellers</h3><p class="sub">${chance ? 'The surest to sell, counting how many auctions back it up: 40 of 40 ranks over 10 of 10.' : 'What buyers take the most of.'}</p>
+        <ol class="seller-list">${d.best.map((r, n) => row(r, n, false)).join('')}</ol></section>
+      <section><h3>Worst sellers</h3><p class="sub">${worstNote}</p>
+        ${d.worst.length ? `<ol class="seller-list">${d.worst.map((r, n) => row(r, n, true)).join('')}</ol>`
+          : `<div class="empty small">No item here has ${d.slow_auctions} auctions up.</div>`}</section>
+    </div>`;
+  $$('[data-chart]', el).forEach((b) => b.addEventListener('click', () => labGo({ chart: b.dataset.chart })));
+  const tip = document.createElement('div');
+  tip.className = 'tooltip';
+  tip.hidden = true;
+  $('.hist', el).append(tip);
+  $$('.hist-col', el).forEach((col) => {
+    const show = () => {
+      const b = d.bins[Number(col.dataset.n)];
+      tip.innerHTML = `<div class="t">${esc(chance ? `sells ${b.label} of the time` : b.label === 'none' ? 'none sold this week' : `${b.label} sold a day`)}</div>
+        <b>${fmtInt(b.items)} ${b.items === 1 ? 'item' : 'items'}</b> <span class="sub">${share(b.items)} of them</span>`;
+      tip.hidden = false;
+      // beside the bar, not over its count: to the right, or the left at the right-hand end
+      const right = col.offsetLeft + col.offsetWidth + 6;
+      tip.style.left = `${right + tip.offsetWidth <= col.parentElement.clientWidth ? right : Math.max(0, col.offsetLeft - tip.offsetWidth - 6)}px`;
+    };
+    col.addEventListener('mouseenter', show);
+    col.addEventListener('focus', show);
+    col.addEventListener('mouseleave', () => { tip.hidden = true; });
+    col.addEventListener('blur', () => { tip.hidden = true; });
+  });
+}
+
 async function labTop(box, st) {
-  const { rows } = await api('lab/top', { source: st.source, group: st.group, by: st.by, limit: 100 });
+  const where = { source: st.source, class: st.class };
+  const [chart, { rows }] = await Promise.all([api('lab/sellers', { ...where, by: st.chart }),
+    api('lab/top', { ...where, group: st.group, by: st.by, limit: 100 })]);
+  if (labState !== st) return;  // another tab or house since
   const seg = (attr, options, current) => `<div class="seg">${options.map(([k, label]) =>
     `<button type="button" data-${attr}="${k}" aria-pressed="${k === current}">${label}</button>`).join('')}</div>`;
   const goods = st.group === 'item' || st.group === 'base';
@@ -2159,13 +2513,16 @@ async function labTop(box, st) {
       <td class="num">${r.hours_to_sell === null ? '<span class="muted">–</span>' : `${r.hours_to_sell} h`}</td></tr>`;
   }).join('');
   const what = { item: 'Item', base: 'Base item (all suffixes)', suffix: 'Suffix', class: 'Category' }[st.group];
-  box.innerHTML = `<div class="lab-controls">${seg('group', LAB_GROUPS, st.group)}${seg('by', [['units', 'Units a day'], ['gold', 'Gold a day']], st.by)}</div>
+  box.innerHTML = `<h2 class="lab-h">Which items sell, and which don't</h2><div id="lab-sellers"></div>
+    <h2 class="lab-h lab-next">Every best seller, by amount</h2>
+    <div class="lab-controls">${seg('group', LAB_GROUPS, st.group)}${seg('by', [['units', 'Units a day'], ['gold', 'Gold a day']], st.by)}</div>
     ${rows.length ? `<div class="table-scroll"><table class="grid"><thead><tr><th class="num">#</th><th>${what}</th>
-      <th class="num" title="${esc(SALE_HELP)}">Sold a day</th><th class="num">Gold a day</th><th class="num">Avg sale</th>
+      <th class="num" title="${esc(SALE_HELP)}">Sold a day</th><th class="num">Gold a day</th><th class="num" title="What the middle one sold for">Usual sale</th>
       <th class="num">Listed now</th><th class="num" title="${esc(SOLD_SHARE_HELP)}">Sold share</th>
       <th class="num" title="${esc(TO_SELL_HELP)}">Time to sell</th></tr></thead><tbody>${body}</tbody></table></div>`
       : '<div class="empty">No sales seen on this auction house yet: they need two hourly snapshots.</div>'}
     <p class="sub lab-note">Sales are estimates over the last week (see the Deals page's "How deals are found"). Sold share and time to sell come from auctions that ended over the last two weeks, counted since the Lab started tracking them.</p>`;
+  drawSellers($('#lab-sellers'), chart, st);
   $$('[data-group]', box).forEach((b) => b.addEventListener('click', () => labGo({ group: b.dataset.group })));
   $$('[data-by]', box).forEach((b) => b.addEventListener('click', () => labGo({ by: b.dataset.by })));
 }

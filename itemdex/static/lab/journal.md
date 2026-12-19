@@ -2,6 +2,24 @@
 
 What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
 
+## Day 2: Saturday 2026-12-19
+
+**A price bug, found by asking for baskets.** Filling a 2g basket promised 12.6g, so we looked at what it would buy. One pick was a Carving Knife of Frost Protection at 11s, "selling" for 6g. Every listing of it but one was 5s to 11s. The other, at 30g, was up for an hour on the 18th and gone the next, before the knife had a regular price to call it a cancel by. So it counted as a sale, and dragged the average of five. Two 50g listings did the same to a Horde mace: a 20g average, next to a 5s regular price. It's rare (an average over twice the regular price for 0.4% of gear and 1.6% of goods), but a buy list hunts for exactly that gap, so those errors went straight to the top of it. The addon's selling prices used the same number. Now every sale price is the **median**: what the middle one sold for. On the live Alliance list, that takes about a fifth off the promised profit (76.6g to 60.4g), all from 14 of 140 lots.
+
+**Buyouts only, confirmed.** You asked that auctions you can only bid on never set a price. They didn't: every price, hourly or long-term, the deals, the sales and the buy list use buyouts. A test now keeps it that way.
+
+**How much gain is enough.** Your question: a minimum percent, a minimum amount, or both? Both, and now they're filters above the shopping list. They start at **30% and 25s a lot** instead of 15% and 10s, for two reasons from the live list:
+- lots returning 15% to 30% took half the gold (61g of 116g) for under a quarter of the profit, and a sale 10% lower than expected eats most of a 15% margin;
+- lots making under 25s were 44% of the clicks for 15% of the profit.
+
+With a small budget the percentage hardly matters, as the buying order takes the best returns first; the silver saves clicks. *What the cut-offs change*, under the filters, shows what each pair would leave with your budget and bags.
+
+**Baskets.** Four ready-made picks instead of ticking items: Most profit, Surest sellers, Fewest clicks and First try. A goods basket (cloth, ore, herbs) was the first idea, but only 3 of 53 lots were goods: they rarely sit 30% under their price.
+
+**Best & worst sellers.** The Lab's best sellers tab starts with a chart of how many items sell how well, and the best and worst of them. Ranked by evidence: 40 of 40 sold beats 10 of 10.
+
+**Next:** put 2.7 in game, sell from your bags, and try a First try basket. Your auctions on the Your bags page then says what sold.
+
 ## Day 1: Friday 2026-12-18
 
 **Live at 02:22.** The Lab, the outcome tracking and addon version 2 went live. Price & speed and timing count from here.
@@ -62,6 +80,10 @@ The fix:
 **Nobody lists it: price it high (addon 2.5.1).** You saw "Lowest now: none" beside a List today far under the average. The culprit was a similar item, not the same one: a cheap similar chest held yours back, and the post-anyway price went 1c under it. Your call: when nobody lists the item itself, it goes up at 150% of its average. Similar gear only counts when it's listed more than 10% above the average: then 1c under it, still above average. "Lowest now" shows that similar item, marked ~, when it sets the price.
 
 **Similar gear: exactly the same stats, wearable by your buyers (addon 2.6).** Your call again: many shoppers only search for what they can wear, and a point more of a stat can be the very upgrade they're after. So similar gear now needs the same item level too (the game works a suffix's numbers out from it, so the stats match exactly), and a required level the same as the item's or up to 3 lower, never higher. The website's listing of the item itself no longer counts as similar gear either: the scan sees those, fresh, without yours. Expect fewer greens priced from similar gear; one with no price of its own and nothing similar waits for an average.
+
+**A rough guess for Post anyway (addon 2.6.1).** Measured on the live Alliance file once 2.6 was out: exact matches are rare. About 91% of suffix, slot, type and item level combinations have at most one priced item, and each has a single required level, so your wearability rule is met on its own. Of the 2,719 kinds of listed suffix gear with no price of their own, 92% could borrow one from similar gear before 2.6, and none can now. So those stay held back, but Post anyway offers a rough guess, marked ?: 150% of the average of gear with the same suffix that asks for the item's level or up to 3 lower, at any item level. That gear adds the same stats or a point less, so it's a floor to ask above. Itemdex never posts by the guess on its own.
+
+**Did it sell? Your auctions (addon 2.7).** You asked for a way to see what your auctions did. The addon now records each post in its saved file, and when you open your mailbox it reads the auction house's mail: "Auction successful" (the price, the cut, the count), "Auction expired", "Auction canceled". After a `/reload`, the [Your bags](#/bags) page shows them under your bags: when each went up, its price against the usual one, what happened, and what came to you after the cut, with the share sold and the deposits lost. That's the experiment's scoreboard from now on: every buy is in the log, and every post now has an outcome.
 
 **Next:** your bags are the first in-game test (the Guide's *Selling what's in your bags*): the Sell tab with nothing bought. Then a first small buy from the new shopping list, posting gear at 8 hours to test the deposit idea.
 

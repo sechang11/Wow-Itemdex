@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from itemdex import addon, analyze, collect, db, items  # noqa: E402
+from itemdex import addon, analyze, buying, collect, db, items  # noqa: E402
 from itemdex.config import Settings  # noqa: E402
 
 HOUR = 3600
@@ -145,7 +145,7 @@ class SalesTests(unittest.TestCase):
         path = Path(self.tmp.name) / "old.db"
         older = "\n".join(line for line in db.SCHEMA.splitlines()
                            if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price|proven|cut|signal|sales_gap) ",
-                                           line))
+                                           line) and "what the middle one cost" not in line)
         raw = sqlite3.connect(path)
         raw.executescript(older)
         raw.execute("INSERT INTO current (source_id, variant_id, item_id, taken_at, min_price, market, quantity, auctions) "
@@ -161,7 +161,11 @@ class SalesTests(unittest.TestCase):
         row = conn.execute("SELECT seen, sold7, sold_day, sale_price, proven, cut, signal FROM current").fetchone()
         has_tooltip = "tooltip" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}
         gaps = [r[0] for r in conn.execute("SELECT sales_gap FROM snapshots ORDER BY taken_at")]
+        sale = conn.execute("SELECT price FROM sales").fetchone()[0]
+        typical = analyze.sales_by_variant(conn, 1, T0 + 2 * HOUR)[0]
         conn.close()
+        self.assertIsNone(sale)  # the hour's average stands in for its median
+        self.assertEqual(typical, {1: (1, 5, 5)})
         self.assertLessEqual({"seen", "sold7", "sold_day", "sale_price", "proven", "cut", "signal"}, columns)
         self.assertEqual(tuple(row), (0, None, None, None, 0, None, None))
         self.assertTrue(has_tooltip)
@@ -194,6 +198,67 @@ class SalesTests(unittest.TestCase):
         self.assertGreater(row["normal"], 110)  # the cheapest 15% listed includes some at 150
         prices = addon.price_table(self.conn, self.source)
         self.assertEqual(prices["1"], 100)      # the addon's average follows the sales
+
+    def test_one_absurd_sale_doesnt_set_the_price(self):
+        # a dagger sells at 7s four times; a 30g listing of it disappears too, before the dagger has a
+        # regular price to call it cancelled by. The average says 6g; what the middle one sold for, 7s
+        items.save_items(self.conn, [{"id": 8, "name": "Carving Knife", "class_id": 2, "stackable": 0}])
+        self.snap(0, [auction(1, 8, 700), auction(2, 8, 700), auction(9, 8, 300_640)])
+        self.snap(1, [auction(3, 8, 700), auction(4, 8, 700), auction(9, 8, 300_640)])
+        self.snap(2, [auction(5, 8, 700)])
+        units, value = map(sum, zip(*self.sold()))
+        self.assertEqual((units, round(value / units)), (5, 60_688))
+        row = self.conn.execute("SELECT c.sold7, c.sale_price FROM current c JOIN variants v ON v.id = c.variant_id "
+                                "WHERE v.item_id = 8").fetchone()
+        self.assertEqual(tuple(row), (5, 700))
+        self.assertEqual(addon.price_table(self.conn, self.source)["8"], 700)  # nor does it set what you sell at
+
+
+class BuyoutOnlyTests(unittest.TestCase):
+    """Auctions with no buyout can only be bid on. They never move a price: not the hourly ones, the
+    history, what's cheap, the sales estimates, the addon's prices or the buy list."""
+
+    def house(self, tmp, name, bids):
+        conn = db.connect(Path(tmp) / f"{name}.db")
+        settings = Settings(db_path=Path(tmp) / f"{name}.db", min_samples=3)
+        items.save_items(conn, [{"id": 1, "name": "Silk Cloth", "class_id": 7, "stackable": 1, "max_count": 20},
+                                {"id": 2, "name": "Shiny Helm", "class_id": 4, "subclass_id": 2, "stackable": 0,
+                                 "inventory_type": "HEAD", "quality": "UNCOMMON", "required_level": 20}])
+        source = db.upsert_source(conn, "forever:110", "PvP · Alliance", "house", faction="alliance")["id"]
+        for hour in range(14):  # a few sell each hour, one cheap at the end
+            listed = [auction(1000 + n, 1, 100, qty=20, commodity=True) for n in range(10)]
+            listed += [auction(2000 + hour, 1, 98, qty=20, commodity=True), auction(3000, 2, 50_000), auction(3001, 2, 52_000),
+                       auction(3002, 2, 54_000), auction(4000 + hour, 2, 49_000)]
+            if hour == 13:
+                listed += [auction(5000, 1, 60, qty=20, commodity=True), auction(5001, 2, 30_000)]
+            if bids:  # bid-only, far cheaper, coming and going
+                listed += [{"id": 9000 + hour, "item": {"id": 2}, "bid": 100, "quantity": 1, "time_left": "VERY_LONG"},
+                           {"id": 9100, "item": {"id": 1}, "bid": 40, "quantity": 20, "time_left": "LONG"}]
+            collect.ingest(conn, source, listed, T0 + hour * HOUR, settings)
+        return conn, source, settings
+
+    def test_bids_never_move_a_price(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tables = ("stats", "current", "ladder", "sales", "outcomes", "listing_hours", "deal_log")
+            seen = []
+            for name, bids in (("without", False), ("with", True)):
+                conn, source, settings = self.house(tmp, name, bids)
+                names = dict(conn.execute("SELECT id, item_id FROM variants").fetchall())
+                dump = {t: sorted((names[r["variant_id"]], *(r[k] for k in r.keys() if k not in ("variant_id", "source_id")))
+                                  for r in conn.execute(f"SELECT * FROM {t}")) for t in tables if t != "listing_hours"}
+                dump["listing_hours"] = sorted(tuple(r) for r in conn.execute("SELECT * FROM listing_hours"))
+                dump["addon"] = addon.price_table(conn, source)
+                dump["deals"] = [{k: v for k, v in d.items() if k != "variant_id"} for d in analyze.find_deals(conn, settings)[0]]
+                dump["buy"] = [(r["item_id"], r["price"], r["max"], r["units"], r["profit"], r["verdict"])
+                               for r in buying.plan(conn, source)["rows"]]
+                stored = conn.execute("SELECT COUNT(*) FROM auctions WHERE unit_price IS NULL").fetchone()[0]
+                conn.close()
+                seen.append((dump, stored))
+            (without, none), (with_bids, some) = seen
+            self.assertEqual((none, some), (0, 2))  # the auction house browser still shows them
+            self.assertTrue(without["sales"] and without["deals"] and without["buy"])  # there was something to move
+            for table in without:
+                self.assertEqual(without[table], with_bids[table], table)
 
 
 if __name__ == "__main__":

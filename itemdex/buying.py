@@ -19,9 +19,10 @@ the clicks? Then, when the list is longer than the budget or the bags allow, wha
                 (or a cancel that looked like one) at an asking price proves little.
   expected net  what one unit brings back: its resale price after the cut if it sells within TRIES
                 listings, each unsold listing losing its deposit, else what a vendor pays for it.
-  the margin    buy at most where the expected net beats the price by MIN_RETURN (a share: prices
+  the cut-offs  buy at most where the expected net beats the price by MIN_RETURN (a share: prices
                 move and estimates miss), and only lots that make MIN_GAIN or more in all (an
-                amount: each auction is a click to buy and another to post).
+                amount: each lot is about four clicks and a trip to the mailbox). The page can ask
+                for others (plan's min_return and min_gain), and compare what several would leave.
   priority      expected profit for the share of the budget and of the bag space a lot takes.
 """
 from __future__ import annotations
@@ -34,8 +35,15 @@ from . import addon, analyze, categories, sales, suffixes
 FAIR = (2, 3)        # price buckets 0.9-1.0x and 1.0-1.1x the regular price: what a fair listing does
 TRIES = 3            # listings before giving up and selling to a vendor
 MIN_SELL = 0.20      # a fairly priced listing must sell at least this often: else it doesn't sell
-MIN_RETURN = 0.15    # expected profit at least 15% of what a unit costs...
-MIN_GAIN = 1000      # ...and at least 10 silver for the whole lot
+# The cut-offs the page starts with; it can ask for others. From the live Alliance list on 2026-12-19:
+# lots returning 15% to 30% took half its gold for under a quarter of its profit, and a resale price a
+# tenth lower than it looked (prices move, estimates miss) eats most of a 15% margin; lots making under
+# 25 silver were 44% of the clicks (buy, confirm, take it from the mail, post) for 15% of the profit.
+MIN_RETURN = 0.30    # expected profit at least 30% of what a unit costs...
+MIN_GAIN = 2500      # ...and at least 25 silver for the whole lot
+LOOK = 0.15          # listed this much under what reselling brings back, or more: worth a look, even if it fails
+CUTOFFS = ((0.15, 0.30, 0.50, 1.00), (1000, 2500, 5000, 10_000))  # the returns and gains plan(compare=True) tries
+MAX_RETURN, MAX_GAIN = 10.0, 10_000_000  # the most a cut-off may ask for: 1000% back, 1,000 gold a lot
 HOURS = (2, 8, 24)   # WoW: Forever's auction lengths
 # The deposit, as a share of the vendor price, by auction length: faction houses and the neutral
 # (Blackwater) ones, as Classic charged them. Lost when the auction doesn't sell.
@@ -154,16 +162,59 @@ def _house(conn, source_id: int):
 
 
 def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 24, budget: int = 0,
-         slots: int = 0, limit: int = LIMIT) -> dict:
+         slots: int = 0, limit: int = LIMIT, min_return: float | None = None, min_gain: int | None = None,
+         compare: bool = False) -> dict:
     """What to buy on one house (`source_id`) to resell: on the same house, or for an arbitrage on
     the neutral one (`sell_source`: Blackwater from Alliance or Horde, or back). Alliance and Horde
     are separate markets that can't trade with each other. The resale price, the sell chance, the
     cut and the deposits are the selling house's; the listings and their prices the buying house's.
     Every item listed under its resale price after the cut is worth a look, and gets a verdict. A
-    lot that passes has `max` (the most to pay for a unit and still clear the margin), the units
-    listed at or under it (no more than a quarter of what sells in a week where it's sold), what
-    they cost and the expected profit. Then the buying order: the best expected profit for the
-    budget and the bag space each lot takes (0 = no limit), and which lots fit, whole."""
+    lot that passes the cut-offs (`min_return`, `min_gain`: MIN_RETURN and MIN_GAIN unless given) has
+    `max` (the most to pay for a unit and still clear the return), the units listed at or under it
+    (no more than a quarter of what sells in a week where it's sold), what they cost and the
+    expected profit. Then the buying order: the best expected profit for the budget and the bag
+    space each lot takes (0 = no limit), and which lots fit, whole. With `compare`, `cutoffs` says
+    what each pair of CUTOFFS would leave within that budget and those bags."""
+    min_return = MIN_RETURN if min_return is None else float(min_return)
+    min_gain = MIN_GAIN if min_gain is None else int(min_gain)
+    if not 0 <= min_return <= MAX_RETURN or not 0 <= min_gain <= MAX_GAIN:
+        raise ValueError(f"ask for 0% to {MAX_RETURN:.0%} back and 0 to {MAX_GAIN // 10000:,} gold a lot")
+    market = _market(conn, source_id, sell_source, hours, min(LOOK, min_return))
+    budget, slots = max(0, int(budget or 0)), max(0, int(slots or 0))
+    rows = _lots(market, min_return, min_gain)
+    _order(rows, budget, slots)
+    out = {"source": source_id, "sell_source": market["sell"]["id"], "sell_name": market["sell"]["name"],
+           "cut": market["cut"], "hours": hours, "deposit_rate": market["rate"], "budget": budget, "slots": slots,
+           "rules": {"min_sell": MIN_SELL, "min_return": min_return, "min_gain": min_gain, "tries": TRIES,
+                     "week_share": WEEK_SHARE, "group_cap": GROUP_CAP, "group_min": GROUP_MIN},
+           "rows": rows[:limit], "total": len(rows)}
+    if compare:
+        out["cutoffs"] = _compare(market, budget, slots)
+    return out
+
+
+def _compare(market: dict, budget: int, slots: int) -> list[dict]:
+    """For each pair of CUTOFFS: how many lots pass, and the ones that fit the budget and the bags
+    (`lots`, `cost`, `profit`, `slots`), in the buying order."""
+    out = []
+    for least in CUTOFFS[0]:
+        rows = _lots(market, least, 0)
+        for gain in CUTOFFS[1]:
+            lots = [dict(r) for r in rows if r["verdict"] == "buy" and r["profit"] >= gain]
+            _order(lots, budget, slots)
+            took = [r for r in lots if r["take"]]
+            out.append({"min_return": least, "min_gain": gain, "passing": len(lots), "lots": len(took),
+                        "cost": sum(r["spend"] for r in took), "profit": sum(r["gain"] for r in took),
+                        "slots": sum(r["slots"] for r in took)})
+    return out
+
+
+def _market(conn, source_id: int, sell_source: int | None, hours: int, least: float) -> dict:
+    """What plan needs of the two houses, gathered once: {"sell": the selling house, "cut", "rate"
+    (deposits), "same", "looks": everything listed under its resale price after the cut by `least`
+    or more, each with its listing (r), the selling house's prices (there), its resale price before
+    any cap (usual, basis), its sell chance (demand), what similar gear resells for (similar: median,
+    how many have a price) and the buying house's price ladder}."""
     buy_house = _house(conn, source_id)
     sell_house = _house(conn, sell_source) if sell_source not in (None, source_id) else buy_house
     if sell_house["id"] != buy_house["id"]:
@@ -174,7 +225,6 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
             raise ValueError("those auction houses are on different realms")
     cut = analyze.ah_cut(sell_house["faction"])
     rate = deposit_rate(hours, sell_house["faction"] == "blackwater")
-    budget, slots = max(0, int(budget or 0)), max(0, int(slots or 0))
     same = sell_house["id"] == buy_house["id"]
     columns = """c.variant_id, c.item_id, c.min_price, c.normal, c.sale_price, c.sold7, c.sold_day, c.proven,
                c.quantity, c.auctions, v.bonus_key, i.name, i.icon, i.quality, i.class_id, i.class_name, i.subclass_id,
@@ -202,19 +252,32 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
         there = market.get(r["variant_id"])
         usual, basis = resale(there["normal"], there["sale_price"], there["sold7"], there["proven"]) if there \
             else (None, None)
-        if usual and r["min_price"] <= usual * (1 - cut) / (1 + MIN_RETURN):
-            looks.append((r, there, usual, basis))
-    chances = sell_chances(conn, sell_house["id"], [r["variant_id"] for r, *_ in looks])
+        if usual and r["min_price"] <= usual * (1 - cut) / (1 + least):
+            looks.append({"r": r, "there": there, "usual": usual, "basis": basis,
+                          "similar": medians.get(key_of(r), (None, 0))})
+    chances = sell_chances(conn, sell_house["id"], [look["r"]["variant_id"] for look in looks])
+    for look in looks:
+        vid = look["r"]["variant_id"]
+        look["demand"] = chances.get(vid) or {"p": 0.0, "basis": None, "ended": 0, "sold": 0, "group_ended": 0,
+                                              "group_sold": 0, "kind": "item"}
+        look["ladder"] = conn.execute(
+            "SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? ORDER BY price",
+            (source_id, vid)).fetchall()
+    return {"sell": sell_house, "cut": cut, "rate": rate, "same": same, "looks": looks}
+
+
+def _lots(market: dict, min_return: float, min_gain: int) -> list[dict]:
+    """The lot each look makes at these cut-offs, and its verdict."""
+    cut, rate, same = market["cut"], market["rate"], market["same"]
     out = []
-    for r, there, usual, basis in looks:
+    for look in market["looks"]:
+        r, there, usual, basis, demand, ladder = (look[k] for k in ("r", "there", "usual", "basis", "demand", "ladder"))
         vid = r["variant_id"]
-        demand = chances.get(vid) or {"p": 0.0, "basis": None, "ended": 0, "sold": 0, "group_ended": 0,
-                                      "group_sold": 0, "kind": "item"}
         gear = demand["kind"] in ("suffix", "kind")
         capped = None
         unproven = False
         if basis == "regular" and gear:  # few sales of its own: check its price against similar gear's
-            median, n = medians.get(key_of(r), (None, 0))
+            median, n = look["similar"]
             if n < GROUP_MIN:
                 unproven = True
             elif usual > GROUP_CAP * median:
@@ -224,8 +287,6 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
         stackable = bool(r["stackable"])
         week = (there["sold_day"] or 0) * sales.WINDOW_DAYS
         cap = max(1, round(week * WEEK_SHARE)) if stackable else 1  # gear: one at a time, sold before the next
-        ladder = conn.execute("SELECT price, quantity FROM ladder WHERE source_id = ? AND variant_id = ? ORDER BY price",
-                              (source_id, vid)).fetchall()
         # the ladder keeps only the cheapest price levels (collect.LADDER_LEVELS): past them more may be
         # listed, from the last level's price up. A stackable good whose whole market of RESET_AUCTIONS
         # or more auctions gets bought out resells at most at the dearest ask there was: when many
@@ -256,7 +317,7 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
         price, rival = usual, None
         for _ in range(8):
             net = expected_net(price, cut, demand["p"], deposit, vendor)
-            most = math.floor(net / (1 + MIN_RETURN))
+            most = math.floor(net / (1 + min_return))
             units, cost, left = buy_up_to(most)
             rival = left if same else there["min_price"]
             lower = min(usual, rival - 1) if rival else usual
@@ -270,7 +331,7 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
             verdict = "unproven price"
         elif units == 0:
             verdict = "margin too thin"
-        elif profit < MIN_GAIN:
+        elif profit < min_gain:
             verdict = "too small"
         else:
             verdict = "buy"
@@ -302,12 +363,7 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
             "return": round(profit / cost, 3) if cost else None,
             "slots": math.ceil(units / stack) if units else 0, "verdict": verdict,
         })
-    _order(out, budget, slots)
-    return {"source": source_id, "sell_source": sell_house["id"], "sell_name": sell_house["name"],
-            "cut": cut, "hours": hours, "deposit_rate": rate, "budget": budget, "slots": slots,
-            "rules": {"min_sell": MIN_SELL, "min_return": MIN_RETURN, "min_gain": MIN_GAIN, "tries": TRIES,
-                      "week_share": WEEK_SHARE, "group_cap": GROUP_CAP, "group_min": GROUP_MIN},
-            "rows": out[:limit], "total": len(out)}
+    return out
 
 
 # The demand chart's columns: what kind of gear, (key, name), in the game's order.

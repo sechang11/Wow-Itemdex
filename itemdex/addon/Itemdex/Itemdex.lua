@@ -5,6 +5,9 @@
 -- as the direct result of a click, so every purchase and every post here is one click of yours,
 -- and one click makes at most one buy or post call. Searching the auction house runs on its own;
 -- buying and posting never do. HOW-TO.txt (in this folder) explains every button.
+-- For the website's Your bags page it also keeps, in its saved file, each character's bags
+-- (SaveBags) and auctions: what it posted, and what the auction house's mail said became of it
+-- (ReadMail, when you open your mailbox).
 --
 -- Selling rules, in order (change the numbers with /itemdex):
 --   the sell plan has a price for it            -> that price, or `undercut` under a cheaper seller,
@@ -14,7 +17,9 @@
 --                                                  level, so exactly the same added stats, and a
 --                                                  required level the same or up to 3 lower: never
 --                                                  higher, which not every buyer can wear); without
---                                                  one, not posted
+--                                                  one, not posted, but Post anyway offers a rough
+--                                                  guess: `high`% of the average of gear with the
+--                                                  same suffix up to 3 levels lower (Guess)
 --   nobody else lists this item                 -> posted at `high`% of the average (150%)
 --   others list it at or under average + `band`% -> not posted
 --   all of them are above that                  -> posted `undercut` copper under the cheapest of them
@@ -41,6 +46,8 @@ local QUOTE_JUMP = 1.05           -- like the game's own buy dialog: refuse a fi
 local SELL_CLASSES = { [0] = true, [7] = true }  -- consumables and trade goods are ticked to sell by default
 local LOG_MAX = 1000
 local COST_DAYS = 30               -- what Itemdex paid for an item in this many days: never post under it
+local LEDGER_DAYS = 30             -- your auctions (posted, sold, back) are kept this long, for the website
+local MAIL_DAYS = 30               -- the auction house's mail stays this long: when it came, from its days left
 local POST_GAP = 2                 -- seconds Post waits after each post: the auction house refuses posts too fast
 local POST_BACKOFF = 30            -- after a refusal the wait doubles, up to this, for the rest of the visit
 local SIMILAR_LEVELS = 3           -- similar gear: required levels this far under the item's own, never above
@@ -173,8 +180,8 @@ end
 -- Eagle" comes in six sizes), the same slot, armor or weapon type and quality, and the same item
 -- level. The game works a suffix's numbers out from the item's level, quality and slot, so these
 -- add exactly the same stats: a point more of a stat can be the upgrade someone shops for. Returns
--- that item level's gear by required level, the item's own required level and its item level; or
--- nil and "old" when Data.lua is older than this addon's way of grouping.
+-- the group's gear by item level, then required level, the item's own required level and its item
+-- level; or nil and "old" when Data.lua is older than this addon's way of grouping.
 local function SimilarGroup(row)
   local d = Data()
   if not d or type(d.similar) ~= "table" or row.commodity or not row.suffix then return nil end
@@ -187,9 +194,8 @@ local function SimilarGroup(row)
   end
   if equipLoc == "INVTYPE_ROBE" then equipLoc = "INVTYPE_CHEST" end
   local group = d.similar[classID .. ":" .. subclassID .. ":" .. equipLoc .. ":" .. quality .. ":" .. stats]
-  local levels = type(group) == "table" and group[itemLevel]
-  if type(levels) ~= "table" then return nil end
-  return levels, minLevel, itemLevel
+  if type(group) ~= "table" then return nil end
+  return group, minLevel, itemLevel
 end
 
 -- What similar gear goes for: the average of its items from SIMILAR_LEVELS required levels under the
@@ -199,8 +205,10 @@ end
 -- this very item don't count either: the scan sees those, fresh, without your own. nil when the
 -- website knows nothing similar, with "old" when Data.lua is older than the addon.
 local function Similar(row)
-  local levels, level, itemLevel = SimilarGroup(row)
-  if not levels then return nil, level end
+  local group, level, itemLevel = SimilarGroup(row)
+  if not group then return nil, level end
+  local levels = group[itemLevel]
+  if type(levels) ~= "table" then return nil end
   local listed = tonumber(Data().listed) or 0
   local own = Key(row.itemID, row.suffix)
   local s = { n = 0, sum = 0, listed = listed, fresh = time() - listed < SIMILAR_FRESH,
@@ -220,6 +228,32 @@ local function Similar(row)
   if s.n > 0 then s.avg = math.floor(s.sum / s.n + 0.5) end
   if not s.avg and not s.low then return nil end
   return s
+end
+
+-- A rough guess at what random-suffix gear goes for when it has no average of its own and nothing
+-- adds exactly the same stats: the average of gear with the same suffix stats, slot, armor or
+-- weapon type and quality, at any item level, that asks for its required level or up to
+-- SIMILAR_LEVELS lower (each level's average weighted by how many items it has). That gear mostly
+-- adds the same stats or a point less, so its average is a floor to ask above, not a match: it only
+-- ever sets a Post anyway price, never what Itemdex posts on its own. Returns the average and how
+-- many items it's over, or nil.
+local function Guess(row)
+  local group, level = SimilarGroup(row)
+  if not group then return nil end
+  local n, sum = 0, 0
+  for _, levels in pairs(group) do
+    if type(levels) == "table" then
+      for l = math.max(0, level - SIMILAR_LEVELS), level do
+        local c = levels[l]
+        if type(c) == "table" then
+          local cn, avg = tonumber(c.n) or 0, tonumber(c.avg)
+          if cn > 0 and avg then n, sum = n + cn, sum + avg * cn end
+        end
+      end
+    end
+  end
+  if n == 0 then return nil end
+  return math.floor(sum / n + 0.5), n
 end
 
 local function ItemName(itemID, fallback)
@@ -307,6 +341,146 @@ local function Log(kind, name, key, qty, each, total)
   log[#log + 1] = { t = time(), kind = kind, house = d and d.house, list = d and d.generated, name = name,
                     key = key, qty = qty, each = math.floor(each + 0.5), total = math.floor(total + 0.5) }
   while #log > LOG_MAX do table.remove(log, 1) end
+end
+
+-- Your auctions, for the website's Your bags page, which reads this addon's saved file: each one
+-- Itemdex posts, and what the auction house's mail says became of it ("Auction successful": what it
+-- sold for and what came to you after the cut; "Auction expired" or "Auction canceled": it came
+-- back). The mail is read when you open your mailbox. One list per character, kept LEDGER_DAYS.
+-- Nobody else's name is kept, not even a buyer's.
+local function Who()
+  return tostring(UnitName("player") or "?") .. " - " .. tostring(GetRealmName() or "")
+end
+
+local function Ledger()
+  if type(settings.auctions) ~= "table" then settings.auctions = {} end
+  local l = settings.auctions[Who()]
+  if type(l) ~= "table" then
+    l = {}
+    settings.auctions[Who()] = l
+  end
+  if type(l.list) ~= "table" then l.list = {} end
+  if type(l.mail) ~= "table" then l.mail = {} end  -- mail already counted -> when it goes
+  return l
+end
+
+-- An item's name as the mail gives it, suffix and all: its link's.
+local function LinkName(link)
+  return type(link) == "string" and link:match("%[(.-)%]") or nil
+end
+
+local function RecordPost(p)
+  local d, row = Data(), p.row
+  local list = Ledger().list
+  list[#list + 1] = { t = time(), id = row.itemID, link = row.link, name = LinkName(row.link) or ItemName(row.itemID),
+                      qty = p.qty, each = p.price, hours = DurationHours(p.duration), deposit = p.deposit,
+                      house = d and d.house or nil, anyway = p.anyway or nil }
+end
+
+-- Forget auctions posted over LEDGER_DAYS ago, and mail that has gone.
+local function PruneLedger()
+  if type(settings.auctions) ~= "table" then return end
+  local now = time()
+  for who, l in pairs(settings.auctions) do
+    if type(l) ~= "table" then
+      settings.auctions[who] = nil
+    else
+      local keep = {}
+      for _, a in ipairs(type(l.list) == "table" and l.list or {}) do
+        if type(a) == "table" and (tonumber(a.t) or 0) >= now - LEDGER_DAYS * 86400 then keep[#keep + 1] = a end
+      end
+      l.list = keep
+      if type(l.mail) ~= "table" then l.mail = {} end
+      for k, gone in pairs(l.mail) do
+        if (tonumber(gone) or 0) < now then l.mail[k] = nil end
+      end
+    end
+  end
+end
+
+-- The auction a mail is about: of those with its name still open (not sold out, expired or
+-- canceled), one listed at exactly the price a sale brought, else the one posted first. Or a new
+-- line, for one posted some other way (the auction house's own Sell tab): that's yours too.
+local function MailAuction(name, count, total, when)
+  local list, first = Ledger().list, nil
+  for _, a in ipairs(list) do
+    if a.name == name and not a.expired and not a.canceled and (tonumber(a.sold) or 0) < (tonumber(a.qty) or 1) then
+      if total and count and count > 0 and tonumber(a.each) and a.each * count == total then return a end
+      first = first or a
+    end
+  end
+  if first then return first end
+  local a = { t = when, name = name, qty = count or 1, outside = true,
+              each = total and math.floor(total / (count or 1) + 0.5) or nil }
+  list[#list + 1] = a
+  return a
+end
+
+-- A pattern for one of the game's texts ("Auction expired: %s"): it captures the item's name.
+local function Pattern(text, fallback)
+  text = type(text) == "string" and text or fallback
+  return "^" .. text:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", "(.+)") .. "$"
+end
+local EXPIRED_MAIL = Pattern(AUCTION_EXPIRED_MAIL_SUBJECT, "Auction expired: %s")
+local CANCELED_MAIL = Pattern(AUCTION_REMOVED_MAIL_SUBJECT, "Auction canceled: %s")
+
+-- The mailbox, whenever it shows the inbox: what sold, for how much, and what came to you after the
+-- cut, and what came back. Each mail counts once, however often the mailbox opens: it's known by
+-- what it says and when it goes (identical ones by their order). Says what it found that's new.
+local function ReadMail()
+  if type(settings) ~= "table" or not (GetInboxNumItems and GetInboxHeaderInfo and GetInboxInvoiceInfo) then return end
+  local l, now = Ledger(), time()
+  local seen, sold, got, back = {}, 0, 0, 0
+  for i = 1, tonumber((GetInboxNumItems())) or 0 do
+    local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
+    local invoice, itemName, _, bid, _, _, consignment, _, _, _, n = GetInboxInvoiceInfo(i)
+    local kind, name, count, total, cut
+    if invoice == "seller" and type(itemName) == "string" then  -- "Auction successful" ("Sale Pending" comes first: not it)
+      kind, name, count, total, cut = "sold", itemName, tonumber(n), tonumber(bid), tonumber(consignment) or 0
+    elseif type(subject) == "string" then
+      name = subject:match(EXPIRED_MAIL)
+      if name then
+        kind = "expired"
+      else
+        name = subject:match(CANCELED_MAIL)
+        kind = name and "canceled" or nil
+      end
+      local base, num = (name or ""):match("^(.-) %((%d+)%)$")  -- a stack: "Linen Cloth (20)"
+      if base then name, count = base, tonumber(num) end
+    end
+    if kind and name and name ~= "" then
+      local gone = now + (tonumber(daysLeft) or 0) * 86400
+      local base = table.concat({ kind, name, tostring(total or tonumber(money) or 0), tostring(count or 0) }, "|")
+      local bucket = math.floor(gone / 300)
+      seen[base .. "|" .. bucket] = (seen[base .. "|" .. bucket] or 0) + 1
+      local nth = "|" .. seen[base .. "|" .. bucket]
+      if not (l.mail[base .. "|" .. bucket .. nth] or l.mail[base .. "|" .. (bucket - 1) .. nth]
+              or l.mail[base .. "|" .. (bucket + 1) .. nth]) then
+        l.mail[base .. "|" .. bucket .. nth] = math.floor(gone)
+        local came = daysLeft and math.min(now, math.floor(gone - MAIL_DAYS * 86400)) or now
+        local a = MailAuction(name, count, total, came)
+        local when = math.max(tonumber(a.t) or 0, came)
+        if kind == "sold" then
+          local each = tonumber(a.each)
+          count = count or (total and each and each > 0 and math.floor(total / each + 0.5)) or tonumber(a.qty) or 1
+          local net = math.max(0, (total or 0) - cut)
+          a.sold = math.min(tonumber(a.qty) or count, (tonumber(a.sold) or 0) + count)
+          a.soldAt, a.got = a.soldAt or when, (tonumber(a.got) or 0) + net
+          sold, got = sold + count, got + net
+        else
+          a[kind] = when
+          back = back + 1
+        end
+      end
+    end
+  end
+  if sold > 0 or back > 0 then
+    local news = {}
+    if sold > 0 then news[#news + 1] = ("%d sold, %s to you after the cut"):format(sold, Money(got)) end
+    if back > 0 then news[#news + 1] = ("%d came back (expired or canceled)"):format(back) end
+    Print("Your auctions, from the mail: " .. table.concat(news, "; ")
+      .. ". Log out or /reload to save them for the website's Your bags page.")
+  end
 end
 
 -- Every scan gets a token; starting a new scan retires the old one and drops its searches.
@@ -1053,7 +1227,8 @@ end
 
 -- For a line Itemdex won't post, the price to post it at anyway if you say so (Post anyway): just
 -- under the cheapest other seller of this very item, else its average (similar gear's when it has
--- none). nil when there's nothing to go on.
+-- none), else for random-suffix gear a rough guess (Guess) at `high`% of it, as when nobody lists an
+-- item. Returns the price, why, and true when it's a rough guess; nil when there's nothing to go on.
 local function Override(row, offers)
   local compete = CheapestOther(row, offers)
   if compete and PostPrice(compete - settings.undercut) >= 1 then
@@ -1062,6 +1237,12 @@ local function Override(row, offers)
   local sim = Similar(row)
   local avg = Average(row.itemID, row.suffix) or (sim and sim.avg)
   if avg and PostPrice(avg) >= 1 then return PostPrice(avg), "its average, " .. Money(avg) end
+  local guess, n = Guess(row)
+  if guess and PostPrice(guess * settings.high / 100) >= 1 then
+    return PostPrice(guess * settings.high / 100),
+      ("a rough guess: %d%% of the average of %d item%s with the same suffix, up to %d levels lower, %s")
+        :format(settings.high, n, n == 1 and "" or "s", SIMILAR_LEVELS, Money(guess)), true
+  end
   return nil
 end
 
@@ -1095,12 +1276,12 @@ end
 local function Decided(row, offers)
   if row.state ~= "searching" then return end
   row.state, row.decidedAt, row.offers = "ready", GetTime(), offers
-  row.alt, row.altWhy, row.similarLow = nil, nil, nil
+  row.alt, row.altWhy, row.guessed, row.similarLow = nil, nil, nil, nil
   if not offers then
     row.price, row.reason, row.planned = nil, "no answer from the auction house (click Scan bags to try again)", nil
   else
     row.price, row.reason, row.planned, row.similarLow = Decide(row, offers)
-    if not row.price then row.alt, row.altWhy = Override(row, offers) end
+    if not row.price then row.alt, row.altWhy, row.guessed = Override(row, offers) end
   end
   if not sell.sorted then  -- the scan's last answer: sort the list once, now every line has its mark
     for _, r in ipairs(sell.rows) do
@@ -1295,6 +1476,7 @@ local function Posted(p, note)
   if sell.chosen == row and row.state ~= "ready" then sell.chosen = nil end
   visit.posted = visit.posted + p.qty
   Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty)
+  RecordPost(p)
   ClearPost()
   Pause()  -- the next post waits a moment: the auction house refuses posts that come too fast
   Say(("Posted %d x %s at %s each (%s)%s%s."):format(p.qty, p.name, Money(p.price), DurationLabel(p.duration),
@@ -1345,7 +1527,7 @@ local function Deposit(row, qty)
 end
 
 local function Recheck(row)
-  row.state, row.price, row.reason, row.alt, row.altWhy = "searching", nil, nil, nil, nil
+  row.state, row.price, row.reason, row.alt, row.altWhy, row.guessed = "searching", nil, nil, nil, nil, nil
   SearchRows({ row }, sell.token)
 end
 
@@ -1410,7 +1592,8 @@ local function PostClick()  -- runs from your click: at most one post call per c
     return Say("The auction house is busy for a moment. Click Post again.")
   end
   p = { row = row, name = RowName(row), commodity = row.commodity, qty = qty, price = anyway and row.alt or row.price,
-        anyway = anyway, duration = settings.duration, at = GetTime(), before = CountInBags(row) }
+        anyway = anyway, duration = settings.duration, at = GetTime(), before = CountInBags(row),
+        deposit = Deposit(row, qty) }  -- while the item is still in the bag
   sell.pending = p
   local needsConfirmation
   if row.commodity then
@@ -1476,12 +1659,15 @@ local function BuyLines()
   return out
 end
 
--- A Sell line's average: its own, else similar gear's (marked ~), else nil.
+-- A Sell line's average: its own, else similar gear's (marked ~), else the rough guess (marked ?)
+-- that only a Post anyway price leans on, else nil.
 local function LineAverage(row)
   local avg = Average(row.itemID, row.suffix)
   if avg then return Money(avg) end
   local sim = Similar(row)
   if sim and sim.avg then return "~" .. Money(sim.avg) end
+  local guess = Guess(row)
+  if guess then return GREY .. "?" .. Money(guess) .. "|r" end
   return nil
 end
 
@@ -1502,7 +1688,8 @@ local function SellLines()
       detail = GREY .. "skipped: click to bring it back|r"
     else
       local low = row.offers and CheapestOther(row, row.offers)
-      local list = row.price and Money(row.price) or (row.alt and (GREY .. Money(row.alt) .. "|r")) or none
+      local list = row.price and Money(row.price)
+        or (row.alt and (GREY .. (row.guessed and "?" or "") .. Money(row.alt) .. "|r")) or none
       local lowest = (row.similarLow and (not low or row.similarLow < low)) and ("~" .. Money(row.similarLow))  -- similar gear set the price
         or (low and Money(low)) or (row.offers and (GREY .. "none|r")) or none
       cols = { list, lowest, LineAverage(row) or none }
@@ -1558,7 +1745,7 @@ local function CompareTooltip(row)
       end
     elseif row.suffix then
       Line("Similar gear: ", why == "old" and "your Data.lua is older than the addon: download a fresh one"
-        or "nothing the website knows")
+        or "nothing with exactly the same stats")
     end
   end
   if row.price then
@@ -1581,8 +1768,10 @@ local function LegendTooltip(owner)
     "Ticked lines go up one per click of Post: " .. yes .. " lines first, then " .. no
       .. " lines, so you can post them anyway (grey List today) or Skip.",
     "Click any line, ticked or not, to make it the next one Post puts up. Click it again to let go.",
-    "Lowest now: the cheapest anyone else asks for this very item (~: a similar item, same stats, slot and type, "
-      .. "that set the price). Average: what it sold for lately (~: similar gear's, when it has none of its own).",
+    ("Lowest now: the cheapest anyone else asks for this very item (~: a similar item, same stats, slot and type, "
+      .. "that set the price). Average: what it sold for lately (~: similar gear's, when it has none of its own; "
+      .. "?: a rough guess from gear with the same suffix up to %d levels lower, which only a grey Post anyway "
+      .. "price leans on)."):format(SIMILAR_LEVELS),
     ("Rules: nobody else lists it: %d%% of the average, or 1c under a similar item listed above it · others list "
       .. "it within %d%% of the average or under: wait · else 1c under the cheapest (by %s). /itemdex help lists the "
       .. "commands."):format(settings.high, settings.band, Money(settings.undercut)),
@@ -1640,7 +1829,8 @@ local function SellPreview(d)
         .. ". Post it from the auction house's own Sell tab, or Skip.|r", "Post anyway", false
     end
     local deposit = Deposit(row, qty)
-    return ("Post anyway? %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.alt), DurationLabel(settings.duration))
+    return ("Post anyway? %d x %s at %s each%s (%s)"):format(qty, RowName(row), Money(row.alt),
+      row.guessed and ", a rough guess" or "", DurationLabel(settings.duration))
       .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?")
       .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r", "Post anyway", true
   end
@@ -2051,7 +2241,7 @@ handlers.ADDON_LOADED = function(name)
   end
   if settings.duration ~= 1 and settings.duration ~= 2 and settings.duration ~= 3 then settings.duration = DEFAULTS.duration end
   if not SORTS[settings.sort] then settings.sort = DEFAULTS.sort end
-  for _, t in ipairs({ "spent", "got", "sell", "log" }) do
+  for _, t in ipairs({ "spent", "got", "sell", "log", "auctions" }) do  -- auctions: the website reads it (2.7)
     if type(settings[t]) ~= "table" then settings[t] = {} end
   end
   -- forget spending on lists too old to use
@@ -2062,6 +2252,7 @@ handlers.ADDON_LOADED = function(name)
   for k in pairs(settings.got) do
     if (tonumber(tostring(k):match("@(%d+)$")) or 0) < cutoff then settings.got[k] = nil end
   end
+  PruneLedger()
   MakeWindow()
 end
 
@@ -2278,11 +2469,13 @@ local function SaveBags()
     end
   end
   if type(settings.bags) ~= "table" then settings.bags = {} end
-  local who = tostring(UnitName("player") or "?") .. " - " .. tostring(GetRealmName() or "")
   -- the faction says which auction house is the character's own (Blackwater is everyone's)
   local faction = UnitFactionGroup and UnitFactionGroup("player")
-  settings.bags[who] = { t = time(), items = items, faction = type(faction) == "string" and faction or nil }
+  settings.bags[Who()] = { t = time(), items = items, faction = type(faction) == "string" and faction or nil }
 end
+
+-- Your auctions: the mailbox says what sold and what came back (ReadMail).
+handlers.MAIL_INBOX_UPDATE = function() ReadMail() end
 
 handlers.PLAYER_ENTERING_WORLD = function() SaveBags() end
 handlers.PLAYER_LOGOUT = function() SaveBags() end  -- also on /reload: the last word before the file is written

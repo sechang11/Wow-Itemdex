@@ -131,7 +131,8 @@ python dex.py serve --demo --open
   item's price history. Prices show as gold, silver and copper coins, every coin down to copper as
   the in-game auction house does. In the one-row-per-item view, each item also shows its regular
   price with how much history it stands on ("8 d of data"), and its **sales**: units sold per day
-  and their average price over the last 7 days ([estimated](#estimated-sales)). Click a row to see
+  and their usual price over the last 7 days ([estimated](#estimated-sales)). Every price is a
+  buyout: auctions you can only bid on are listed, but never move a price. Click a row to see
   every auction for that item: stack size, bid, buyout each, buyout total and time left.
 - **Deals / Price spikes:** listings far below or above their regular price, across all tracked
   houses, with the same history and sales columns.
@@ -147,8 +148,12 @@ python dex.py serve --demo --open
     - It posts 1c under the cheapest listing left, never above the wall.
     - Pick items and a budget, then download the plan as `Data.lua`: the addon's shopping list, with a
       post target for each item.
-  - **Best sellers:** by item, base item, random suffix or category, ranked by units or gold a day,
-    with each one's sold share and time to sell.
+  - **Best & worst sellers:** for one house, or one of its categories, a chart of how many items
+    sell how well (the share of their fairly priced auctions that sold over two weeks, of items with
+    10 or more) or how much (units a day), and the 20 best and 20 worst as bars. Ranked by how sure
+    the share is: 40 of 40 sold ranks over 10 of 10. The worst by amount are the listed items whose
+    stock would take longest to clear (`GET /api/lab/sellers`). Below, every best seller by item,
+    base item, random suffix or category, by units or gold a day, with its sold share and time to sell.
   - **Demand:** weapons and armor on one house as a heatmap: kinds of gear (cloth, leather, mail,
     plate, cloaks, rings, off-hands, one-hand, two-hand, ranged) by random suffix (only greens have
     one), then gear without a suffix by quality. Colored by sell chance (the share of fairly priced
@@ -212,8 +217,8 @@ and the download (`/downloads/Itemdex.zip`) isn't password-protected.
    date AddOns*. `HOW-TO.txt` in the zip explains every button.
 2. Pick the auction house and click **Download Data.lua for selling**: the prices the addon sells
    by, with no shopping list. To buy too, use the shopping list below it (see *Buying to resell*
-   below): set your budget, free bag slots and auction length, click **Tick the best** (nothing
-   starts ticked), then **Download Data.lua with this list**. Hovering a column name explains it.
+   below): set your budget, free bag slots and auction length, pick a **basket** (or tick your own;
+   nothing starts ticked), then **Download Data.lua with this list**. Hovering a column name explains it.
    Save the file in the Itemdex folder named exactly `Data.lua` (replacing the old one), and type
    `/reload` in game.
 3. At the auction house the Itemdex window opens and searches by itself. Each purchase or post is
@@ -232,7 +237,7 @@ plan start ticked; gear doesn't, unless you type `/itemdex gear on`. Each stacka
 line, and all of it goes up in one post. Since 2.5 each line has a check mark (it posts) or an X
 (held back; hovering says why) and three prices: **List today** (what it goes up at; grey on an X
 line, the price if you post it anyway), **Lowest now** (the cheapest someone else asks) and
-**Average** (`~` in front: similar gear's). **Post** posts the next ticked line, after checking it's
+**Average** (`~` in front: similar gear's; a grey `?`: the rough guess below). **Post** posts the next ticked line, after checking it's
 still the same item in your bags; **clicking a line**, ticked or not, makes it the next one.
 After each post the button waits 2 seconds ("Wait 2 s"): the auction house turns posts down when
 they come too fast. When it does anyway ("You're doing that too fast" in the error text or system
@@ -240,9 +245,13 @@ chat, or its *IsBusy* error), nothing was posted and the wait doubles, up to 30 
 rest of the visit. It never posts by itself when the wait is over.
 Auctions last 24 hours by default (2, 8 or 24). Hovering a line shows what it was compared with.
 Ticked lines the rules hold back come up after the rest as **Post anyway**, priced 1 copper under
-the cheapest seller (this item or similar gear), or at the average when nobody sells one; **Skip**
-keeps the item (click a skipped line to bring it back). With nothing to price it by, it can only be
-skipped. The list is sorted once every price is in, check marks first, or by bag
+the cheapest other seller of the item, or at its average when nobody sells one; **Skip** keeps the
+item (click a skipped line to bring it back). Gear with a random suffix that has no average and
+nothing that adds exactly the same stats gets a **rough guess** instead (since 2.6.1, marked `?`):
+150% of the average of gear with the same suffix stats, slot, type and quality asking for its
+required level or up to 3 lower, at any item level. That gear adds the same stats or a point less,
+so its average is a floor to ask above; the addon never posts by it on its own. With nothing to
+price it by, it can only be skipped. The list is sorted once every price is in, check marks first, or by bag
 (`/itemdex sort bag`, or the button under the list).
 
 | On the auction house now | The addon |
@@ -272,9 +281,9 @@ sees those, fresh). The cheapest
 counts as a competitor for 12 hours after the snapshot it came from, since gear auctions last at
 most a day.
 
-The **average price** is what the item sold for on that auction house over the last 7 days,
-when at least 5 sold ([estimated](#estimated-sales)): what buyers pay counts for more than what
-sellers ask. Otherwise it's the regular price, the median of its hourly market price (the average
+The **average price** is what the item usually sold for (the median sale) on that auction house over
+the last 7 days, when at least 5 sold ([estimated](#estimated-sales)): what buyers pay counts for
+more than what sellers ask. Otherwise it's the regular price, the median of its hourly market price (the average
 of the cheapest 15% listed) over the last 14 days, or the long-term average when there's no regular
 price yet. Each random suffix has its own. The addon never posts below what a vendor pays, or below
 what it paid for the item in the last 30 days (both after the auction house's cut), and your own
@@ -313,14 +322,28 @@ markets that never trade, so the other faction's house isn't offered; with a 2.4
 with their worth, how much more each would net at Blackwater after its 15% cut (an arbitrage
 check), and what the addon's rules would do with them at their default numbers.
 
+**Your auctions** (since 2.7), on the same page under the bags: the addon records each post in the
+same file (`ItemdexSettings.auctions["Name - Realm"].list = {{t, id, link, name, qty, each, hours,
+deposit, house, anyway}}`) and, when the mailbox shows the inbox (`MAIL_INBOX_UPDATE`), reads the
+auction house's mail: a "seller" invoice from `GetInboxInvoiceInfo` ("Auction successful") gives
+the sale price, the cut and the count (`sold`, `soldAt`, `got`), and the subjects "Auction expired:
+%s" and "Auction canceled: %s" (the game's own strings) mark `expired` and `canceled`. A mail goes
+to the earliest open auction of its item, one listed at exactly the sale's price first, or becomes
+a line of its own (`outside`) for an auction posted some other way. Each mail counts once: it's
+known by its kind, item, amount and count and the 5-minute window it expires in (identical ones by
+their order), kept in `.mail` until it expires. The buyer's name is never kept, and lines older
+than 30 days are dropped. The page sends those items' IDs with the bags' in the same `/api/bags`
+call, for their usual price, and shows each auction's outcome, what came to you after the cut, and
+totals: the share that sold of those that ended, the gold, and deposits lost.
+
 ### Buying to resell
 
-The Addon page's shopping list is `buying.plan` (`GET /api/buy?source=&sell=&hours=&budget=&slots=`,
-budget in gold, slots in bag slots, 0 for no limit). Each house is its own market: Alliance and
+The Addon page's shopping list is `buying.plan` (`GET /api/buy?source=&sell=&hours=&budget=&slots=&back=&gain=`,
+budget in gold, slots in bag slots, 0 for no limit; `back` and `gain` are the cut-offs below). Each house is its own market: Alliance and
 Horde buyers never meet, so a plan compares a house with itself. `sell` makes it an arbitrage:
 buy on `source`, resell on Blackwater (or from Blackwater, on a faction's house), with the selling
 house's price, sales, sell chance, cut and deposits; Alliance to Horde is refused. It looks at every
-item listed under its resale price after the cut (the average sale price over the week when at
+item listed under its resale price after the cut (the usual sale price over the week, the median, when at
 least 5 sold, else a regular price backed by a market or by sales) and gives each a verdict:
 - **doesn't sell:** a fairly priced listing (0.9–1.1× the regular price) of it is bought less than
   20% of the time. That's its own share of the fairly priced auctions that ended over two weeks,
@@ -334,13 +357,13 @@ least 5 sold, else a regular price backed by a market or by sales) and gives eac
   median.
 - **margin too thin:** the expected net per unit, resold after the cut if one of three listings
   sells, minus the deposits of the listings that don't, plus a vendor's price if none does, beats
-  no listing by 15%. That's what sets each lot's **max price**. The resale price is never above
+  no listing by the first cut-off (30% unless you change it). That's what sets each lot's **max price**. The resale price is never above
   the cheapest listing left once the lot is bought (that one sells first: you'd post 1c under
   it), so buying part of a cheap pile and leaving the rest earns nothing. Past the ladder's 25
   stored price levels more may be listed, from the last level up. And a stackable good whose
   whole market of 3 or more auctions the lot would buy out resells at most at its dearest ask:
   buying a market to name its price is a reset, not this rule.
-- **too small:** the lot's expected profit is under 10 silver.
+- **too small:** the lot's expected profit is under the second cut-off (25 silver unless you change it).
 - **buy:** none of these. Units: what's listed at or under the max, no more than a quarter of a
   week's sales (one seller among many); gear one at a time.
 
@@ -350,6 +373,21 @@ come in buying order, by expected profit for their share of the budget plus thei
 bag space, with `take`, the units of the lots that fit both in that order, whole lots only
 (**Tick the best** ticks those). Each row says why its resale price is lower than usual, if it
 is: `capped` is `"rival"` (the listing at `rival` sells first) or `"similar"`.
+
+**The cut-offs** are the page's two filters: `back` (the least a unit must return, in %, 30 by
+default) and `gain` (the least a lot must make, in silver, 25 by default). They're in `buying.py`
+as `MIN_RETURN` and `MIN_GAIN`, chosen from the live Alliance list on 2026-12-19: lots returning
+15% to 30% took about half its gold for under a quarter of its profit, and a 10% miss on the
+resale price eats most of a 15% margin; lots making under 25s were 44% of the clicks for 15% of
+the profit. `compare=1` adds `cutoffs`: for each pair of `buying.CUTOFFS` (15 to 100% back, 10s
+to 1g a lot), what would pass and what would fit the budget and the bags. The page shows it as a
+table under **What the cut-offs change**, and a click uses a pair.
+
+**Baskets** are ready-made picks from that list, fitted to the budget and bag space (10g and 20
+slots until you type yours): **Most profit** (the buying order above), **Surest sellers** (5+ sales
+in the week, and 60% or more of its own fairly priced auctions sold, of 5 or more), **Fewest
+clicks** (the biggest profit per lot) and **First try** (up to five of the surest for at most 1g,
+to learn the addon). The page works them out in the browser from the same rows.
 
 ## How deals are found
 
@@ -379,7 +417,7 @@ per unit: commodities report a unit price, and item auctions are buyout ÷ stack
 - **Spikes** are the mirror image: lowest price ≥ 3σ and 25% *above* a proven regular price.
 - **Est. profit** = (resale price − AH cut − deal price) for the cheapest units under the deal
   cutoff, but no more of them than sold over the last week: units nobody buys aren't profit, and
-  an item not seen selling earns nothing. The resale price is the average sale price when at least
+  an item not seen selling earns nothing. The resale price is the usual (median) sale price when at least
   5 sold over the last 7 days; with fewer sales, the regular price or what they sold for,
   whichever is lower; with none, the regular price. The addon's shopping list stops at the same
   number of units.
@@ -413,15 +451,20 @@ at its price. Two things look the same and are left out:
 
 From those come **sold per day** (units sold over the last 7 days ÷ the time actually watched: each
 snapshot records the hour its sales were estimated over, so a collector that was down, or the time
-before sales tracking began, doesn't drag it down) and the **average sale price** (what they cost ÷
-units). They're estimates: a cancel at the bottom of the list still counts as a sale, and an
+before sales tracking began, doesn't drag it down) and the **usual sale price**: the median, what
+the middle unit sold for (each hour keeps its own median, in `sales.price`). It was the average
+until 2026-12-19, when the buying rule turned up a dagger that sells for 5 to 11 silver with an
+average sale of 6 gold: one 30g listing had disappeared before the dagger had a regular price to
+call it cancelled by, and counted as a sale. Among items with 5 or more sales, the average was over
+twice the regular price for 0.4% of gear and 1.6% of goods, and a buy list looks for exactly those.
+They're estimates: a cancel at the bottom of the list still counts as a sale, and an
 auction listed and bought between two snapshots is never seen. Snapshots more than 2 days apart
 are skipped. Sales need two snapshots an hour or more apart, so a fresh install shows "–" for its
 first hour.
 
 **Buy-outs aren't demand.** When a buyer takes over half of what's listed (20 units or more) in an
 hour and the cheapest price at least doubles, that's someone resetting the market. Those sales are
-stored but left out of sold per day and the average sale price. A fast market that sells most of its
+stored but left out of sold per day and the usual sale price. A fast market that sells most of its
 stock at a steady price keeps them.
 
 **How auctions end.** Each auction's first-seen snapshot is kept, so when it ends the site knows how

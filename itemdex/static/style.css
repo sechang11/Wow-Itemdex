@@ -268,6 +268,27 @@ button.primary:hover:not([disabled]) { background: #ffd56b; border-color: #ffd56
 .shop-intro { margin: -4px 0 12px; }
 .shop-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin: 12px 0 4px; color: var(--text-2); font-size: 13px; }
 #shop-error { text-align: right; color: var(--serious); }
+/* ready-made baskets, and the table of cut-offs to pick from */
+.basket-title { margin: 4px 0 10px; font-size: 16px; }
+.basket-title .sub { font-weight: 400; margin-left: 8px; }
+.baskets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 14px; margin-bottom: 16px; }
+.baskets > .basket { margin: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.basket h4 { margin: 0; font-size: 15px; }
+.basket p { margin: 0; }
+.basket-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; margin: 4px 0; }
+.basket-sum dt { color: var(--text-2); font-size: 12px; }
+.basket-sum dt[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.basket-sum dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.basket button { margin-top: auto; align-self: flex-start; }
+.basket.used { border-color: var(--accent); }
+.cutoffs th:first-child { white-space: nowrap; }
+.cutoffs td { padding: 4px; }
+.cutoff { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; text-align: right; }
+.cutoff b, .cutoff .sub { display: block; white-space: nowrap; }
+.cutoff:hover { background: var(--hover); }
+.cutoff[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+#shop-compare { margin: 0 0 16px; }
+#shop-compare .table-scroll { border-top: 0; padding-bottom: 12px; }
 /* your bags */
 .grid.bags tr.bag-row td { background: var(--surface-2, rgba(255, 255, 255, 0.04)); font-weight: 600; font-size: 13px; padding-top: 10px; }
 .grid.bags tr.off td { opacity: 0.55; }
@@ -345,6 +366,31 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
 .lab-doc pre code { border: 0; padding: 0; background: none; }
 .lab-doc .table-scroll { margin: 8px 0 14px; border: 1px solid var(--line); border-radius: 6px; }
 .lab-doc hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+/* Best & worst sellers: a histogram (a column per step, its count on top), then two lists of bars */
+.hist-finding { margin: 10px 0 4px; font-size: 15px; }
+.hist { position: relative; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 2px; height: 240px; max-width: 900px; margin-top: 10px; }
+.hist-col { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; outline: none; }
+/* the bars get the plot's height less room for a count on top, so their heights stay in proportion */
+.hist-plot { display: flex; flex-direction: column; justify-content: flex-end; min-height: 0; }
+.hist-bar { flex: none; display: block; height: max(2px, calc((100% - 22px) * var(--h))); border-radius: 4px 4px 0 0; background: var(--series-1); }
+.hist-col:hover .hist-bar, .hist-col:focus-visible .hist-bar { background: color-mix(in srgb, var(--series-1) 80%, white); }
+.hist-n { text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); padding-bottom: 3px; }
+.hist-x { border-top: 1px solid var(--axis); margin-top: 0; padding-top: 5px; text-align: center; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hist .tooltip { top: 4px; }
+.hist-axis { margin: 6px 0 12px; }
+.sellers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 24px 36px; margin: 20px 0 8px; }
+.sellers h3 { margin: 0 0 2px; font-size: 16px; }
+.sellers .sub { margin: 0; }
+.seller-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.seller { display: grid; grid-template-columns: 22px minmax(0, 1.1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.seller .itemcell { min-width: 0; }
+.seller .meta { min-width: 0; }
+.seller .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seller-bar { display: grid; grid-template-columns: minmax(0, 1fr) 78px; align-items: center; gap: 8px; }
+.seller-bar .bar { height: 12px; border-radius: 0 4px 4px 0; background: var(--series-1); min-width: 2px; }
+.seller-bar .bar[style="width:0.0%"] { min-width: 0; }
+.seller-bar .val { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lab-next { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); }
 /* the Demand heatmap: suffix rows, gear columns, 2px gaps in the surface color between cells */
 .heat-wrap { position: relative; }
 .heat { display: grid; gap: 2px; font-size: 12.5px; max-width: 900px; }

@@ -114,8 +114,9 @@ def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
     raw_rows = [r + (seen_before[r[1]] if r[1] in seen_before else (new_since if r[1] > 0 else None),) for r in raw_rows]
     outcome_rows, hour_rows = _outcomes(conn, source_id, taken_at, ended)
     with conn:
-        conn.executemany("INSERT OR REPLACE INTO sales VALUES (?, ?, ?, ?, ?)",
-                         [(source_id, vid, taken_at, units, value) for vid, (units, value) in sold.items()])
+        conn.executemany("INSERT OR REPLACE INTO sales (source_id, variant_id, taken_at, quantity, value, price) "
+                         "VALUES (?, ?, ?, ?, ?, ?)",
+                         [(source_id, vid, taken_at, units, value, price) for vid, (units, value, price) in sold.items()])
         conn.executemany("INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                          "ON CONFLICT(source_id, variant_id, day, bucket) DO UPDATE SET ended = ended + excluded.ended, "
                          "sold = sold + excluded.sold, hours = hours + excluded.hours, timed = timed + excluded.timed",

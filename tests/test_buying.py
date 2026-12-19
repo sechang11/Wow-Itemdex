@@ -123,8 +123,45 @@ class BuyingTests(unittest.TestCase):
         cls.conn.close()
         cls.tmp.cleanup()
 
+    def plan(self, source=None, **kw):
+        """The plan at gentle cut-offs (15% back, 10s a lot), so each rule shows; the defaults have their own test."""
+        return buying.plan(self.conn, source or self.source, **{"min_return": 0.15, "min_gain": 1000, **kw})
+
     def rows(self, **kw):
-        return {r["name"]: r for r in buying.plan(self.conn, self.source, **kw)["rows"]}
+        return {r["name"]: r for r in self.plan(**kw)["rows"]}
+
+    def test_the_cut_offs_decide_what_makes_the_list(self):
+        rows = {r["name"]: r for r in buying.plan(self.conn, self.source)["rows"]}  # the defaults: 30% back, 25s a lot
+        easy = self.rows()
+        passing = {n for n, r in rows.items() if r["verdict"] == "buy"}
+        self.assertEqual(passing, {"Blade of Hanna", "Hunting Tunic of the Eagle", "Gypsy Tunic of the Eagle"})
+        silk = rows["Silk Cloth"]  # pays at 15%, but a 30% return lowers what a unit may cost to under its price
+        self.assertEqual((easy["Silk Cloth"]["verdict"], silk["verdict"]), ("buy", "margin too thin"))
+        self.assertLess(silk["max"], easy["Silk Cloth"]["max"])
+        for r in rows.values():
+            if r["verdict"] == "buy":
+                self.assertGreaterEqual(r["net"], r["price"] * 1.3)
+                self.assertGreaterEqual(r["profit"], 2500)
+        self.assertEqual(rows["Gypsy Tunic of the Eagle"]["verdict"], "buy")
+        # a lot that pays, but only a little
+        self.assertEqual(self.rows(min_gain=200_000)["Gypsy Tunic of the Eagle"]["verdict"], "too small")
+        rules = buying.plan(self.conn, self.source, min_return=0.5, min_gain=0)["rules"]
+        self.assertEqual((rules["min_return"], rules["min_gain"]), (0.5, 0))
+        for bad in ({"min_return": -0.1}, {"min_return": 11}, {"min_gain": -1}, {"min_gain": 10 ** 9}):
+            with self.assertRaises(ValueError):
+                buying.plan(self.conn, self.source, **bad)
+
+    def test_comparing_cut_offs_matches_asking_for_each(self):
+        plan = buying.plan(self.conn, self.source, budget=20_000, slots=5, compare=True)
+        self.assertEqual(len(plan["cutoffs"]), len(buying.CUTOFFS[0]) * len(buying.CUTOFFS[1]))
+        for c in plan["cutoffs"]:
+            asked = buying.plan(self.conn, self.source, budget=20_000, slots=5, min_return=c["min_return"],
+                                min_gain=c["min_gain"])["rows"]
+            took = [r for r in asked if r["take"]]
+            self.assertEqual((c["passing"], c["lots"], c["cost"], c["profit"], c["slots"]),
+                             (sum(r["verdict"] == "buy" for r in asked), len(took), sum(r["spend"] for r in took),
+                              sum(r["gain"] for r in took), sum(r["slots"] for r in took)), c)
+        self.assertNotIn("cutoffs", buying.plan(self.conn, self.source))  # only when asked: it takes longer
 
     def test_expected_net_counts_the_cut_the_deposits_and_the_odds(self):
         # always sells: the price after the cut, and no deposit lost
@@ -234,7 +271,7 @@ class BuyingTests(unittest.TestCase):
                 conn.execute("DELETE FROM ladder WHERE variant_id = ?", (vid,))
 
     def test_buying_order_fits_the_budget_and_the_bags(self):
-        plan = buying.plan(self.conn, self.source)
+        plan = self.plan()
         buy = [r for r in plan["rows"] if r["verdict"] == "buy"]
         self.assertEqual([r["name"] for r in buy],  # by profit
                          ["Blade of Hanna", "Hunting Tunic of the Eagle", "Gypsy Tunic of the Eagle", "Silk Cloth"])
@@ -242,17 +279,17 @@ class BuyingTests(unittest.TestCase):
         self.assertEqual([(r["gain"], r["spend"]) for r in buy], [(r["profit"], r["cost"]) for r in buy])
         self.assertEqual(plan["rows"][-1]["verdict"] != "buy", True)
         # 80s: only the Silk (78s) fits. Whole lots only: half the Silk would leave the rest under our price
-        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, budget=8_000)["rows"]}
+        rows = self.rows(budget=8_000)
         self.assertEqual([rows[n]["take"] for n in ("Blade of Hanna", "Hunting Tunic of the Eagle", "Gypsy Tunic of the Eagle",
                                                     "Silk Cloth")], [0, 0, 0, 70])
-        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, budget=5_000)["rows"]}
+        rows = self.rows(budget=5_000)
         self.assertEqual(rows["Silk Cloth"]["take"], 0)
         # two bag slots: the gear with the most profit for a slot first, then nothing else fits
-        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, slots=2)["rows"]}
+        rows = self.rows(slots=2)
         self.assertEqual([rows[n]["take"] for n in ("Blade of Hanna", "Hunting Tunic of the Eagle", "Gypsy Tunic of the Eagle",
                                                     "Silk Cloth")], [1, 1, 0, 0])
         # seven: everything, the Silk in four stacks
-        rows = {r["name"]: r for r in buying.plan(self.conn, self.source, slots=7)["rows"]}
+        rows = self.rows(slots=7)
         self.assertEqual(rows["Silk Cloth"]["take"], 70)
         # shorter auctions risk smaller deposits
         self.assertGreater(self.rows(hours=8)["Gypsy Tunic of the Eagle"]["net"], self.rows()["Gypsy Tunic of the Eagle"]["net"])

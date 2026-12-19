@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import math
 
+from . import stats
+
 # seconds left (at least, at most) for each band of time left Blizzard reports
 TIME_LEFT = {"SHORT": (0, 1800), "MEDIUM": (1800, 7200), "LONG": (7200, 43200), "VERY_LONG": (43200, 172800)}
 WINDOW_DAYS = 7  # sold per day and the average sale price cover this many days
@@ -78,13 +80,13 @@ def price_bucket(price: int, reference: int | float | None) -> int | None:
 
 
 def _settle(listings: list, could_expire: set, ended: list | None = None,
-            cancel_at: float | None = None) -> tuple[int, int]:
-    """(units, copper) bought from one item's listings: (unit price, units taken, time left, gone,
-    first seen, gear). `ended`, if given, gets (unit price, bought, first seen) for each auction
-    that's gone. Gear gone at `cancel_at` or more was cancelled (cancel_price)."""
+            cancel_at: float | None = None) -> tuple[int, int, int | None]:
+    """(units, copper, the middle one's price) bought from one item's listings: (unit price, units
+    taken, time left, gone, first seen, gear). `ended`, if given, gets (unit price, bought, first
+    seen) for each auction that's gone. Gear gone at `cancel_at` or more was cancelled (cancel_price)."""
     untouched = [price for price, taken, *_ in listings if taken == 0]
     floor = min(untouched) if untouched else None
-    units = value = 0
+    sold = []
     for price, taken, left, gone, first_seen, gear in listings:
         cancelled = gone and gear and cancel_at is not None and price >= cancel_at
         bought = not (taken == 0 or (gone and left in could_expire) or (floor is not None and price > floor)
@@ -92,15 +94,16 @@ def _settle(listings: list, could_expire: set, ended: list | None = None,
         if gone and ended is not None:
             ended.append((price, bought, first_seen))
         if bought:
-            units += taken
-            value += taken * price
-    return units, value
+            sold.append((price, taken, 1))
+    units = sum(taken for _, taken, _ in sold)
+    value = sum(price * taken for price, taken, _ in sold)
+    return units, value, stats.weighted_percentile(sorted(sold), units, 0.5) if units else None
 
 
 def detect(conn, source_id: int, now_quantity: dict[int, int], gap: int,
-           ended: dict | None = None) -> dict[int, tuple[int, int]]:
-    """{variant_id: (units, copper)} bought between the auctions stored for a house and its new
-    snapshot. now_quantity: auction id -> units in the new snapshot. gap: seconds between them.
+           ended: dict | None = None) -> dict[int, tuple[int, int, int]]:
+    """{variant_id: (units, copper, the middle one's price)} bought between the auctions stored for
+    a house and its new snapshot. now_quantity: auction id -> units in the new snapshot. gap: seconds between them.
     `ended`, if given, gets {variant_id: [(unit price, bought, first seen), ...]} for the auctions
     that are gone: bought, or run out or cancelled."""
     if gap <= 0 or gap > MAX_GAP:
@@ -114,9 +117,9 @@ def detect(conn, source_id: int, now_quantity: dict[int, int], gap: int,
 
     def close():
         gone: list | None = [] if ended is not None else None
-        units, value = _settle(listings, could_expire, gone, cancel_at.get(current))
+        units, value, price = _settle(listings, could_expire, gone, cancel_at.get(current))
         if units:
-            out[current] = (units, value)
+            out[current] = (units, value, price)
         if gone:
             ended[current] = gone
 

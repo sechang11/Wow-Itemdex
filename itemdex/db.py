@@ -174,7 +174,7 @@ CREATE TABLE IF NOT EXISTS current (
   seen INTEGER NOT NULL DEFAULT 0,  -- hourly snapshots it was listed in over the regular-price window
   sold7 INTEGER,                    -- units sold over the last 7 days (estimated, see sales)
   sold_day REAL,                    -- the same per day, over the hours actually watched
-  sale_price INTEGER,               -- average price those sold at, per unit
+  sale_price INTEGER,               -- typical (median) price those sold at, per unit: analyze.sales_by_variant
   proven INTEGER NOT NULL DEFAULT 0, -- the regular price has a market behind it (analyze.DEEP_MARKET) or sales near it
   cut REAL,                         -- a listing at or under this price is a deal (default thresholds), else NULL
   signal TEXT,                      -- which test set `cut`: history or gap
@@ -234,6 +234,7 @@ CREATE TABLE IF NOT EXISTS sales (
   taken_at INTEGER NOT NULL,  -- the snapshot that showed them gone
   quantity INTEGER NOT NULL,
   value INTEGER NOT NULL,     -- what they cost in all, in copper
+  price INTEGER,              -- what the middle one cost (median); NULL in rows from before it was kept
   PRIMARY KEY (source_id, variant_id, taken_at)
 ) WITHOUT ROWID;
 """
@@ -255,13 +256,13 @@ def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that newer versions expect to databases made by older ones."""
     columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-               for table in ("sources", "variants", "items", "current", "snapshots", "auctions")}
+               for table in ("sources", "variants", "items", "current", "snapshots", "auctions", "sales")}
     added = [("sources", "ruleset TEXT"), ("sources", "faction TEXT"), ("sources", "active INTEGER NOT NULL DEFAULT 1"),
              ("variants", "suffix TEXT"),
              ("items", "tooltip TEXT"), ("current", "seen INTEGER NOT NULL DEFAULT 0"), ("current", "sold7 INTEGER"),
              ("current", "sold_day REAL"), ("current", "sale_price INTEGER"),
              ("current", "proven INTEGER NOT NULL DEFAULT 0"), ("current", "cut REAL"), ("current", "signal TEXT"),
-             ("snapshots", "sales_gap INTEGER"), ("auctions", "first_seen INTEGER")]
+             ("snapshots", "sales_gap INTEGER"), ("auctions", "first_seen INTEGER"), ("sales", "price INTEGER")]
     with conn:
         for table, column in added:
             if column.split()[0] in columns[table]:

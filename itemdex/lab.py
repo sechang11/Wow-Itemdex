@@ -2,6 +2,7 @@
 
   top          best sellers by units or gold a day, per item, base item, random suffix or category,
                with how many of their ended auctions sold
+  sellers      how many items sell how well (or how much), and the best and worst of them
   hours        when things sell (by hour of day), and whether the hour an auction is listed matters
   sellthrough  what share of the auctions at each price level (against the regular price) sold,
                and how many hours those took
@@ -34,9 +35,10 @@ def _ended(source_id: int) -> tuple[str, list]:
             "SUM(timed) AS timed FROM outcomes WHERE source_id = ? GROUP BY variant_id)", [source_id])
 
 
-def top(conn, source_id: int, *, group: str = "item", by: str = "units", limit: int = 50) -> list[dict]:
-    """Best sellers on one house. Units and gold are per day over the week's estimated sales;
-    `sold_share` is the share of ended auctions that were bought."""
+def top(conn, source_id: int, *, group: str = "item", by: str = "units", limit: int = 50,
+        class_id: int | None = None) -> list[dict]:
+    """Best sellers on one house, or in one of its categories. Units and gold are per day over the
+    week's estimated sales; `sold_share` is the share of ended auctions that were bought."""
     if group not in GROUPS:
         raise ValueError(f"group must be one of {', '.join(GROUPS)}")
     ended, params = _ended(source_id)
@@ -51,6 +53,8 @@ def top(conn, source_id: int, *, group: str = "item", by: str = "units", limit: 
         where.append("v.suffix IS NOT NULL")
     if group == "class":
         where.append("i.class_id IS NOT NULL")
+    if class_id is not None:
+        where.append(categories.condition(class_id))
     order = "gold_day" if by == "gold" else "units_day"
     rows = conn.execute(f"""
         SELECT {label} AS id, MIN(c.item_id) AS item_id, MIN(v.bonus_key) AS bonus_key, MIN(v.pet_species) AS pet,
@@ -92,6 +96,82 @@ def top(conn, source_id: int, *, group: str = "item", by: str = "units", limit: 
             "hours_to_sell": round(r["hours"] / r["timed"], 1) if r["timed"] else None,
         })
     return out
+
+
+MIN_ENDED = 10      # fairly priced auctions an item needs to have ended before its sell chance says much
+SLOW_AUCTIONS = 10  # auctions an item needs up now to count among the slowest sellers (one or two say little)
+# How many sold a day, for the units chart: (under, label). Wide steps, as it runs from none to tens of thousands.
+UNIT_BINS = [(1e-9, "none"), (1, "under 1"), (10, "1–10"), (100, "10–100"), (1_000, "100–1k"), (10_000, "1k–10k"),
+             (math.inf, "10k+")]
+
+
+def _likely(sold: int, ended: int, z: float = 1.28) -> tuple[float, float]:
+    """The range the real share probably lies in (80%: a Wilson interval), from `sold` of `ended`: 40 of
+    40 says more than 3 of 3, so ranking by its low end (or the high end, for the worst) puts it first."""
+    p = sold / ended
+    spread = z * math.sqrt(p * (1 - p) / ended + z * z / (4 * ended * ended))
+    middle = p + z * z / (2 * ended)
+    scale = 1 + z * z / ended
+    return (middle - spread) / scale, (middle + spread) / scale
+
+
+def sellers(conn, source_id: int, *, class_id: int | None = None, by: str = "chance", limit: int = 20) -> dict:
+    """Which items sell and which don't on one house: how many sell how well (`bins`, for the chart),
+    and the `best` and `worst` of them.
+
+    by "chance"  of an item's auctions that ended while fairly priced (0.9 to 1.1 times its regular
+                 price) over the last two weeks, the share that were bought; items with MIN_ENDED or
+                 more. Ranked by how sure the share is (_likely).
+    by "units"   how many sold a day over the last week (estimated), of the items listed now. The worst
+                 are those with SLOW_AUCTIONS auctions or more whose stock would take the longest to
+                 sell at that rate."""
+    if by not in ("chance", "units"):
+        raise ValueError("by must be chance or units")
+    category = f" AND {categories.condition(class_id)}" if class_id is not None else ""
+    columns = ("v.id AS variant_id, v.item_id, v.bonus_key, i.name, i.icon, i.quality, i.class_name, i.subclass_name, "
+               "COALESCE(o.ended, 0) AS ended, COALESCE(o.sold, 0) AS sold, c.sold_day, c.quantity, c.auctions, "
+               "c.sale_price, c.normal")
+    ended = (f"(SELECT variant_id, SUM(ended) AS ended, SUM(sold) AS sold FROM outcomes WHERE source_id = ? "
+             f"AND bucket IN ({', '.join(map(str, FAIR))}) GROUP BY variant_id)")
+    if by == "chance":
+        source = (f"{ended} o JOIN variants v ON v.id = o.variant_id JOIN items i ON i.id = v.item_id "
+                  f"LEFT JOIN current c ON c.source_id = ? AND c.variant_id = v.id WHERE o.ended >= {MIN_ENDED} ")
+    else:
+        source = (f"current c JOIN variants v ON v.id = c.variant_id JOIN items i ON i.id = v.item_id "
+                  f"LEFT JOIN {ended} o ON o.variant_id = v.id WHERE c.source_id = ? ")
+    found = []
+    for r in conn.execute(f"SELECT {columns} FROM {source} AND v.pet_species = 0 AND i.name IS NOT NULL{category}",
+                          (source_id, source_id)):
+        units, listed = r["sold_day"] or 0.0, r["quantity"] or 0
+        found.append({
+            "variant_id": r["variant_id"], "item_id": r["item_id"],
+            "name": analyze.display_name(r["name"], r["item_id"], bonus_key=r["bonus_key"]), "icon": r["icon"],
+            "quality": r["quality"], "class_name": r["class_name"], "subclass_name": r["subclass_name"],
+            "ended": r["ended"], "sold": r["sold"], "share": round(r["sold"] / r["ended"], 3) if r["ended"] else None,
+            "units_day": round(units, 2), "listed": listed, "auctions": r["auctions"] or 0,
+            "days": round(listed / units, 1) if units else None,  # to sell what's listed now, at that rate
+            "price": r["sale_price"] or r["normal"]})
+    if by == "chance":
+        values = sorted(r["share"] for r in found)
+        bins = [{"label": f"{n * 10}–{n * 10 + 10}%", "items": 0} for n in range(10)]
+        for r in found:
+            bins[min(9, int(r["share"] * 10))]["items"] += 1
+        best = sorted(found, key=lambda r: (-_likely(r["sold"], r["ended"])[0], -r["sold"]))
+        worst = sorted(found, key=lambda r: (_likely(r["sold"], r["ended"])[1], -r["ended"]))
+    else:
+        values = sorted(r["units_day"] for r in found)
+        bins = [{"label": label, "items": 0} for _, label in UNIT_BINS]
+        for r in found:
+            bins[next(n for n, (top, _) in enumerate(UNIT_BINS) if r["units_day"] < top)]["items"] += 1
+        best = sorted(found, key=lambda r: -r["units_day"])
+        stuck = [r for r in found if r["auctions"] >= SLOW_AUCTIONS]
+        worst = sorted(stuck, key=lambda r: (-(math.inf if r["days"] is None else r["days"]), -r["listed"]))
+    watched = conn.execute("SELECT COALESCE(SUM(sales_gap), 0) FROM snapshots WHERE source_id = ? AND taken_at > "
+                           "(SELECT MAX(taken_at) FROM snapshots WHERE source_id = ?) - ?",
+                           (source_id, source_id, sales.WINDOW_DAYS * 86400)).fetchone()[0]
+    return {"by": by, "items": len(found), "median": values[len(values) // 2] if values else None, "bins": bins,
+            "best": best[:limit], "worst": worst[:limit], "min_ended": MIN_ENDED, "slow_auctions": SLOW_AUCTIONS,
+            "watched_days": round(watched / 86400, 1)}
 
 
 # Experiment E1 (playbook): commodities with a few cheap units under the price wall where most supply sits

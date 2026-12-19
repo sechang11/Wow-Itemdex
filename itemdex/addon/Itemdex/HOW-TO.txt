@@ -28,12 +28,14 @@ itself (Blizzard doesn't allow addons to, and it shouldn't).
   faction and the server type) and click "Download Data.lua for selling". Get it just before you
   sell: what similar gear is listed at counts for 12 hours after the website saw it.
 - To buy too, use the page's shopping list: it shows what's worth buying to resell (it sells,
-  and the margin pays for the cut, the deposits and the clicks). Set a budget and your free bag
-  slots, click "Tick the best" (or tick what you like), and click "Download Data.lua with this
-  list" under it instead. Each faction's auction house is its own market, so the list compares
-  your house with itself. To buy on yours and sell at Blackwater (an arbitrage, after its 15% cut
-  and its bigger deposits), pick Blackwater under "Sell on"; before posting there, download
-  "Data.lua for selling" with Blackwater picked, so Itemdex prices by that market.
+  and the profit pays for the cut, the deposits and the clicks: by default at least 30% and 25
+  silver a lot, which you can change). Set a budget and your free bag slots, then pick a basket
+  (a ready-made list; "First try" is up to five sure items for 1 gold or less) or tick what you
+  like, and click "Download Data.lua with this list" under it instead. Each faction's auction
+  house is its own market, so the list compares your house with itself. To buy on yours and sell
+  at Blackwater (an arbitrage, after its 15% cut and its bigger deposits), pick Blackwater under
+  "Sell on"; before posting there, download "Data.lua for selling" with Blackwater picked, so
+  Itemdex prices by that market.
 - Put the file in ...\AddOns\Itemdex, replacing the Data.lua there. It must be named exactly
   Data.lua: if your browser saved it as "Data (1).lua", rename it.
 - In game, type /reload. The game reads Data.lua only when you log in or /reload.
@@ -96,7 +98,8 @@ SELLING (Sell tab)
       Lowest now   the cheapest anyone else asks for this very item ("none": nobody else sells
                    one). "~" in front: a similar item (below) that set the price instead
       Average      what it sold for lately; "~" in front: similar gear's average, when it has
-                   none of its own
+                   none of its own; a grey "?" in front: a rough guess (below), when there's
+                   neither
   The legend over the list says the same; hover it for the selling rules' numbers.
 - Ticked items get posted. Trade goods and consumables start ticked, and so does anything in the
   website's sell plan. Gear and everything else start unticked, so nothing you wear goes up by
@@ -117,9 +120,15 @@ SELLING (Sell tab)
   price:
       Post anyway? 5 x Healing Potion at 79c each (24 Hours)
       Held back: others sell at or near the average (80c)
-  That price is just under the cheapest other seller of this item, or its average. With nothing
-  to base a price on, "Post anyway" stays off: post it from the auction house's own Sell tab if
-  you like.
+  That price is just under the cheapest other seller of this item, or its average. Gear with a
+  random suffix that has neither, and nothing that adds exactly the same stats (see Similar gear
+  below), gets a rough guess instead, marked "?" on the line:
+      Post anyway? 1 x Gypsy Tunic of the Eagle at 1g 65s each, a rough guess (24 Hours)
+  It's 150% of the average of gear with the same suffix stats, slot, armor or weapon type and
+  quality that asks for its required level or up to 3 lower, at any item level. That gear adds
+  the same stats or a point less, so its average is a floor to ask above, not a match: Itemdex
+  never posts by it on its own. With nothing at all to base a price on, "Post anyway" stays off:
+  post it from the auction house's own Sell tab if you like.
 - Without a click, Post walks down the ticked lines: check marks first, then the X's, one by one,
   for you to post anyway or Skip. A skipped line says so; click it to bring it back.
 - The list is sorted once every price is in, so lines don't move while you work: check marks
@@ -230,11 +239,28 @@ SAFETY
   ...\_forever_\WTF\Account\<your account>\SavedVariables\Itemdex.lua, under "log".
 
 
-YOUR BAGS ON THE WEBSITE
+YOUR BAGS AND AUCTIONS ON THE WEBSITE
 Itemdex also writes down what's in each character's bags (not the bank) in that same file, under
 "bags": the item links and counts and the character's faction, kept up to date as your bags
-change. The game saves the file when you type /reload or log out. On the website, open Your bags
-(linked from the Addon page) and pick that file: your browser reads it there, and only the item
-numbers go to the website, which lists each item with its usual price on your faction's auction
-house, the cheapest listing, sales per day, and how much more it would net at Blackwater after
-its 15% cut. Alliance and Horde never trade, so the other faction's house isn't offered.
+change. Since 2.7 it keeps your auctions there too, under "auctions": each one it posts (item,
+count, price, length, deposit), and what the auction house's mail says became of it. It reads
+that mail when you open your mailbox: "Auction successful" (what it sold for, and what came to you
+after the cut), "Auction expired" and "Auction canceled". Each mail counts once, however often you
+open the mailbox, and taking the gold or the items out doesn't undo it. Mail about an auction you
+posted some other way (the auction house's own Sell tab) goes on the list too. It keeps 30 days,
+and nobody else's name, not even a buyer's.
+
+To see them on the website:
+  1. In game, open your mailbox. Itemdex says in chat what it found, e.g.
+       Itemdex: Your auctions, from the mail: 20 sold, 37s 81c to you after the cut; 1 came back
+  2. Type /reload, or log out. That's when the game writes the file.
+  3. On the website, open Your bags (linked from the Addon page) and pick
+       World of Warcraft\_forever_\WTF\Account\<your account>\SavedVariables\Itemdex.lua
+     (not the Itemdex.lua in Interface\AddOns). Pick it again whenever you want it fresh.
+Your browser reads the file there: only the item numbers go to the website. It lists each item in
+your bags with its usual price on your faction's auction house, the cheapest listing, sales per
+day, and how much more it would net at Blackwater after its 15% cut (Alliance and Horde never
+trade, so the other faction's house isn't offered). Under that, Your auctions: when each went up,
+its price against the usual price, what happened (sold, sold 15 of 40, expired, canceled, on sale,
+or ended with its mail not read yet) and what came to you; and in all, how many of those that
+ended sold, the gold that came to you after the cut, and the deposits lost.

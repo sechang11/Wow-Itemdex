@@ -13,18 +13,20 @@ cheapest listing is far above normal (supply dried up: a good time to sell).
 """
 from __future__ import annotations
 
+import itertools
 import math
 import time
+from operator import itemgetter
 
 from . import categories, db, sales, stats, suffixes
 
 AH_CUT = 0.05  # the auction house keeps 5% of a sale...
 NEUTRAL_CUT = 0.15  # ...or 15% at a neutral (Blackwater) house
 DEEP_MARKET = 3  # listings at a time (median over the window) that make a regular price a market's...
-PROVEN_SALE = 0.75  # ...or else sales at this share of it or more, on average, over the week
+PROVEN_SALE = 0.75  # ...or else sales typically at this share of it or more, over the week
 # Bump when the deal rules change: the collector then redoes `current` from the stored snapshot
 # at startup (rebuild_current), instead of waiting up to an hour for Blizzard's next one.
-CURRENT_RULES = "2"
+CURRENT_RULES = "3"  # 3: the typical sale price is the median, not the average
 
 
 def ah_cut(faction: str | None) -> float:
@@ -62,10 +64,14 @@ def compute_baselines(conn, source_id: int, start: int, end: int, min_samples: i
 
 
 def sales_by_variant(conn, source_id: int, taken_at: int) -> tuple[dict, float]:
-    """({variant_id: (units, copper)} estimated sold over the last week, days of that watched).
-    Watched time is what the estimates cover: each snapshot records the gap its sales were estimated
-    over, so hours before sales tracking began, or a collector that was down for days, don't water
-    the rate down, and a quiet hour with nothing sold still counts."""
+    """({variant_id: (units, copper, typical price)} estimated sold over the last week, days of that
+    watched). Watched time is what the estimates cover: each snapshot records the gap its sales were
+    estimated over, so hours before sales tracking began, or a collector that was down for days,
+    don't water the rate down, and a quiet hour with nothing sold still counts.
+    The typical price is the median: what the middle unit sold for, each hour's sales at that hour's
+    own median. Not the average: a listing at a crazy price that's taken down can look like a sale,
+    and one of those drags an average of a few sales anywhere. A dagger listed at 5s to 11s once
+    showed an average sale of 6g from five sales, one of them a 30g listing that disappeared."""
     start = taken_at - sales.WINDOW_DAYS * 86400
     watched = conn.execute(
         "SELECT COALESCE(SUM(sales_gap), 0) FROM snapshots WHERE source_id = ? AND taken_at > ? AND taken_at <= ?",
@@ -73,10 +79,19 @@ def sales_by_variant(conn, source_id: int, taken_at: int) -> tuple[dict, float]:
     if not watched:
         return {}, 0.0
     joins, organic = sales.organic("s")  # buy-outs (a reset's sweep) aren't ordinary demand
-    sold = {vid: (units, value) for vid, units, value in conn.execute(
-        f"SELECT s.variant_id, SUM(s.quantity), SUM(s.value) FROM sales s{joins} "
-        f"WHERE s.source_id = ? AND s.taken_at > ? AND s.taken_at <= ? AND {organic} GROUP BY s.variant_id",
-        (source_id, start, taken_at))}
+    sold: dict = {}
+    rows = conn.execute(  # the table is stored in this order: no sorting
+        f"SELECT s.variant_id, s.quantity, s.value, s.price FROM sales s{joins} "
+        f"WHERE s.source_id = ? AND s.taken_at > ? AND s.taken_at <= ? AND {organic} ORDER BY s.variant_id",
+        (source_id, start, taken_at))
+    for vid, found in itertools.groupby(rows, key=itemgetter(0)):
+        hours, units, value = [], 0, 0
+        for _, n, cost, price in found:
+            if n > 0:
+                hours.append((cost / n if price is None else price, n, 1))
+                units, value = units + n, value + cost
+        if units:
+            sold[vid] = (units, value, stats.weighted_percentile(sorted(hours), units, 0.5))
     return sold, watched / 86400
 
 
@@ -88,10 +103,10 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
     sold, days = sales_by_variant(conn, source_id, taken_at)
     rows, flagged = [], []
     for vid, (item_id, s) in summaries.items():
-        units, value = sold.get(vid, (0, 0))
+        units, _, typical = sold.get(vid, (0, 0, None))
         watched = days >= 1 / 24  # sales need two snapshots an hour or more apart
         sales_cols = (units if watched else None, round(units / days, 2) if watched else None,
-                      round(value / units) if units else None)
+                      round(typical) if units else None)
         normal = spread = z = discount = None
         samples, proven = 0, False
         base = baselines.get(vid)
@@ -100,7 +115,7 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
             normal = max(1, round(math.exp(center)))
             z = stats.deviations(s.min_price, center, spread)
             discount = 1.0 - s.min_price / normal
-            proven = depth >= DEEP_MARKET or bool(units and value / units >= PROVEN_SALE * normal)
+            proven = depth >= DEEP_MARKET or bool(units and typical >= PROVEN_SALE * normal)
         gap = 1.0 - s.min_price / s.gap_ref if s.gap_ref else None
         cut, signal = deal_cutoff(normal, spread, proven, s.gap_ref, settings)
         rows.append((source_id, vid, item_id, taken_at, s.min_price, s.market, s.quantity, s.auctions,

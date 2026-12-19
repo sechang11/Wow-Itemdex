@@ -693,7 +693,14 @@ class Api:
         source = self._source_id(conn, q)
         return {"source": source, "rows": lab.top(
             conn, source, group=_choice(q, "group", lab.GROUPS, "item"), by=_choice(q, "by", ("units", "gold"), "units"),
-            limit=_int(q, "limit", 50, 1, 200))}
+            limit=_int(q, "limit", 50, 1, 200), class_id=_int(q, "class"))}
+
+    def get_lab_sellers(self, conn, q):
+        """How many items sell how well (by=chance) or how much (by=units), and the best and worst."""
+        source = self._source_id(conn, q)
+        return {"source": source, **lab.sellers(conn, source, class_id=_int(q, "class"),
+                                                by=_choice(q, "by", ("chance", "units"), "chance"),
+                                                limit=_int(q, "limit", 20, 1, 50))}
 
     def get_lab_hours(self, conn, q):
         source = self._source_id(conn, q)
@@ -717,7 +724,9 @@ class Api:
     def get_buy(self, conn, q):
         """What to buy on one house to resell (buying.plan): there, or on Blackwater (`sell`, the house
         to resell on: an arbitrage after its 15% cut). The lots under their resale price, each with
-        its verdict, in buying order for a budget (gold) and bag space (slots)."""
+        its verdict, in buying order for a budget (gold) and bag space (slots). The cut-offs: `back`
+        (the least a unit must return, in %) and `gain` (the least a lot must make, in silver), else
+        buying.py's. `compare=1` adds what several pairs of them would leave (`cutoffs`)."""
         source = self._source_id(conn, q)
         hours = _int(q, "hours", 24)
         if hours not in buying.HOURS:
@@ -725,12 +734,15 @@ class Api:
         budget = _float(q, "budget", 0.0)
         if budget < 0:
             raise BadRequest("budget must be 0 or more gold")
+        back, gain = _float(q, "back"), _float(q, "gain")
         sell = _int(q, "sell")
         if sell is not None and conn.execute("SELECT 1 FROM sources WHERE id = ?", (sell,)).fetchone() is None:
             raise BadRequest("unknown auction house to sell on")
         try:
             out = buying.plan(conn, source, sell_source=sell, hours=hours, budget=round(budget * 10_000),
-                              slots=_int(q, "slots", 0, 0, 10_000))
+                              slots=_int(q, "slots", 0, 0, 10_000),
+                              min_return=None if back is None else back / 100,
+                              min_gain=None if gain is None else round(gain * 100), compare=q.get("compare") == "1")
         except ValueError as e:
             raise BadRequest(str(e)) from None
         for r in out["rows"]:

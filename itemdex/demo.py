@@ -156,7 +156,8 @@ def _sell_some(conn, rng, source_id: int, taken_at: int) -> None:
             units = max(1, int(rng.expovariate(1 / max(1.0, quantity / 25))))
             rows.append((source_id, vid, taken_at, units, int(units * market * rng.uniform(0.95, 1.1))))
     with conn:
-        conn.executemany("INSERT OR REPLACE INTO sales VALUES (?, ?, ?, ?, ?)", rows)
+        conn.executemany("INSERT OR REPLACE INTO sales (source_id, variant_id, taken_at, quantity, value) "
+                         "VALUES (?, ?, ?, ?, ?)", rows)
 
 
 SOLD_ODDS = (0.95, 0.9, 0.85, 0.72, 0.55, 0.35, 0.2, 0.08)  # by sales.PRICE_EDGES bucket: cheaper sells likelier
