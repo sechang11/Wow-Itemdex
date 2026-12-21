@@ -147,7 +147,7 @@ def sellers(conn, source_id: int, *, class_id: int | None = None, by: str = "cha
             "variant_id": r["variant_id"], "item_id": r["item_id"],
             "name": analyze.display_name(r["name"], r["item_id"], bonus_key=r["bonus_key"]), "icon": r["icon"],
             "quality": r["quality"], "class_name": r["class_name"], "subclass_name": r["subclass_name"],
-            "ended": r["ended"], "sold": r["sold"], "share": round(r["sold"] / r["ended"], 3) if r["ended"] else None,
+            "ended": r["ended"], "sold": round(r["sold"]), "share": round(r["sold"] / r["ended"], 3) if r["ended"] else None,
             "units_day": round(units, 2), "listed": listed, "auctions": r["auctions"] or 0,
             "days": round(listed / units, 1) if units else None,  # to sell what's listed now, at that rate
             "price": r["sale_price"] or r["normal"]})
@@ -156,8 +156,9 @@ def sellers(conn, source_id: int, *, class_id: int | None = None, by: str = "cha
         bins = [{"label": f"{n * 10}–{n * 10 + 10}%", "items": 0} for n in range(10)]
         for r in found:
             bins[min(9, int(r["share"] * 10))]["items"] += 1
-        best = sorted(found, key=lambda r: (-_likely(r["sold"], r["ended"])[0], -r["sold"]))
-        worst = sorted(found, key=lambda r: (_likely(r["sold"], r["ended"])[1], -r["ended"]))
+        sure = {id(r): _likely(r["share"] * r["ended"], r["ended"]) for r in found}  # sold may be a part of a stack
+        best = sorted(found, key=lambda r: (-sure[id(r)][0], -r["share"] * r["ended"]))
+        worst = sorted(found, key=lambda r: (sure[id(r)][1], -r["ended"]))
     else:
         values = sorted(r["units_day"] for r in found)
         bins = [{"label": label, "items": 0} for _, label in UNIT_BINS]
@@ -305,7 +306,7 @@ def sellthrough(conn, source_id: int, *, variant_id: int | None = None, class_id
     out = []
     for bucket, label in enumerate(bucket_labels()):
         ended, bought, spent, timed = rows.get(bucket, (0, 0, 0, 0))
-        out.append({"bucket": bucket, "label": label, "ended": ended, "sold": bought,
+        out.append({"bucket": bucket, "label": label, "ended": ended, "sold": round(bought),
                     "share": round(bought / ended, 3) if ended else None,
                     "hours": round(spent / timed, 1) if timed else None})
     return {"buckets": out, "ended": sum(r["ended"] for r in out), "days": days}

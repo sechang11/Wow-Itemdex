@@ -13,7 +13,12 @@ same, and are left out:
     cancelled too, often a mistyped price taken down to list again (CANCEL_SIGMA, CANCEL_RATIO).
     Commodities are left to the first rule: their cheapest listing going at a new high price is
     how a reset sells.
-A cancel at the bottom of the list still counts as a sale, so these are estimates. (Taking gear
+A cancel at the bottom of the list still counts as a sale, so these are estimates.
+
+Each auction keeps count of the units bought from it, as stacks often go a few at a time. When it
+ends, it counts for the share of its units bought: a stack of 20 that sold 15 and ran out with 5 is
+0.75 of a sale. Counting only stacks bought whole said Thistle Tea sold 5% of the time while 5,600
+sold a day. Gear, one item to an auction, is bought or not. (Taking gear
 down and putting it up again within the hour doesn't explain much of that: on 2026-12-18, a new
 auction of the same item showed up for 17% of the random-suffix gear counted as bought, against
 10% for gear that didn't go and 20% for gear that ran out. So there's no rule for it.)
@@ -80,19 +85,24 @@ def price_bucket(price: int, reference: int | float | None) -> int | None:
 
 
 def _settle(listings: list, could_expire: set, ended: list | None = None,
-            cancel_at: float | None = None) -> tuple[int, int, int | None]:
+            cancel_at: float | None = None, progress: dict | None = None) -> tuple[int, int, int | None]:
     """(units, copper, the middle one's price) bought from one item's listings: (unit price, units
-    taken, time left, gone, first seen, gear). `ended`, if given, gets (unit price, bought, first
-    seen) for each auction that's gone. Gear gone at `cancel_at` or more was cancelled (cancel_price)."""
+    taken, time left, gone, first seen, gear, auction id, units bought from it before). `ended`, if
+    given, gets (unit price, the share of its units bought, first seen, bought at the end) for each
+    auction that's gone; `progress` the units bought from each one still up, where that grew. Gear
+    gone at `cancel_at` or more was cancelled (cancel_price)."""
     untouched = [price for price, taken, *_ in listings if taken == 0]
     floor = min(untouched) if untouched else None
     sold = []
-    for price, taken, left, gone, first_seen, gear in listings:
+    for price, taken, left, gone, first_seen, gear, auction_id, before in listings:
         cancelled = gone and gear and cancel_at is not None and price >= cancel_at
         bought = not (taken == 0 or (gone and left in could_expire) or (floor is not None and price > floor)
                       or cancelled)
-        if gone and ended is not None:
-            ended.append((price, bought, first_seen))
+        total = before + (taken if bought else 0)
+        if gone and ended is not None:  # what it had: what was bought before, and what went now
+            ended.append((price, total / (before + taken) if before + taken else 0.0, first_seen, bought))
+        elif not gone and progress is not None and total != before:
+            progress[auction_id] = total
         if bought:
             sold.append((price, taken, 1))
     units = sum(taken for _, taken, _ in sold)
@@ -101,11 +111,12 @@ def _settle(listings: list, could_expire: set, ended: list | None = None,
 
 
 def detect(conn, source_id: int, now_quantity: dict[int, int], gap: int,
-           ended: dict | None = None) -> dict[int, tuple[int, int, int]]:
+           ended: dict | None = None, progress: dict | None = None) -> dict[int, tuple[int, int, int]]:
     """{variant_id: (units, copper, the middle one's price)} bought between the auctions stored for
     a house and its new snapshot. now_quantity: auction id -> units in the new snapshot. gap: seconds between them.
-    `ended`, if given, gets {variant_id: [(unit price, bought, first seen), ...]} for the auctions
-    that are gone: bought, or run out or cancelled."""
+    `ended`, if given, gets {variant_id: [(unit price, share of its units bought, first seen, bought
+    at the end), ...]} for the auctions that are gone: bought, or run out or cancelled. `progress`,
+    if given, gets {auction id: units bought from it so far} for those still up whose count grew."""
     if gap <= 0 or gap > MAX_GAP:
         return {}
     could_expire = {left for left, (least, _) in TIME_LEFT.items() if least < gap}
@@ -117,15 +128,15 @@ def detect(conn, source_id: int, now_quantity: dict[int, int], gap: int,
 
     def close():
         gone: list | None = [] if ended is not None else None
-        units, value, price = _settle(listings, could_expire, gone, cancel_at.get(current))
+        units, value, price = _settle(listings, could_expire, gone, cancel_at.get(current), progress)
         if units:
             out[current] = (units, value, price)
         if gone:
             ended[current] = gone
 
-    for vid, auction_id, qty, price, left, first_seen, gear in conn.execute(
+    for vid, auction_id, qty, price, left, first_seen, gear, before in conn.execute(
             "SELECT a.variant_id, a.auction_id, a.quantity, a.unit_price, a.time_left, a.first_seen, "
-            "i.stackable = 0 FROM auctions a LEFT JOIN items i ON i.id = a.item_id "
+            "i.stackable = 0, a.bought FROM auctions a LEFT JOIN items i ON i.id = a.item_id "
             "WHERE a.source_id = ? AND a.unit_price IS NOT NULL AND a.auction_id > 0 ORDER BY a.variant_id",
             (source_id,)):
         if vid != current:
@@ -134,7 +145,7 @@ def detect(conn, source_id: int, now_quantity: dict[int, int], gap: int,
             current, listings = vid, []
         still = now_quantity.get(auction_id)
         listings.append((price, qty if still is None else max(0, qty - still), left, still is None, first_seen,
-                         bool(gear)))
+                         bool(gear), auction_id, before or 0))
     if listings:
         close()
     return out

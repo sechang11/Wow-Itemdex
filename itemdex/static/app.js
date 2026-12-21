@@ -1285,7 +1285,8 @@ const shopColumns = () => [
     + 'units left behind would sell before yours.', true],
   ['Cost', 'What those units cost together, at the prices listed now.', true],
   ['Sells', "How often a fairly priced one (0.9 to 1.1× its regular price) was bought, of those whose auctions "
-    + "ended over the last two weeks. With little history of its own, similar items' count too.", true],
+    + "ended over the last two weeks: a stack bought a few at a time counts for the share of it that sold. With little "
+    + "history of its own, similar items' count too.", true],
   ['Resells at', 'What you can sell it for: what the middle one sold for over the last week when enough sold, else its '
     + 'regular price. Never above the cheapest listing left once you buy (that one sells first), and for gear with '
     + 'few sales of its own, never over 1.5× what similar gear goes for. ' + SALE_HELP, true],
@@ -2335,7 +2336,7 @@ const LAB_TABS = [['playbook', 'Playbook'], ['flips', 'E1 Gap flips'], ['top', '
   ['timing', 'Timing'], ['price', 'Price & speed'], ['journal', 'Journal'], ['guide', 'Guide']];
 const LAB_DOCS = ['playbook', 'journal', 'guide'];
 const LAB_GROUPS = [['item', 'Items'], ['base', 'Base items'], ['suffix', 'Suffixes'], ['class', 'Categories']];
-const SOLD_SHARE_HELP = 'Of the auctions that ended (bought, ran out or cancelled) over the last two weeks, the share that were bought.';
+const SOLD_SHARE_HELP = 'Of the auctions that ended (bought, ran out or cancelled) over the last two weeks, the share that were bought. A stack bought a few at a time counts for the share of it that sold.';
 const TO_SELL_HELP = 'Average hours from first showing up to being bought, for those whose listing was seen.';
 let labState = null;
 
@@ -2406,8 +2407,10 @@ function drawSellers(el, d, st) {
   const seg = `<div class="lab-controls"><div class="seg">${SELLER_CHARTS.map(([k, label]) =>
     `<button type="button" data-chart="${k}" aria-pressed="${k === d.by}">${label}</button>`).join('')}</div></div>`;
   const intro = chance ? `<b>Sell chance</b>: of an item's auctions that ended over the last two weeks while fairly priced
-      (0.9 to 1.1× its regular price), the share that were bought. Only items with ${d.min_ended} or more such auctions count:
-      with fewer, one lucky sale would look like a best seller.`
+      (0.9 to 1.1× its regular price), the share that were bought. A stack bought a few at a time counts for the share of it
+      that sold (since 20 December: before, only stacks bought whole counted, so some cloth, potions and ammo still look slow
+      until those auctions age out). Only items with ${d.min_ended} or more such auctions count: with fewer, one lucky sale
+      would look like a best seller.`
     : `<b>Sold a day</b>: how many units of an item sold a day over the last week, estimated${d.watched_days ? ` from
       ${d.watched_days} days of hourly snapshots` : ''}, for every item listed now.`;
   if (!d.items) {

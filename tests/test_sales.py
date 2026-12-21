@@ -87,6 +87,24 @@ class SalesTests(unittest.TestCase):
             "SELECT class_id, hour, bucket, ended, sold, hours FROM listing_hours")],
             [(-1, (T0 + HOUR) // HOUR % 24, 3, 1, 1, 3)])
 
+    def test_a_stack_bought_a_few_at_a_time_counts_in_part(self):
+        # 20 Silk: 5 bought, then 10, then the last 5 may have run out. 15 of 20 sold: three quarters of a
+        # sale, where counting only stacks bought whole said none. 10 Linen go at once: a whole sale
+        def silk(left_units, left="LONG"):
+            return auction(1, 1, 100, qty=left_units, left=left, commodity=True)
+
+        linen = auction(3, 2, 60, qty=10, commodity=True)
+        self.snap(0, [silk(20), auction(2, 2, 50, qty=10, commodity=True), linen])
+        self.snap(1, [silk(15), linen])
+        self.snap(2, [silk(5, "SHORT"), linen])
+        self.assertEqual(self.conn.execute("SELECT bought FROM auctions WHERE auction_id = 1").fetchone()[0], 15)
+        self.snap(3, [linen])
+        ended = {item: (n, round(sold, 3)) for item, n, sold in self.conn.execute(
+            "SELECT v.item_id, SUM(o.ended), SUM(o.sold) FROM outcomes o JOIN variants v ON v.id = o.variant_id "
+            "GROUP BY v.item_id")}
+        self.assertEqual(ended, {1: (1, 0.75), 2: (1, 1.0)})
+        self.assertEqual(sorted(self.sold()), [(5, 500), (10, 500), (10, 1000)])  # every unit bought is a sale
+
     def test_gear_gone_far_over_its_regular_price_was_cancelled(self):
         items.save_items(self.conn, [{"id": 3, "name": "Gypsy Tunic", "class_id": 4, "stackable": 0},
                                      {"id": 4, "name": "Gypsy Boots", "class_id": 4, "stackable": 0},
@@ -144,7 +162,7 @@ class SalesTests(unittest.TestCase):
     def test_an_older_database_gets_the_new_columns(self):
         path = Path(self.tmp.name) / "old.db"
         older = "\n".join(line for line in db.SCHEMA.splitlines()
-                           if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price|proven|cut|signal|sales_gap) ",
+                           if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price|proven|cut|signal|sales_gap|bought) ",
                                            line) and "what the middle one cost" not in line)
         raw = sqlite3.connect(path)
         raw.executescript(older)
@@ -162,6 +180,7 @@ class SalesTests(unittest.TestCase):
         has_tooltip = "tooltip" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}
         gaps = [r[0] for r in conn.execute("SELECT sales_gap FROM snapshots ORDER BY taken_at")]
         sale = conn.execute("SELECT price FROM sales").fetchone()[0]
+        self.assertIn("bought", {r[1] for r in conn.execute("PRAGMA table_info(auctions)")})
         typical = analyze.sales_by_variant(conn, 1, T0 + 2 * HOUR)[0]
         conn.close()
         self.assertIsNone(sale)  # the hour's average stands in for its median

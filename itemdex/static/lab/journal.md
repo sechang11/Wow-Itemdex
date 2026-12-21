@@ -2,6 +2,10 @@
 
 What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
 
+## Day 3: Sunday 2026-12-20
+
+**Sell chance counts what sold from a stack.** The new best & worst chart showed Thistle Tea selling 5% of the time while 5,600 sold a day. A sale only counted when a whole stack went, and buyers take goods a few at a time: a stack that sold 15 of 20 and ran out counted as no sale. Now each auction keeps count of the units bought from it, and counts for that share (0.75 there). Gear, one item to an auction, is unchanged. On Alliance this held back 12 of the 50 fastest-selling consumables and 4 of 22 kinds of ammo, so the buy list skipped them however cheap (none of the top 50 trade goods). The count starts now: the auctions that ended before keep their old count until they age out of the 14 days, so fast sellers correct within days and slow ones within two weeks.
+
 ## Day 2: Saturday 2026-12-19
 
 **A price bug, found by asking for baskets.** Filling a 2g basket promised 12.6g, so we looked at what it would buy. One pick was a Carving Knife of Frost Protection at 11s, "selling" for 6g. Every listing of it but one was 5s to 11s. The other, at 30g, was up for an hour on the 18th and gone the next, before the knife had a regular price to call it a cancel by. So it counted as a sale, and dragged the average of five. Two 50g listings did the same to a Horde mace: a 20g average, next to a 5s regular price. It's rare (an average over twice the regular price for 0.4% of gear and 1.6% of goods), but a buy list hunts for exactly that gap, so those errors went straight to the top of it. The addon's selling prices used the same number. Now every sale price is the **median**: what the middle one sold for. On the live Alliance list, that takes about a fifth off the promised profit (76.6g to 60.4g), all from 14 of 140 lots.

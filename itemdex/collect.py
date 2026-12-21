@@ -101,17 +101,20 @@ def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
         stat_rows.append((source_id, vid, taken_at, s.min_price, s.market, s.median, s.quantity, s.auctions))
         ladder_rows.extend((source_id, vid, price, qty, n) for price, qty, n in s.levels[:LADDER_LEVELS])
     sold: dict = {}
-    ended: dict = {}  # auctions gone since the snapshot before: {variant: [(price, bought, first seen)]}
+    ended: dict = {}  # auctions gone since the snapshot before: {variant: [(price, share bought, first seen, bought)]}
+    progress: dict = {}  # auctions still up that sold some since: {auction: units bought from it so far}
     previous = conn.execute("SELECT last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
     if detect_sales and previous and previous[0] and 0 < taken_at - previous[0] <= sales.MAX_GAP:
         sales_gap = taken_at - previous[0]  # what the estimate covers
-        sold = sales.detect(conn, source_id, {r[1]: r[4] for r in raw_rows if r[1] > 0}, sales_gap, ended)
+        sold = sales.detect(conn, source_id, {r[1]: r[4] for r in raw_rows if r[1] > 0}, sales_gap, ended, progress)
     # When each auction first showed up: as the snapshot before had it, or this snapshot for auctions
-    # new since then; unknown (NULL) when there's no snapshot just before to tell
-    seen_before = dict(conn.execute("SELECT auction_id, first_seen FROM auctions WHERE source_id = ? AND auction_id > 0",
-                                    (source_id,)))
+    # new since then; unknown (NULL) when there's no snapshot just before to tell. And the units
+    # bought from it so far, carried on.
+    seen_before = {aid: (first_seen, bought) for aid, first_seen, bought in conn.execute(
+        "SELECT auction_id, first_seen, bought FROM auctions WHERE source_id = ? AND auction_id > 0", (source_id,))}
     new_since = taken_at if sales_gap is not None else None
-    raw_rows = [r + (seen_before[r[1]] if r[1] in seen_before else (new_since if r[1] > 0 else None),) for r in raw_rows]
+    raw_rows = [r + ((seen_before[r[1]][0] if r[1] in seen_before else (new_since if r[1] > 0 else None)),
+                     progress.get(r[1], seen_before[r[1]][1] if r[1] in seen_before else 0)) for r in raw_rows]
     outcome_rows, hour_rows = _outcomes(conn, source_id, taken_at, ended)
     with conn:
         conn.executemany("INSERT OR REPLACE INTO sales (source_id, variant_id, taken_at, quantity, value, price) "
@@ -136,7 +139,8 @@ def ingest(conn, source_id: int, auctions: list, taken_at: int, settings, *,
         conn.executemany("INSERT INTO ladder VALUES (?, ?, ?, ?, ?)", ladder_rows)
         conn.execute("DELETE FROM auctions WHERE source_id = ?", (source_id,))
         conn.executemany("INSERT OR REPLACE INTO auctions (source_id, auction_id, variant_id, item_id, quantity, "
-                         "unit_price, buyout, bid, time_left, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", raw_rows)
+                         "unit_price, buyout, bid, time_left, first_seen, bought) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         raw_rows)
         conn.execute("UPDATE sources SET last_modified = ?, last_taken_at = ?, last_auctions = ? WHERE id = ?",
                      (last_modified, taken_at, len(auctions), source_id))
     flagged = analyze.refresh_current(conn, source_id, taken_at, summaries, settings)
@@ -159,21 +163,21 @@ def _outcomes(conn, source_id: int, taken_at: int, ended: dict) -> tuple[list, l
     per_item: dict = {}
     per_hour: dict = {}
     for vid, gone in ended.items():
-        for price, bought, first_seen in gone:
+        for price, share, first_seen, bought in gone:  # share: of its units, bought; bought: the last of them
             bucket = sales.price_bucket(price, reference.get(vid))
             if bucket is None:
                 continue
             age = round((taken_at - first_seen) / 3600) if bought and first_seen else None
             counts = per_item.setdefault((vid, bucket), [0, 0, 0, 0])
             counts[0] += 1
-            counts[1] += bought
+            counts[1] += share
             if age is not None:
                 counts[2] += age
                 counts[3] += 1
             if first_seen:  # listing hour known
                 counts = per_hour.setdefault((category.get(vid, -1), first_seen // 3600 % 24, bucket), [0, 0, 0, 0])
                 counts[0] += 1
-                counts[1] += bought
+                counts[1] += share
                 if age is not None:
                     counts[2] += age
                     counts[3] += 1

@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS auctions (
   bid INTEGER,          -- current bid for the whole auction
   time_left TEXT,
   first_seen INTEGER,   -- the snapshot it first showed up in; NULL if it was there when tracking began
+  bought INTEGER NOT NULL DEFAULT 0,  -- units bought from it so far (estimated, sales.py): stacks go a few at a time
   PRIMARY KEY (source_id, auction_id)
 ) WITHOUT ROWID;
 -- Covers what the auction house pages group and count by, so they never read the table itself.
@@ -208,7 +209,10 @@ CREATE TABLE IF NOT EXISTS outcomes (
   day INTEGER NOT NULL,     -- the UTC day they ended, as the unix time of its midnight
   bucket INTEGER NOT NULL,  -- price ÷ regular price, by sales.PRICE_EDGES
   ended INTEGER NOT NULL,   -- auctions gone
-  sold INTEGER NOT NULL,    -- of those, bought; the rest ran out or were cancelled
+  -- of those, bought; the rest ran out or were cancelled. Since 2026-12-20 an auction counts for the
+  -- share of its units bought, so a stack that sold 15 of 20 and ran out counts 0.75 (before, only a
+  -- stack bought whole counted, and none of a stack that went a few at a time)
+  sold REAL NOT NULL,
   hours INTEGER NOT NULL,   -- hours on the market of the bought ones whose listing was seen
   timed INTEGER NOT NULL,   -- how many bought ones that is
   PRIMARY KEY (source_id, variant_id, day, bucket)
@@ -222,7 +226,7 @@ CREATE TABLE IF NOT EXISTS listing_hours (
   hour INTEGER NOT NULL,      -- 0-23, the UTC hour of the snapshot that first showed it
   bucket INTEGER NOT NULL,
   ended INTEGER NOT NULL,
-  sold INTEGER NOT NULL,
+  sold REAL NOT NULL,         -- as in outcomes: a stack counts for the share of it bought
   hours INTEGER NOT NULL,
   timed INTEGER NOT NULL,
   PRIMARY KEY (source_id, class_id, day, hour, bucket)
@@ -262,7 +266,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
              ("items", "tooltip TEXT"), ("current", "seen INTEGER NOT NULL DEFAULT 0"), ("current", "sold7 INTEGER"),
              ("current", "sold_day REAL"), ("current", "sale_price INTEGER"),
              ("current", "proven INTEGER NOT NULL DEFAULT 0"), ("current", "cut REAL"), ("current", "signal TEXT"),
-             ("snapshots", "sales_gap INTEGER"), ("auctions", "first_seen INTEGER"), ("sales", "price INTEGER")]
+             ("snapshots", "sales_gap INTEGER"), ("auctions", "first_seen INTEGER"), ("sales", "price INTEGER"),
+             ("auctions", "bought INTEGER NOT NULL DEFAULT 0")]
     with conn:
         for table, column in added:
             if column.split()[0] in columns[table]:

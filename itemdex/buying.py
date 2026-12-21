@@ -348,8 +348,9 @@ def _lots(market: dict, min_return: float, min_gain: int) -> list[dict]:
             "resale": price, "resale_basis": basis, "capped": capped, "rival": rival,
             "sold_day": there["sold_day"], "sold7": there["sold7"],
             "there_low": there["min_price"], "there_listed": there["quantity"],  # on the selling house now
-            "chance": demand["p"], "chance_basis": demand["basis"], "ended": demand["ended"], "sold": demand["sold"],
-            "group_ended": demand["group_ended"], "group_sold": demand["group_sold"],
+            # sold: auctions' worth, a partly bought stack counting in part (rounded to show)
+            "chance": demand["p"], "chance_basis": demand["basis"], "ended": demand["ended"], "sold": round(demand["sold"]),
+            "group_ended": demand["group_ended"], "group_sold": round(demand["group_sold"]),
             # what its demand is pooled with (demand_key): a random suffix's stats ("suffix") or, for
             # gear that's just the item, its kind ("kind"): either way the slot, type and level bracket
             "kind": demand["kind"], "gear": gear,
@@ -433,7 +434,7 @@ def suffix_demand(conn, source_id: int) -> dict:
     for (label, kind), c in cells.items():
         row = rows.setdefault(label, {"suffix": label, "group": "quality" if label in quality_order else "suffix",
                                       "ended": 0, "sold": 0, "units_day": 0.0, "listed": 0, "cells": {}})
-        row["cells"][kind] = {"ended": c["ended"], "sold": c["sold"],
+        row["cells"][kind] = {"ended": c["ended"], "sold": round(c["sold"]),
                               "share": round(c["sold"] / c["ended"], 3) if c["ended"] else None,
                               "units_day": round(c["units_day"], 2), "listed": c["listed"], "items": len(c["items"])}
         for k in ("ended", "sold", "units_day", "listed"):
@@ -441,6 +442,7 @@ def suffix_demand(conn, source_id: int) -> dict:
     out = sorted(rows.values(), key=lambda r: (r["group"] == "quality", quality_order.get(r["suffix"], 0), -r["units_day"]))
     for r in out:
         r["share"] = round(r["sold"] / r["ended"], 3) if r["ended"] else None
+        r["sold"] = round(r["sold"])
         r["units_day"] = round(r["units_day"], 2)
     return {"source": source_id, "kinds": [{"key": k, "name": n} for k, n in GEAR_KINDS], "rows": out}
 

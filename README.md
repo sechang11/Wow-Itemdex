@@ -468,8 +468,12 @@ stored but left out of sold per day and the usual sale price. A fast market that
 stock at a steady price keeps them.
 
 **How auctions end.** Each auction's first-seen snapshot is kept, so when it ends the site knows how
-long it was up. Every ended auction is added to two tables, `outcomes` and `listing_hours`:
-- whether it was bought, or ran out or was cancelled;
+long it was up, and how many units have been bought from it (`auctions.bought`: stacks often go a
+few at a time). Every ended auction is added to two tables, `outcomes` and `listing_hours`:
+- how much of it was bought: the share of its units, so a stack of 20 that sold 15 and ran out
+  counts 0.75, gear 1 or 0. (Until 2026-12-20 only a stack bought whole counted, and Thistle Tea
+  showed 5% of its auctions sold while 5,600 sold a day: some consumables and ammo look slow until
+  those days age out of the 14);
 - its price against the item's regular price, in levels from under 0.8× to 2× and over;
 - the hours it took, if bought;
 - per item and day in `outcomes`, and per category, day and the UTC hour it was listed in
