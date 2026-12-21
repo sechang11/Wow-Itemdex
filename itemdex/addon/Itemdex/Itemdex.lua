@@ -98,31 +98,39 @@ local w = {}                      -- the window's parts
 local Refresh                     -- defined with the window
 
 -- helpers ---------------------------------------------------------------------------------------
+-- helpers: what later sections use is declared here; the rest lives in the do ... end below. WoW's Lua
+-- allows a file's main body 200 local variables alive at once, and a block's go when it ends.
+local Say, Print, Money, Clamp, Count, Data, Since, Age
+local Newer, SuffixOf, Key, Average, Target, Similar, Guess, ItemName
+local Icon, DurationLabel, DurationHours, PostPrice, VendorFloor, CostFloor, NOTHING, Lists
+local Picked, ListID, SpentID, Spent, Budget, Left, GotKey, Unsold
+local Wanted, Log, Who, RecordPost, PruneLedger, ReadMail, NewToken, ErrorText
+do  -- helpers
 
-local function Say(msg, quiet)
+function Say(msg, quiet)
   ui.message = msg
   if w.message then w.message:SetText(msg) end
   if not quiet then DEFAULT_CHAT_FRAME:AddMessage("|cfff0c552Itemdex:|r " .. msg) end
 end
 
-local function Print(msg)
+function Print(msg)
   DEFAULT_CHAT_FRAME:AddMessage("|cfff0c552Itemdex:|r " .. msg)
 end
 
-local function Money(copper)
+function Money(copper)
   copper = math.floor((tonumber(copper) or 0) + 0.5)
   return GetMoneyString(math.max(0, copper), true)
 end
 
-local function Clamp(n, lo, hi)
+function Clamp(n, lo, hi)
   return math.max(lo, math.min(hi, n))
 end
 
-local function Count(n)
+function Count(n)
   return (n and n > 1) and (n .. " x ") or ""
 end
 
-local function Data()
+function Data()
   local d = ItemdexData
   if type(d) ~= "table" or (tonumber(d.generated) or 0) <= 0 then
     return nil, "No prices yet. Run Itemdex Sync on your PC (from the Itemdex website's Addon page) and type /reload. Or "
@@ -137,20 +145,20 @@ local function Data()
   return d
 end
 
-local function Since(t)
+function Since(t)
   local s = math.max(0, time() - (tonumber(t) or 0))
   if s < 5400 then return math.floor(s / 60 + 0.5) .. " min ago" end
   if s < 172800 then return math.floor(s / 3600 + 0.5) .. " h ago" end
   return math.floor(s / 86400 + 0.5) .. " days ago"
 end
 
-local function Age(d)
+function Age(d)
   return Since(d.generated)
 end
 
 -- With Itemdex Sync running on the PC, the next snapshot's prices are in the folder by now: a
 -- /reload loads them.
-local function Newer(d)
+function Newer(d)
   if not (d and d.sync) then return false end
   return time() >= (tonumber(d.due) or (tonumber(d.listed) or 0) + 3600) + SYNC_LAG
 end
@@ -164,7 +172,7 @@ end
 
 -- The random suffix ("of the Tiger") in an item link, as its bonus ID. Links look like
 -- item:itemID:enchant:gem1:gem2:gem3:gem4:suffixID:uniqueID:level:spec:modifiers:context:numBonusIDs:bonusIDs...
-local function SuffixOf(link)
+function SuffixOf(link)
   local d = ItemdexData
   local s = type(link) == "string" and link:match("item:([%-%d:]+)")
   if not s or type(d) ~= "table" or type(d.suffixes) ~= "table" then return nil end
@@ -176,18 +184,18 @@ local function SuffixOf(link)
   return nil
 end
 
-local function Key(itemID, suffix)
+function Key(itemID, suffix)
   return suffix and (itemID .. ":" .. suffix) or tostring(itemID)
 end
 
-local function Average(itemID, suffix)
+function Average(itemID, suffix)
   local d = Data()
   local p = d and type(d.prices) == "table" and tonumber(d.prices[Key(itemID, suffix)])
   return (p and p > 0) and p or nil
 end
 
 -- The sell plan's price for an item (Data.lua version 2), if it has one.
-local function Target(itemID, suffix)
+function Target(itemID, suffix)
   local d = Data()
   local t = d and type(d.targets) == "table" and d.targets[Key(itemID, suffix)]
   if type(t) == "table" and (tonumber(t.price) or 0) >= 1 then return t end
@@ -223,7 +231,7 @@ end
 -- levels don't count: not everyone who can wear this item can wear those. The website's listings of
 -- this very item don't count either: the scan sees those, fresh, without your own. nil when the
 -- website knows nothing similar, with "old" when Data.lua is older than the addon.
-local function Similar(row)
+function Similar(row)
   local group, level, itemLevel = SimilarGroup(row)
   if not group then return nil, level end
   local levels = group[itemLevel]
@@ -256,7 +264,7 @@ end
 -- adds the same stats or a point less, so its average is a floor to ask above, not a match: it only
 -- ever sets a Post anyway price, never what Itemdex posts on its own. Returns the average and how
 -- many items it's over, or nil.
-local function Guess(row)
+function Guess(row)
   local group, level = SimilarGroup(row)
   if not group then return nil end
   local n, sum = 0, 0
@@ -275,33 +283,33 @@ local function Guess(row)
   return math.floor(sum / n + 0.5), n
 end
 
-local function ItemName(itemID, fallback)
+function ItemName(itemID, fallback)
   return C_Item.GetItemNameByID(itemID) or fallback or ("item " .. tostring(itemID))
 end
 
-local function Icon(itemID)
+function Icon(itemID)
   return C_Item.GetItemIconByID(itemID) or 134400
 end
 
 -- Auction lengths are the game's own: 2, 8 or 24 hours on WoW: Forever.
-local function DurationLabel(i)
+function DurationLabel(i)
   local labels = { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE }
   return labels[i] or ("duration " .. tostring(i))
 end
 
-local function DurationHours(i)
+function DurationHours(i)
   return tonumber(tostring(DurationLabel(i)):match("%d+"))
 end
 
 -- A price the auction house takes: whole copper, or whole silver where copper isn't allowed.
-local function PostPrice(p)
+function PostPrice(p)
   p = math.floor(p)
   if AH.SupportsCopperValues and not AH.SupportsCopperValues() then p = math.floor(p / 100) * 100 end
   return p
 end
 
 -- The lowest price each that still earns what a vendor pays, after the auction house's cut.
-local function VendorFloor(itemID)
+function VendorFloor(itemID)
   local vendor = tonumber((select(11, C_Item.GetItemInfo(itemID)))) or 0
   if vendor <= 0 then return 1 end
   return math.max(1, math.ceil(vendor / (1 - Cut(Data())) - 1e-6))
@@ -309,7 +317,7 @@ end
 
 -- The lowest price each that gets back what Itemdex paid for the item in the last COST_DAYS days,
 -- after the cut (nil if it bought none): posting under it loses gold.
-local function CostFloor(key)
+function CostFloor(key)
   local units, copper, since = 0, 0, time() - COST_DAYS * 86400
   for _, e in ipairs(settings.log or {}) do
     if e.kind == "buy" and e.key == key and (tonumber(e.t) or 0) >= since and (tonumber(e.qty) or 0) > 0 then
@@ -323,11 +331,11 @@ end
 -- What was bought from a list has to outlive its file: Itemdex Sync brings a new one every hour. So
 -- it's kept by the list's own id when it has one (yours, sent from the website), else by the snapshot
 -- a synced list was made from (fetched twice, it's the same list), else by the file.
-local NOTHING = { key = "none", name = "Nothing to buy", text = "Buy nothing: the Sell tab still works.", shopping = {} }
+NOTHING = { key = "none", name = "Nothing to buy", text = "Buy nothing: the Sell tab still works.", shopping = {} }
 
 -- The lists the Buy tab can buy from. A file from Itemdex Sync carries every ready-made one and your
 -- own (Data.lua's baskets) so you can switch in the game; other files have one.
-local function Lists(d)
+function Lists(d)
   if not d then return {} end
   if type(d.baskets) ~= "table" or #d.baskets == 0 then
     return { { key = "file", name = type(d.basket) == "string" and d.basket or "Your list", budget = d.budget,
@@ -342,7 +350,7 @@ end
 
 -- The list in use: the one you picked in the game, until you pick another in Itemdex Sync (the file's
 -- pick changes); else the one picked there.
-local function Picked(d)
+function Picked(d)
   local lists = Lists(d)
   local pick = d and type(d.pick) == "string" and d.pick or "none"
   local want = (settings.basket and settings.basketFrom == pick) and settings.basket or pick
@@ -355,7 +363,7 @@ local function Picked(d)
   return lists[1]
 end
 
-local function ListID()
+function ListID()
   local d = Data()
   if not d then return nil end
   return tonumber(Picked(d).list) or (d.sync and tonumber(d.listed)) or d.generated
@@ -363,7 +371,7 @@ end
 
 -- What was spent is kept the same way, but a synced list's budget is a day's (Data.lua's daily): then
 -- it's kept by your day, whose midnight this is.
-local function SpentID()
+function SpentID()
   local d = Data()
   if not (d and Picked(d).daily) then return ListID() end
   local t = date("*t")
@@ -371,24 +379,24 @@ local function SpentID()
   return time(t)
 end
 
-local function Spent()
+function Spent()
   local id = SpentID()
   return id and settings.spent[id] or 0
 end
 
-local function Budget()
+function Budget()
   local d = Data()
   return d and math.max(0, tonumber(Picked(d).budget) or 0) or 0
 end
 
 -- What's left of the budget (no budget: no cap).
-local function Left()
+function Left()
   local budget = Budget()
   if budget <= 0 then return math.huge end
   return math.max(0, budget - Spent())
 end
 
-local function GotKey(entry)
+function GotKey(entry)
   return Key(entry.item, entry.suffix) .. "@" .. tostring(ListID() or 0)
 end
 
@@ -401,7 +409,7 @@ end
 -- log says it bought, less what the auction house's mail says sold (any of your characters' sales: one
 -- may buy and another sell). What you used or sold to a vendor counts until it's that old. Worked out
 -- once per scan, purchase or mailbox visit (buy.unsold is emptied then).
-local function Unsold(entry)
+function Unsold(entry)
   local key, since = Key(entry.item, entry.suffix), time() - STOCK_DAYS * 86400
   local n = buy.unsold[key]
   if n then return n end
@@ -425,7 +433,7 @@ end
 
 -- How many more of a list entry to buy. No count means none: Itemdex never buys without a limit. A
 -- synced list also says the most worth having at once (`hold`): with that many unsold it wants no more.
-local function Wanted(entry)
+function Wanted(entry)
   local units = math.floor(tonumber(entry.units) or 0)
   if units <= 0 then return 0 end
   units = units - (settings.got[GotKey(entry)] or 0)
@@ -435,7 +443,7 @@ local function Wanted(entry)
 end
 
 -- A record of what was bought and posted, for your notes (saved with the settings).
-local function Log(kind, name, key, qty, each, total)
+function Log(kind, name, key, qty, each, total)
   local d = Data()
   local log = settings.log
   log[#log + 1] = { t = time(), kind = kind, house = d and d.house, list = d and d.generated, name = name,
@@ -448,7 +456,7 @@ end
 -- sold for and what came to you after the cut; "Auction expired" or "Auction canceled": it came
 -- back). The mail is read when you open your mailbox. One list per character, kept LEDGER_DAYS.
 -- Nobody else's name is kept, not even a buyer's.
-local function Who()
+function Who()
   return tostring(UnitName("player") or "?") .. " - " .. tostring(GetRealmName() or "")
 end
 
@@ -464,7 +472,7 @@ local function Ledger()
   return l
 end
 
-local function RecordPost(p)
+function RecordPost(p)
   local d, row = Data(), p.row
   local list = Ledger().list
   list[#list + 1] = { t = time(), id = row.itemID, link = row.link, name = LinkName(row.link) or ItemName(row.itemID),
@@ -473,7 +481,7 @@ local function RecordPost(p)
 end
 
 -- Forget auctions posted over LEDGER_DAYS ago, and mail that has gone.
-local function PruneLedger()
+function PruneLedger()
   if type(settings.auctions) ~= "table" then return end
   local now = time()
   for who, l in pairs(settings.auctions) do
@@ -522,7 +530,7 @@ local CANCELED_MAIL = Pattern(AUCTION_REMOVED_MAIL_SUBJECT, "Auction canceled: %
 -- The mailbox, whenever it shows the inbox: what sold, for how much, and what came to you after the
 -- cut, and what came back. Each mail counts once, however often the mailbox opens: it's known by
 -- what it says and when it goes (identical ones by their order). Says what it found that's new.
-local function ReadMail()
+function ReadMail()
   if type(settings) ~= "table" or not (GetInboxNumItems and GetInboxHeaderInfo and GetInboxInvoiceInfo) then return end
   local l, now = Ledger(), time()
   local seen, sold, got, back = {}, 0, 0, 0
@@ -580,23 +588,28 @@ local function ReadMail()
 end
 
 -- Every scan gets a token; starting a new scan retires the old one and drops its searches.
-local function NewToken(old)
+function NewToken(old)
   if old then old.live = false end
   return { live = true }
 end
 
-local function ErrorText(err)
+function ErrorText(err)
   local text = AuctionHouseUtil and AuctionHouseUtil.GetErrorText and AuctionHouseUtil.GetErrorText(err)
   if type(text) == "string" and text ~= "" then return text end
   return "error " .. tostring(err)
 end
+end  -- helpers
 
 -- auction house searches, one at a time --------------------------------------------------------
+-- searches: what later sections use is declared here; the rest lives in the do ... end below. WoW's Lua
+-- allows a file's main body 200 local variables alive at once, and a block's go when it ends.
+local search, Next, Finish, Retry, Browse, Search, CommodityArrived, ItemArrived
+local BrowseArrived
+do  -- searches
 
-local search = { queue = {}, job = nil, sending = false, retry = false }
-local Next
+search = { queue = {}, job = nil, sending = false, retry = false }
 
-local function Finish(job, result)
+function Finish(job, result)
   if search.job ~= job then return end
   search.job = nil
   if job.token.live then
@@ -619,7 +632,7 @@ local function Arm(job)
 end
 
 -- Send a search again (someone else's search replaced it, or the game dropped it).
-local function Retry(job)
+function Retry(job)
   if search.job ~= job then return end
   job.tries = (job.tries or 0) + 1
   if job.tries > 2 then return Finish(job, job.got and job.read() or nil) end
@@ -695,7 +708,7 @@ local function ItemOffers(itemKey)
 end
 
 -- Browse by name, to find the item's auction house key (as the game's own search box does).
-local function Browse(name, itemID, token, done)
+function Browse(name, itemID, token, done)
   local job = { kind = "browse", token = token, itemID = itemID, results = {}, done = done }
   job.send = function()
     job.results = {}
@@ -713,7 +726,7 @@ end
 
 -- Every auction for one item key. opts.commodity says which kind it is when known;
 -- opts.enough(offers) says when the pages so far are enough (results come cheapest first).
-local function Search(itemKey, token, opts, done)
+function Search(itemKey, token, opts, done)
   local job = { kind = "search", token = token, key = itemKey, itemID = itemKey.itemID, resultKey = itemKey,
                 isCommodity = opts.commodity, enough = opts.enough, done = done }
   job.send = function()
@@ -756,21 +769,21 @@ local function Check(job, added)
   if not ok or isFull then Finish(job, job.read()) end
 end
 
-local function CommodityArrived(itemID, added)
+function CommodityArrived(itemID, added)
   local job = search.job
   if not (job and job.kind == "search" and job.itemID == itemID) then return end
   job.isCommodity, job.got = true, true
   Check(job, added)
 end
 
-local function ItemArrived(itemKey, added)
+function ItemArrived(itemKey, added)
   local job = search.job
   if not (job and job.kind == "search" and type(itemKey) == "table" and itemKey.itemID == job.itemID) then return end
   job.isCommodity, job.resultKey, job.got = false, itemKey, true
   Check(job, added)
 end
 
-local function BrowseArrived(added)
+function BrowseArrived(added)
   local job = search.job
   if not (job and job.kind == "browse") then return end
   if job.clobbered then return Retry(job) end
@@ -798,10 +811,16 @@ end
 for _, name in ipairs({ "SendBrowseQuery", "SearchForFavorites", "SearchForItemKeys" }) do
   if AH and AH[name] then pcall(hooksecurefunc, AH, name, ForeignBrowse) end
 end
+end  -- searches
 
 -- buying ---------------------------------------------------------------------------------------
+-- buying: what later sections use is declared here; the rest lives in the do ... end below. WoW's Lua
+-- allows a file's main body 200 local variables alive at once, and a block's go when it ends.
+local DropOffer, OfferName, Fit, NextOffer, NothingToBuy, Uncounted, ListCounts, ScanList
+local ClearPurchase, Bought, BuyClick, SkipBuy, QuoteTick
+do  -- buying
 
-local function DropOffer(o)
+function DropOffer(o)
   for i, x in ipairs(buy.offers) do
     if x == o then
       table.remove(buy.offers, i)
@@ -810,14 +829,14 @@ local function DropOffer(o)
   end
 end
 
-local function OfferName(o)
+function OfferName(o)
   return o.link or ItemName(o.entry.item, o.entry.name)
 end
 
 -- What of an offer can be bought now: what the list still wants, within the budget left and the
 -- gold you have. Commodities are cut to fit; a single auction is all or nothing.
 -- Returns units, cost and, when it's less than the offer, why.
-local function Fit(o)
+function Fit(o)
   local left, money = Left(), GetMoney()
   local cap = math.min(left, money)
   local capWhy = left <= money and "over budget" or "not enough gold"
@@ -841,7 +860,7 @@ local function Fit(o)
 end
 
 -- The next purchase: the first offer, in list order, that can be bought now.
-local function NextOffer()
+function NextOffer()
   for _, o in ipairs(buy.offers) do
     local qty, total = Fit(o)
     if qty > 0 then return o, qty, total end
@@ -850,7 +869,7 @@ local function NextOffer()
 end
 
 -- Why nothing can be bought now, in words.
-local function NothingToBuy()
+function NothingToBuy()
   if Budget() > 0 and Left() <= 0 then
     return Picked(Data()).daily and "Today's budget is used up." or "Your budget for this list is used up."
   end
@@ -982,13 +1001,13 @@ local function ScanEntry(entry, token)
   end)
 end
 
-local function Uncounted(n)
+function Uncounted(n)
   return ("Itemdex won't buy %d of your list's items: they have no count (an old Data.lua?). Download a fresh one "
     .. "from the website."):format(n)
 end
 
 -- How many list entries still want buying, and how many have no count at all.
-local function ListCounts(d)
+function ListCounts(d)
   local wanted, uncounted = 0, 0
   for _, entry in ipairs(d and Picked(d).shopping or {}) do
     if type(entry) == "table" then
@@ -1002,7 +1021,7 @@ local function ListCounts(d)
   return wanted, uncounted
 end
 
-local function ScanList(auto)
+function ScanList(auto)
   local d, why = Data()
   if not d then return Say(why) end
   if not ahOpen then return Say("Open the auction house first.") end
@@ -1053,7 +1072,7 @@ end
 
 -- The purchase in progress is over (bought, refused or given up): remember it for a while, in
 -- case the auction house's answer comes late.
-local function ClearPurchase(p)
+function ClearPurchase(p)
   if p then
     p.ended = GetTime()
     buy.recent = p
@@ -1062,7 +1081,7 @@ local function ClearPurchase(p)
   ui.follow = true
 end
 
-local function Bought(p, cost, note)
+function Bought(p, cost, note)
   if p.counted then return end
   p.counted = true
   settings.spent[p.list] = (settings.spent[p.list] or 0) + cost
@@ -1116,7 +1135,7 @@ local function WaitForBuy(p)
   end)
 end
 
-local function BuyClick()  -- runs from your click: at most one buy call per click
+function BuyClick()  -- runs from your click: at most one buy call per click
   local d, why = Data()
   if not d then return Say(why) end
   if not ahOpen then return Say("Open the auction house first.") end
@@ -1161,7 +1180,7 @@ local function BuyClick()  -- runs from your click: at most one buy call per cli
   Refresh()
 end
 
-local function SkipBuy()
+function SkipBuy()
   if buy.state == "quote" or buy.state == "buying" then return end
   local o
   if buy.state == "confirm" then
@@ -1180,7 +1199,7 @@ end
 
 -- While a quote waits for your Confirm: count down, and drop it when the game's quote runs out.
 -- While Post waits between posts: count that down on the button.
-local function QuoteTick(_, elapsed)
+function QuoteTick(_, elapsed)
   ui.clock = (ui.clock or 0) + elapsed
   if ui.clock >= 15 then  -- the age in the window's top line, and whether newer prices are in
     ui.clock = 0
@@ -1202,10 +1221,18 @@ local function QuoteTick(_, elapsed)
   end
   Refresh()
 end
+end  -- buying
 
 -- selling --------------------------------------------------------------------------------------
+-- selling: what later sections use is declared here; the rest lives in the do ... end below. WoW's Lua
+-- allows a file's main body 200 local variables alive at once, and a block's go when it ends.
+local RowName, ShownBag, Units, InView, Postable, BagName, BagIcon, PostQty
+local CheapestOther, SortSell, ScanBags, Revalidate, Chosen, Choose, ClearPost, PostWait
+local TooFast, Refused, Posted, HideGamePostWarning, WarningText, Deposit, PostClick, SkipSell
+local ToggleSell
+do  -- selling
 
-local function RowName(row)
+function RowName(row)
   return row.link or ItemName(row.itemID)
 end
 
@@ -1244,7 +1271,7 @@ end
 
 -- The bag the Sell list shows (the bag buttons under it), or nil for all of them. Post only puts up
 -- what the list shows. A bag you picked with nothing to sell this time shows them all.
-local function ShownBag()
+function ShownBag()
   local b = settings.bag
   if b == nil or #sell.bagList < 2 then return nil end
   for _, x in ipairs(sell.bagList) do
@@ -1255,14 +1282,14 @@ end
 
 -- How many of a line the list shows: all of it, or a trade good's units in the bag shown (its stacks
 -- make one line, wherever they are).
-local function Units(row)
+function Units(row)
   local bag = ShownBag()
   if bag ~= nil and row.commodity then return row.inBag and row.inBag[bag] or 0 end
   return row.count
 end
 
 -- Is the line in the bag shown? A trade good's line stays there after that bag's stacks went up.
-local function InView(row)
+function InView(row)
   local bag = ShownBag()
   if bag == nil then return true end
   if row.commodity then
@@ -1271,7 +1298,7 @@ local function InView(row)
   return row.bag == bag
 end
 
-local function Postable(row)
+function Postable(row)
   return row.state == "ready" and InView(row) and Units(row) > 0
 end
 
@@ -1287,13 +1314,13 @@ local function CountByBag(row, slots)
   return byBag, n
 end
 
-local function BagName(bag)
+function BagName(bag)
   local ok, name = pcall(C_Container.GetBagName, bag)
   if ok and type(name) == "string" and name ~= "" then return name end
   return bag == 0 and "Backpack" or ("Bag " .. bag)
 end
 
-local function BagIcon(bag)
+function BagIcon(bag)
   if bag == 0 then return "Interface\\Buttons\\Button-Backpack-Up" end
   local ok, slot = pcall(C_Container.ContainerIDToInventoryID, bag)
   local tex = ok and slot and GetInventoryItemTexture and GetInventoryItemTexture("player", slot)
@@ -1345,7 +1372,7 @@ end
 
 -- How many the next post of a line puts up: a trade good's units (a stack at a time in the bag
 -- shown), else one.
-local function PostQty(row)
+function PostQty(row)
   if not row.commodity then return 1 end
   local loc, n = Locate(row)
   return loc and n or Units(row)
@@ -1355,7 +1382,7 @@ end
 -- the cheapest other seller if that's lower now, but never under the plan's floor. Without one: the
 -- selling rules in HOW-TO.txt. Either way, never under what a vendor pays or what Itemdex paid.
 -- The cheapest someone else asks for this item now (same suffix for gear), or nil.
-local function CheapestOther(row, offers)
+function CheapestOther(row, offers)
   local cheapest
   for _, o in ipairs(offers) do
     if o.others > 0 and (o.commodity or o.suffix == row.suffix) and (not cheapest or o.price < cheapest) then
@@ -1447,7 +1474,7 @@ end
 -- The Sell list's order: ready to post first (check marks, then X's, ticked first within each), or
 -- as your bags hold them (/itemdex sort). It's sorted when a scan starts and once every price is in,
 -- so lines don't move under your mouse while you work down the list.
-local function SortSell()
+function SortSell()
   local order = {}
   for i, row in ipairs(sell.rows) do order[row] = i end
   local byBag = settings.sort == "bag"
@@ -1512,7 +1539,7 @@ local function SearchRows(rows, token)
   end
 end
 
-local function ScanBags()
+function ScanBags()
   local d, why = Data()
   if not d then return Say(why) end
   if not ahOpen then return Say("Open the auction house first.") end
@@ -1574,7 +1601,7 @@ local function ScanBags()
 end
 
 -- Bags changed: update amounts, and mark what's gone (moved items are found again when posting).
-local function Revalidate()
+function Revalidate()
   if sell.state or #sell.rows == 0 then return end
   local slots = BagSlots()
   for _, row in ipairs(sell.rows) do
@@ -1607,7 +1634,7 @@ end
 
 -- The line Post acts on: the one you clicked, ticked or not, while it can still go up; else the
 -- next ticked one (NextRow). The second result says Itemdex holds it back: Post anyway.
-local function Chosen()
+function Chosen()
   local row = sell.chosen
   if row and Postable(row) then return row, not row.price end
   sell.chosen = nil
@@ -1615,7 +1642,7 @@ local function Chosen()
 end
 
 -- A click on a Sell line makes it the next one to post (again to let go). A skipped line comes back.
-local function Choose(row)
+function Choose(row)
   if not row or sell.state then return end
   if row.state == "skipped" then row.state = "ready" end
   if row.state == "searching" then
@@ -1627,7 +1654,7 @@ local function Choose(row)
   if Refresh then Refresh() end
 end
 
-local function ClearPost()
+function ClearPost()
   sell.pending, sell.state = nil, nil
   ui.follow = true
 end
@@ -1636,7 +1663,7 @@ end
 -- Auction House is busy"). So Post waits sell.gap seconds after each post (POST_GAP), and after a
 -- refusal twice as long (up to POST_BACKOFF) for the rest of the visit. It only waits: the next
 -- post is still your click.
-local function PostWait()
+function PostWait()
   return math.max(0, (sell.readyAt or 0) - GetTime())
 end
 
@@ -1648,7 +1675,7 @@ local function Pause()
   end)
 end
 
-local function TooFast(text)
+function TooFast(text)
   if type(text) ~= "string" then return false end
   if text == ERR_GENERIC_THROTTLE or text == ERR_AUCTION_HOUSE_BUSY then return true end
   local lower = text:lower()
@@ -1656,7 +1683,7 @@ local function TooFast(text)
 end
 
 -- A post the auction house refused for coming too fast: nothing went up.
-local function Refused(p)
+function Refused(p)
   ClearPost()
   sell.gap = math.min(POST_BACKOFF, math.max(POST_GAP * 2, sell.gap * 2))
   Pause()
@@ -1665,7 +1692,7 @@ local function Refused(p)
   if Refresh then Refresh() end
 end
 
-local function Posted(p, note)
+function Posted(p, note)
   local row = p.row
   if row.commodity and p.bag ~= nil then  -- a stack from the bag shown: the line stays for the rest
     -- from the counts before the post: the bags may have told of it already (Revalidate)
@@ -1712,7 +1739,7 @@ end
 
 -- The game's own "confirm posting" popup can't confirm an addon's post (its Accept only confirms
 -- posts made in the game's window), so Itemdex asks in its own window and closes that popup.
-local function HideGamePostWarning()
+function HideGamePostWarning()
   C_Timer.After(0, function()
     if StaticPopup_Visible and StaticPopup_Visible("AUCTION_HOUSE_POST_WARNING") then
       StaticPopup_Hide("AUCTION_HOUSE_POST_WARNING")
@@ -1720,12 +1747,12 @@ local function HideGamePostWarning()
   end)
 end
 
-local function WarningText()
+function WarningText()
   local text = CONFIRM_AUCTION_POSTING_TEXT or "The game asks you to confirm this post."
   return (text:gsub("|n", " "))
 end
 
-local function Deposit(row, qty)
+function Deposit(row, qty)
   local ok, v
   if row.commodity then
     ok, v = pcall(AH.CalculateCommodityDeposit, row.itemID, settings.duration, qty)
@@ -1740,7 +1767,7 @@ local function Recheck(row)
   SearchRows({ row }, sell.token)
 end
 
-local function PostClick()  -- runs from your click: at most one post call per click
+function PostClick()  -- runs from your click: at most one post call per click
   local d, why = Data()
   if not d then return Say(why) end
   if not ahOpen then return Say("Open the auction house first.") end
@@ -1830,7 +1857,7 @@ local function PostClick()  -- runs from your click: at most one post call per c
   Refresh()
 end
 
-local function SkipSell()
+function SkipSell()
   if sell.state == "posting" then return end
   local row
   if sell.state == "confirm" then
@@ -1847,14 +1874,19 @@ local function SkipSell()
   Refresh()
 end
 
-local function ToggleSell(row, checked)
+function ToggleSell(row, checked)
   if not row then return end
   row.checked = checked and true or false
   settings.sell[row.key] = row.checked
   Refresh()
 end
+end  -- selling
 
 -- the window -----------------------------------------------------------------------------------
+-- window: what later sections use is declared here; the rest lives in the do ... end below. WoW's Lua
+-- allows a file's main body 200 local variables alive at once, and a block's go when it ends.
+local Safely, Help, Act, Skip, MakeWindow, PlaceWindow, Toggle, MakeAHButton
+do  -- window
 
 local function BuyLines()
   local out, nextOffer = {}, NextOffer()
@@ -2290,7 +2322,7 @@ local function Tooltip(widget, text)
 end
 
 -- Click handlers report errors in chat instead of leaving the window half-updated.
-local function Safely(fn)
+function Safely(fn)
   return function(...)
     local ok, err = pcall(fn, ...)
     if not ok then
@@ -2300,7 +2332,6 @@ local function Safely(fn)
   end
 end
 
-local Help
 
 local function ShowTab(tab)
   ui.tab, ui.page, ui.follow = tab, 1, true
@@ -2310,11 +2341,11 @@ local function ShowTab(tab)
 end
 
 -- The big button, and Skip: what they do on the tab shown. A key bound to them does the same (ItemdexNext).
-local function Act()
+function Act()
   if ui.tab == "buy" then BuyClick() else PostClick() end
 end
 
-local function Skip()
+function Skip()
   if ui.tab == "buy" then SkipBuy() else SkipSell() end
 end
 
@@ -2448,7 +2479,7 @@ local function Layout()
   for r = ui.rows + 1, #w.rows do w.rows[r]:Hide() end
 end
 
-local function MakeWindow()
+function MakeWindow()
   frame = CreateFrame("Frame", "ItemdexFrame", UIParent, "BasicFrameTemplateWithInset")
   local size = type(settings.size) == "table" and settings.size or {}
   frame:SetSize(Clamp(tonumber(size[1]) or WIDTH, WIDTH, MAX_WIDTH), Clamp(tonumber(size[2]) or HEIGHT, MIN_HEIGHT, MAX_HEIGHT))
@@ -2676,7 +2707,7 @@ local function MakeWindow()
 end
 
 -- Next to the auction house when it fits on screen, unless you've moved the window before.
-local function PlaceWindow()
+function PlaceWindow()
   frame:ClearAllPoints()
   local pos = settings.pos
   if type(pos) == "table" and type(pos[1]) == "string" then
@@ -2692,7 +2723,7 @@ local function PlaceWindow()
   end
 end
 
-local function Toggle()
+function Toggle()
   if frame:IsShown() then
     frame:Hide()
   else
@@ -2702,13 +2733,14 @@ local function Toggle()
 end
 
 -- A button under the auction house window opens and closes Itemdex (same as /itemdex).
-local function MakeAHButton()
+function MakeAHButton()
   if ahButton or not AuctionHouseFrame then return end
   ahButton = Button(AuctionHouseFrame, "Itemdex", 90)
   ahButton:SetPoint("TOPRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -4, -2)
   ahButton:SetScript("OnClick", Safely(Toggle))
   Tooltip(ahButton, "Opens or closes the Itemdex window (same as typing /itemdex).")
 end
+end  -- window
 
 -- events and the slash command -----------------------------------------------------------------
 

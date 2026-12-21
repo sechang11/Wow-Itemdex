@@ -88,6 +88,70 @@ def lua_balance(source: str) -> list[str]:
     return problems + [f"line {l}: '{w}' never closed" for w, l in stack]
 
 
+def lua_words(source: str):
+    """A Lua file's words and symbols, in order, with its strings and comments left out."""
+    word, long_open, i = re.compile(r"[A-Za-z_][A-Za-z0-9_]*"), re.compile(r"\[(=*)\["), 0
+    while i < len(source):
+        ch = source[i]
+        if source.startswith("--", i):
+            m = long_open.match(source, i + 2)
+            end = source.find("]" + m.group(1) + "]", i) + len(m.group(0)) if m else source.find("\n", i)
+            i = len(source) if end < 0 else end
+        elif ch in "\"'":
+            j = i + 1
+            while j < len(source) and source[j] not in (ch, "\n"):
+                j += 2 if source[j] == "\\" else 1
+            i = j + 1
+        elif long_open.match(source, i):
+            m = long_open.match(source, i)
+            i = source.find("]" + m.group(1) + "]", i) + len(m.group(0))
+        elif ch.isalpha() or ch == "_":
+            m = word.match(source, i)
+            yield m.group(0)
+            i = m.end()
+        else:
+            if not ch.isspace():
+                yield ch
+            i += 1
+
+
+def lua_main_locals(source: str) -> int:
+    """The most local variables alive at once in a Lua file's main body. WoW's Lua (5.1) won't load a
+    file that has over 200: each `local` adds its names until the block it's in ends, a `for` adds
+    three hidden ones and its own while it runs, and what's declared inside functions doesn't count."""
+    words = list(lua_words(source))
+
+    def names_from(k):  # how many names a list starting at words[k] has: a, b, c
+        n = 1
+        while k + 2 < len(words) and words[k + 1] == ",":
+            n, k = n + 1, k + 2
+        return n
+
+    stack, active, most, loop = [], 0, 0, None  # stack: [kind, locals it added]; loop: the next do's
+    for n, w in enumerate(words):
+        main = all(kind != "function" for kind, _ in stack)
+        if w in ("function", "if", "repeat"):
+            stack.append([w, 0])
+        elif w == "for":
+            loop = 3 + names_from(n + 1)
+        elif w == "do":
+            added = (loop or 0) if main else 0
+            stack.append(["do", added])
+            active, loop = active + added, None
+        elif w in ("elseif", "else") and stack and stack[-1][0] == "if":
+            active -= stack[-1][1]
+            stack[-1][1] = 0
+        elif w in ("end", "until") and stack:
+            active -= stack.pop()[1]
+        elif w == "local" and main:
+            added = 1 if words[n + 1] == "function" else names_from(n + 1)
+            active += added
+            if stack:
+                stack[-1][1] += added
+        most = max(most, active)
+    return most
+
+
 class LuaTests(unittest.TestCase):
     def test_strings(self):
         self.assertEqual(addon.lua_string('Abjurer\'s "Cloak"\n\\'), '"Abjurer\'s \\"Cloak\\"\\n\\\\"')
@@ -107,6 +171,16 @@ class LuaTests(unittest.TestCase):
         self.assertTrue(lua_balance("local t = { f(1) \n"))        # missing }
         self.assertTrue(lua_balance("while x do y() end end\n"))   # one end too many
         self.assertTrue(lua_balance('local s = "unclosed\n'))
+
+    def test_the_game_can_load_it(self):
+        # WoW's Lua won't load a file whose main body has over 200 local variables alive at once:
+        # 2.9.0 had 216, and nothing of it showed in game. The test interpreter has no such limit,
+        # so count them here, and keep room for what comes next (the sections' do ... end blocks).
+        lua = (addon.ADDON_DIR / "Itemdex.lua").read_text(encoding="utf-8")
+        self.assertLessEqual(lua_main_locals(lua), 185)
+        # most at once inside the for: a, b, f, the loop's 3 hidden ones, i, v, y (c, d, e are f's own)
+        self.assertEqual(lua_main_locals("local a, b = 1, 2\nlocal function f() local c, d, e end\n"
+                                         "do local x end\nfor i, v in pairs(t) do local y end\nlocal z"), 9)
 
     def test_addon_files(self):
         folder = addon.ADDON_DIR
