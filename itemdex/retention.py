@@ -29,7 +29,8 @@ EVERY = 3600  # seconds between runs
 # lets SQLite use each table's (source_id, variant_id, ...) index instead of scanning it.
 _IN_USE = " OR ".join(
     f"EXISTS (SELECT 1 FROM {table} x WHERE x.source_id IN (SELECT id FROM sources) AND x.variant_id = variants.id)"
-    for table in ("current", "stats", "daily", "auctions", "ladder", "deal_log", "longterm", "sales", "outcomes"))
+    for table in ("current", "stats", "daily", "auctions", "ladder", "deal_log", "longterm", "sales", "outcomes",
+                  "sold_week"))
 
 
 def prune(conn, *, now: int | None = None) -> dict[str, int]:
@@ -58,9 +59,10 @@ def prune(conn, *, now: int | None = None) -> dict[str, int]:
         run("deal log rows", "DELETE FROM deal_log WHERE taken_at < ?", cutoff)
         run("long-term averages", "DELETE FROM longterm WHERE last_day < ?", cutoff)
         run("estimated sales", "DELETE FROM sales WHERE taken_at < ?", cutoff)
+        run("a week's sales", "DELETE FROM sold_week WHERE taken_at < ?", cutoff)
         run("auction outcomes", "DELETE FROM outcomes WHERE day < ?", cutoff)
         run("listing-hour outcomes", "DELETE FROM listing_hours WHERE day < ?", cutoff)
-        for table in ("current", "ladder", "auctions"):
+        for table in ("current", "ladder", "auctions", "sold_week"):
             run("old listings", f"DELETE FROM {table} WHERE source_id IN ({stale_houses})", cutoff)
         # forget when those houses were last fetched, so the next collect downloads them again
         conn.execute(f"UPDATE sources SET last_modified = NULL, last_taken_at = NULL WHERE id IN ({stale_houses})",

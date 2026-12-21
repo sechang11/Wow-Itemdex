@@ -1,10 +1,16 @@
 -- Itemdex: buys your shopping list and posts your bags at the auction house.
 --
 -- Data.lua, made by the Itemdex website (Addon page), holds average prices, your shopping list and
--- an optional sell plan: addons can't reach the internet. Blizzard only lets an addon buy or post
--- as the direct result of a click, so every purchase and every post here is one click of yours,
--- and one click makes at most one buy or post call. Searching the auction house runs on its own;
--- buying and posting never do. HOW-TO.txt (in this folder) explains every button.
+-- an optional sell plan: addons can't reach the internet. Itemdex Sync, a program for your PC, puts
+-- a new one in this folder after every hourly snapshot; the game reads it on /reload, so the window
+-- says when newer prices are in and its Refresh button does that. Blizzard only lets an addon buy or post
+-- as the direct result of a click, so every purchase and every post here is one click of yours (or one
+-- press of a key you bind to it: Options, Keybindings, AddOns, Itemdex), and one click makes at most one
+-- buy or post call. Searching the auction house runs on its own; buying and posting never do.
+-- HOW-TO.txt (in this folder) explains every button.
+-- A file from Itemdex Sync carries every ready-made list (and your own, sent from the website): the
+-- List button on the Buy tab picks the one to buy from. The Sell tab lists your bags, all of them or
+-- one (the bag buttons under the list); Post puts up the ticked lines shown, one per click.
 -- For the website's Your bags page it also keeps, in its saved file, each character's bags
 -- (SaveBags) and auctions: what it posted, and what the auction house's mail said became of it
 -- (ReadMail, when you open your mailbox).
@@ -35,8 +41,11 @@
 local ADDON = ...
 local DATA_VERSION = 2            -- the newest Data.lua this addon reads; version 1 files still work
 local MAX_AGE = 29 * 24 * 3600    -- Blizzard's API terms: the data may be kept at most 30 days
-local WIDTH, HEIGHT = 404, 500    -- fits a 16:9 screen at UI scale 1 (1365 x 768), next to the auction house
-local ROWS, ROW_H, ROW_TOP = 8, 30, -104
+local WIDTH, HEIGHT = 404, 620    -- at first: 12 lines a page, next to the auction house on a 1365 x 768 screen
+local MIN_HEIGHT = 500            -- the smallest it gets (8 lines); drag its corner for more lines a page
+local MAX_WIDTH, MAX_HEIGHT = 900, 1600
+local ROW_H, ROW_TOP = 30, -104
+local BOTTOM = 156                -- under the list: the page and bag buttons, what's next, Buy/Post, the message
 local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false, sort = "ready" }
 local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 } }
 local WAIT = 10                   -- seconds to wait for the auction house to answer
@@ -53,13 +62,16 @@ local POST_BACKOFF = 30            -- after a refusal the wait doubles, up to th
 local SIMILAR_LEVELS = 3           -- similar gear: required levels this far under the item's own, never above
 local SIMILAR_VERSION = 2          -- the website's similar table this addon reads (Data.lua's similar_v)
 local SIMILAR_FRESH = 12 * 3600    -- the website's listings of similar gear count this long after its snapshot
+local STOCK_DAYS = 14              -- an hourly list counts what you bought in this many days and haven't sold
+local SYNC_LAG = 240               -- Itemdex Sync has a snapshot's prices in the folder about this long after it's due
 local GEAR_CLASSES = { [2] = true, [4] = true }  -- weapons and armor: ticked by default after /itemdex gear on
 local GREY, GREEN, RED = "|cff9aa3ad", "|cff53c556", "|cffff6060"
 -- the Sell tab's marks: Itemdex posts it, holds it back, or is still checking its price
 local MARK_YES = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local MARK_NO = "Interface\\RaidFrame\\ReadyCheck-NotReady"
 local MARK_WAIT = "Interface\\RaidFrame\\ReadyCheck-Waiting"
-local SORTS = { ready = "Sort: ready first", bag = "Sort: by bag" }
+local SORTS = { ready = "Sort: ready", bag = "Sort: bags" }
+local BAGS = 5                    -- bag numbers 0 (the backpack) to 5 (a reagent bag)
 
 local AH = C_AuctionHouse
 local SORT = (Enum and Enum.AuctionHouseSortOrder) or {}
@@ -77,10 +89,10 @@ local IS_BUSY = (Enum and Enum.AuctionHouseError and Enum.AuctionHouseError.IsBu
 
 local settings                    -- ItemdexSettings: the game saves it on /reload and logout
 local ahOpen = false
-local ui = { tab = "buy", page = 1, message = "" }
+local ui = { tab = "buy", page = 1, message = "", rows = 8 }
 local visit = { spent = 0, bought = 0, posted = 0 }       -- this visit to the auction house
-local buy = { offers = {}, notes = {}, total = 0, done = 0 } -- state, pending, recent, token
-local sell = { rows = {}, scanned = false, gap = POST_GAP, readyAt = 0 } -- state, pending, token, chosen
+local buy = { offers = {}, notes = {}, total = 0, done = 0, unsold = {} } -- state, pending, recent, token
+local sell = { rows = {}, scanned = false, gap = POST_GAP, readyAt = 0, bagList = {} } -- state, pending, token, chosen
 local frame, ahButton
 local w = {}                      -- the window's parts
 local Refresh                     -- defined with the window
@@ -113,8 +125,8 @@ end
 local function Data()
   local d = ItemdexData
   if type(d) ~= "table" or (tonumber(d.generated) or 0) <= 0 then
-    return nil, "No prices yet. Download Data.lua from the Itemdex website's Addon page, put it in the "
-      .. "Itemdex addon folder (replacing the one there), then type /reload."
+    return nil, "No prices yet. Run Itemdex Sync on your PC (from the Itemdex website's Addon page) and type /reload. Or "
+      .. "download Data.lua there, put it in the Itemdex addon folder (replacing the one there), then type /reload."
   end
   if (tonumber(d.version) or 1) > DATA_VERSION then
     return nil, "This Data.lua is newer than your Itemdex addon. Download the addon again from the website."
@@ -134,6 +146,13 @@ end
 
 local function Age(d)
   return Since(d.generated)
+end
+
+-- With Itemdex Sync running on the PC, the next snapshot's prices are in the folder by now: a
+-- /reload loads them.
+local function Newer(d)
+  if not (d and d.sync) then return false end
+  return time() >= (tonumber(d.due) or (tonumber(d.listed) or 0) + 3600) + SYNC_LAG
 end
 
 -- The auction house keeps this share of every sale (Data.lua says; older files don't).
@@ -301,19 +320,65 @@ local function CostFloor(key)
   return math.ceil(copper / units / (1 - Cut(Data())) - 1e-6)
 end
 
+-- What was bought from a list has to outlive its file: Itemdex Sync brings a new one every hour. So
+-- it's kept by the list's own id when it has one (yours, sent from the website), else by the snapshot
+-- a synced list was made from (fetched twice, it's the same list), else by the file.
+local NOTHING = { key = "none", name = "Nothing to buy", text = "Buy nothing: the Sell tab still works.", shopping = {} }
+
+-- The lists the Buy tab can buy from. A file from Itemdex Sync carries every ready-made one and your
+-- own (Data.lua's baskets) so you can switch in the game; other files have one.
+local function Lists(d)
+  if not d then return {} end
+  if type(d.baskets) ~= "table" or #d.baskets == 0 then
+    return { { key = "file", name = type(d.basket) == "string" and d.basket or "Your list", budget = d.budget,
+               daily = d.daily, list = d.list, shopping = type(d.shopping) == "table" and d.shopping or {} } }
+  end
+  local out = { NOTHING }
+  for _, b in ipairs(d.baskets) do
+    if type(b) == "table" and type(b.key) == "string" and type(b.shopping) == "table" then out[#out + 1] = b end
+  end
+  return out
+end
+
+-- The list in use: the one you picked in the game, until you pick another in Itemdex Sync (the file's
+-- pick changes); else the one picked there.
+local function Picked(d)
+  local lists = Lists(d)
+  local pick = d and type(d.pick) == "string" and d.pick or "none"
+  local want = (settings.basket and settings.basketFrom == pick) and settings.basket or pick
+  for _, l in ipairs(lists) do
+    if l.key == want then return l end
+  end
+  for _, l in ipairs(lists) do
+    if l.key == pick then return l end
+  end
+  return lists[1]
+end
+
 local function ListID()
   local d = Data()
-  return d and d.generated
+  if not d then return nil end
+  return tonumber(Picked(d).list) or (d.sync and tonumber(d.listed)) or d.generated
+end
+
+-- What was spent is kept the same way, but a synced list's budget is a day's (Data.lua's daily): then
+-- it's kept by your day, whose midnight this is.
+local function SpentID()
+  local d = Data()
+  if not (d and Picked(d).daily) then return ListID() end
+  local t = date("*t")
+  t.hour, t.min, t.sec = 0, 0, 0
+  return time(t)
 end
 
 local function Spent()
-  local id = ListID()
+  local id = SpentID()
   return id and settings.spent[id] or 0
 end
 
 local function Budget()
   local d = Data()
-  return d and math.max(0, tonumber(d.budget) or 0) or 0
+  return d and math.max(0, tonumber(Picked(d).budget) or 0) or 0
 end
 
 -- What's left of the budget (no budget: no cap).
@@ -327,11 +392,46 @@ local function GotKey(entry)
   return Key(entry.item, entry.suffix) .. "@" .. tostring(ListID() or 0)
 end
 
--- How many more of a list entry to buy. No count means none: Itemdex never buys without a limit.
+-- An item's name as a link gives it, suffix and all.
+local function LinkName(link)
+  return type(link) == "string" and link:match("%[(.-)%]") or nil
+end
+
+-- How many of a list entry Itemdex bought in the last STOCK_DAYS days that you haven't sold: what the
+-- log says it bought, less what the auction house's mail says sold (any of your characters' sales: one
+-- may buy and another sell). What you used or sold to a vendor counts until it's that old. Worked out
+-- once per scan, purchase or mailbox visit (buy.unsold is emptied then).
+local function Unsold(entry)
+  local key, since = Key(entry.item, entry.suffix), time() - STOCK_DAYS * 86400
+  local n = buy.unsold[key]
+  if n then return n end
+  n = 0
+  for _, e in ipairs(settings.log or {}) do
+    if e.kind == "buy" and e.key == key and (tonumber(e.t) or 0) >= since then n = n + (tonumber(e.qty) or 0) end
+  end
+  if n > 0 then
+    for _, l in pairs(type(settings.auctions) == "table" and settings.auctions or {}) do
+      for _, a in ipairs(type(l) == "table" and type(l.list) == "table" and l.list or {}) do
+        if (tonumber(a.sold) or 0) > 0 and (tonumber(a.t) or 0) >= since
+          and (a.name == entry.name or (a.id and Key(a.id, SuffixOf(a.link)) == key)) then
+          n = n - a.sold
+        end
+      end
+    end
+  end
+  buy.unsold[key] = math.max(0, n)
+  return buy.unsold[key]
+end
+
+-- How many more of a list entry to buy. No count means none: Itemdex never buys without a limit. A
+-- synced list also says the most worth having at once (`hold`): with that many unsold it wants no more.
 local function Wanted(entry)
   local units = math.floor(tonumber(entry.units) or 0)
   if units <= 0 then return 0 end
-  return math.max(0, units - (settings.got[GotKey(entry)] or 0))
+  units = units - (settings.got[GotKey(entry)] or 0)
+  local hold = tonumber(entry.hold) or 0
+  if hold > 0 then units = math.min(units, hold - Unsold(entry)) end
+  return math.max(0, units)
 end
 
 -- A record of what was bought and posted, for your notes (saved with the settings).
@@ -362,11 +462,6 @@ local function Ledger()
   if type(l.list) ~= "table" then l.list = {} end
   if type(l.mail) ~= "table" then l.mail = {} end  -- mail already counted -> when it goes
   return l
-end
-
--- An item's name as the mail gives it, suffix and all: its link's.
-local function LinkName(link)
-  return type(link) == "string" and link:match("%[(.-)%]") or nil
 end
 
 local function RecordPost(p)
@@ -474,6 +569,7 @@ local function ReadMail()
       end
     end
   end
+  if sold > 0 then wipe(buy.unsold) end
   if sold > 0 or back > 0 then
     local news = {}
     if sold > 0 then news[#news + 1] = ("%d sold, %s to you after the cut"):format(sold, Money(got)) end
@@ -755,7 +851,12 @@ end
 
 -- Why nothing can be bought now, in words.
 local function NothingToBuy()
-  if Budget() > 0 and Left() <= 0 then return "Your budget for this list is used up." end
+  if Budget() > 0 and Left() <= 0 then
+    return Picked(Data()).daily and "Today's budget is used up." or "Your budget for this list is used up."
+  end
+  if buy.total == 0 and (buy.stocked or 0) > 0 then
+    return "You still have what your list wants, unsold. Sell it first (the Sell tab)."
+  end
   local o = buy.offers[1]
   if o then
     local _, _, why = Fit(o)
@@ -889,7 +990,7 @@ end
 -- How many list entries still want buying, and how many have no count at all.
 local function ListCounts(d)
   local wanted, uncounted = 0, 0
-  for _, entry in ipairs(d and type(d.shopping) == "table" and d.shopping or {}) do
+  for _, entry in ipairs(d and Picked(d).shopping or {}) do
     if type(entry) == "table" then
       if (tonumber(entry.units) or 0) < 1 then
         uncounted = uncounted + 1
@@ -910,9 +1011,16 @@ local function ScanList(auto)
   buy.scanned = true
   wipe(buy.offers)
   wipe(buy.notes)
+  wipe(buy.unsold)
   buy.total, buy.done = 0, 0
-  local list = type(d.shopping) == "table" and d.shopping or {}
-  local uncounted = 0
+  local picked = Picked(d)
+  if picked == NOTHING then
+    buy.scanned = false
+    Say("You picked nothing to buy. Pick a list with the button at the top (the Sell tab still works).", auto)
+    return Refresh()
+  end
+  local list = picked.shopping
+  local uncounted, stocked = 0, 0
   for i, entry in ipairs(list) do
     if type(entry) == "table" and tonumber(entry.item) and (tonumber(entry.max) or 0) > 0 then
       entry.index = i
@@ -921,7 +1029,11 @@ local function ScanList(auto)
       elseif Wanted(entry) > 0 then
         buy.total = buy.total + 1
         ScanEntry(entry, buy.token)
+      elseif (settings.got[GotKey(entry)] or 0) < entry.units then  -- the list wants it, but you have enough
+        stocked = stocked + 1
+        buy.notes[#buy.notes + 1] = { entry = entry, text = ("you have %d unsold: sell first"):format(Unsold(entry)) }
       end
+      buy.stocked = stocked
     end
   end
   ui.page, ui.follow = 1, true
@@ -931,6 +1043,8 @@ local function ScanList(auto)
     Say("Your shopping list is empty: pick items on the Itemdex website's Addon page. The Sell tab still works.", auto)
   elseif uncounted > 0 then
     Say(Uncounted(uncounted))
+  elseif stocked > 0 then
+    Say("You still have what your list wants, unsold. Sell it first (the Sell tab).", auto)
   else
     Say("Everything on your shopping list is bought.", auto)
   end
@@ -953,6 +1067,7 @@ local function Bought(p, cost, note)
   p.counted = true
   settings.spent[p.list] = (settings.spent[p.list] or 0) + cost
   settings.got[p.gotKey] = (settings.got[p.gotKey] or 0) + p.qty
+  wipe(buy.unsold)
   visit.spent, visit.bought = visit.spent + cost, visit.bought + p.qty
   Log("buy", p.name, p.key, p.qty, cost / p.qty, cost)
   if buy.pending == p then ClearPurchase(p) end
@@ -1032,7 +1147,7 @@ local function BuyClick()  -- runs from your click: at most one buy call per cli
     return Refresh()
   end
   p = { offer = o, entry = o.entry, itemID = o.entry.item, qty = qty, total = total, name = OfferName(o),
-        commodity = o.commodity, auctionID = o.auctionID, money = GetMoney(), list = ListID(),
+        commodity = o.commodity, auctionID = o.auctionID, money = GetMoney(), list = SpentID(),
         gotKey = GotKey(o.entry), key = Key(o.entry.item, o.entry.suffix) }
   buy.pending = p
   if o.commodity then
@@ -1066,6 +1181,11 @@ end
 -- While a quote waits for your Confirm: count down, and drop it when the game's quote runs out.
 -- While Post waits between posts: count that down on the button.
 local function QuoteTick(_, elapsed)
+  ui.clock = (ui.clock or 0) + elapsed
+  if ui.clock >= 15 then  -- the age in the window's top line, and whether newer prices are in
+    ui.clock = 0
+    Refresh()
+  end
   local counting = ui.tab == "sell" and (sell.readyAt or 0) - GetTime() > -0.5
   if buy.state ~= "confirm" and not counting then return end
   ui.tick = (ui.tick or 0) + elapsed
@@ -1122,6 +1242,64 @@ local function Same(row, s)
   return s.link == row.link
 end
 
+-- The bag the Sell list shows (the bag buttons under it), or nil for all of them. Post only puts up
+-- what the list shows. A bag you picked with nothing to sell this time shows them all.
+local function ShownBag()
+  local b = settings.bag
+  if b == nil or #sell.bagList < 2 then return nil end
+  for _, x in ipairs(sell.bagList) do
+    if x == b then return b end
+  end
+  return nil
+end
+
+-- How many of a line the list shows: all of it, or a trade good's units in the bag shown (its stacks
+-- make one line, wherever they are).
+local function Units(row)
+  local bag = ShownBag()
+  if bag ~= nil and row.commodity then return row.inBag and row.inBag[bag] or 0 end
+  return row.count
+end
+
+-- Is the line in the bag shown? A trade good's line stays there after that bag's stacks went up.
+local function InView(row)
+  local bag = ShownBag()
+  if bag == nil then return true end
+  if row.commodity then
+    return (row.inBag and (row.inBag[bag] or 0) > 0) or (row.done and row.done[bag] ~= nil) or false
+  end
+  return row.bag == bag
+end
+
+local function Postable(row)
+  return row.state == "ready" and InView(row) and Units(row) > 0
+end
+
+-- A line's units in each bag ({[bag] = units}), and in all of them.
+local function CountByBag(row, slots)
+  local byBag, n = {}, 0
+  for _, s in ipairs(slots or BagSlots()) do
+    if Same(row, s) then
+      byBag[s.bag] = (byBag[s.bag] or 0) + s.count
+      n = n + s.count
+    end
+  end
+  return byBag, n
+end
+
+local function BagName(bag)
+  local ok, name = pcall(C_Container.GetBagName, bag)
+  if ok and type(name) == "string" and name ~= "" then return name end
+  return bag == 0 and "Backpack" or ("Bag " .. bag)
+end
+
+local function BagIcon(bag)
+  if bag == 0 then return "Interface\\Buttons\\Button-Backpack-Up" end
+  local ok, slot = pcall(C_Container.ContainerIDToInventoryID, bag)
+  local tex = ok and slot and GetInventoryItemTexture and GetInventoryItemTexture("player", slot)
+  return tex or 134400  -- a question mark
+end
+
 local function CountInBags(row)
   local n = 0
   for _, s in ipairs(BagSlots()) do
@@ -1130,34 +1308,47 @@ local function CountInBags(row)
   return n
 end
 
--- Where the row's item is now, checked slot by slot (same item, same suffix; same link for gear),
--- and how many can go up in one post.
+-- Where the row's item is now, checked slot by slot (same item, same suffix; same link for gear), how
+-- many can go up in one post, and how many there are (in the bag shown, if one is). With one bag
+-- shown a trade good goes up a stack at a time, so what goes up is that bag's: posting more units
+-- than a stack holds, the game may take them from another bag's stacks.
 local function Locate(row)
   if row.commodity then
+    local bag = ShownBag()
     local first, n = nil, 0
     for _, s in ipairs(BagSlots()) do
-      if Same(row, s) then
+      if Same(row, s) and (bag == nil or s.bag == bag) then
         first = first or s
         n = n + s.count
       end
     end
-    if not first then return nil, 0 end
+    if not first then return nil, 0, 0 end
+    local total = n
+    if bag ~= nil then n = first.count end
     local ok, avail = pcall(AH.GetAvailablePostCount, first.loc)
     if ok and tonumber(avail) then n = math.min(n, avail) end
     row.bag, row.slot = first.bag, first.slot
-    return first.loc, n
+    return first.loc, n, total
   end
   local c = C_Container.GetContainerItemInfo(row.bag, row.slot)
   if c and c.itemID == row.itemID and c.hyperlink == row.link and not c.isBound then
-    return ItemLocation:CreateFromBagAndSlot(row.bag, row.slot), c.stackCount or 1
+    return ItemLocation:CreateFromBagAndSlot(row.bag, row.slot), c.stackCount or 1, c.stackCount or 1
   end
   for _, s in ipairs(BagSlots()) do  -- moved: find the very same item elsewhere
     if Same(row, s) then
       row.bag, row.slot = s.bag, s.slot
-      return s.loc, s.count
+      return s.loc, s.count, s.count
     end
   end
-  return nil, 0
+  return nil, 0, 0
+end
+
+-- How many the next post of a line puts up: a trade good's units (a stack at a time in the bag
+-- shown), else one.
+local function PostQty(row)
+  if not row.commodity then return 1 end
+  local loc, n = Locate(row)
+  return loc and n or Units(row)
 end
 
 -- The price to post at and why, or nil and why not. With a sell plan: the plan's price, or just under
@@ -1335,10 +1526,13 @@ local function ScanBags()
     local suffix = SuffixOf(s.link)
     local key = Key(s.itemID, suffix)
     if status == COMMODITY and byKey[key] then
-      byKey[key].count = byKey[key].count + s.count  -- one line per commodity: every stack goes up in one post
+      local row = byKey[key]  -- one line per commodity: every stack goes up in one post
+      row.count = row.count + s.count
+      row.inBag[s.bag] = (row.inBag[s.bag] or 0) + s.count
     else
       local row = { key = key, itemID = s.itemID, suffix = suffix, link = s.link, icon = s.icon, count = s.count,
-                    bag = s.bag, slot = s.slot, commodity = status == COMMODITY, state = "searching" }
+                    bag = s.bag, slot = s.slot, commodity = status == COMMODITY, state = "searching",
+                    inBag = { [s.bag] = s.count } }
       if status ~= COMMODITY and status ~= ((Enum and Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Item) or 1) then
         row.state, row.reason = "ready", "item details still loading (click Scan bags again)"
       end
@@ -1347,6 +1541,13 @@ local function ScanBags()
       if row.commodity then byKey[key] = row end
     end
   end
+  wipe(sell.bagList)  -- the bags with something to sell, for the bag buttons
+  local bags = {}
+  for _, row in ipairs(sell.rows) do
+    for bag in pairs(row.inBag) do bags[bag] = true end
+  end
+  for bag in pairs(bags) do sell.bagList[#sell.bagList + 1] = bag end
+  table.sort(sell.bagList)
   SortSell()  -- ticked first, so Post walks straight down the list; sorted again once the prices are in
   local searching = {}
   for _, row in ipairs(sell.rows) do
@@ -1378,30 +1579,28 @@ local function Revalidate()
   local slots = BagSlots()
   for _, row in ipairs(sell.rows) do
     if row.state ~= "posted" and row.state ~= "gone" then
-      local n = 0
-      for _, s in ipairs(slots) do
-        if Same(row, s) then n = n + s.count end
-      end
+      local byBag, n = CountByBag(row, slots)
       if n == 0 then
         row.state = "gone"
       elseif row.commodity then
-        row.count = n
+        row.count, row.inBag = n, byBag
       end
     end
   end
 end
 
--- The next ticked line to post: first the ones Itemdex priced, then the ones it held back, for you
--- to post anyway or skip (the second result says it's one of those).
+-- The next ticked line to post, of those the list shows (all bags, or the one picked): first the ones
+-- Itemdex priced, then the ones it held back, for you to post anyway or skip (the second result says
+-- it's one of those).
 local function NextRow()
   local searching = false
   for _, row in ipairs(sell.rows) do
-    if row.checked and row.state == "ready" and row.price then return row, false end
-    if row.checked and row.state == "searching" then searching = true end
+    if row.checked and row.price and Postable(row) then return row, false end
+    if row.checked and row.state == "searching" and InView(row) then searching = true end
   end
   if searching then return nil end  -- held-back lines come last, once every price is in
   for _, row in ipairs(sell.rows) do
-    if row.checked and row.state == "ready" then return row, true end
+    if row.checked and Postable(row) then return row, true end
   end
   return nil
 end
@@ -1410,7 +1609,7 @@ end
 -- next ticked one (NextRow). The second result says Itemdex holds it back: Post anyway.
 local function Chosen()
   local row = sell.chosen
-  if row and row.state == "ready" then return row, not row.price end
+  if row and Postable(row) then return row, not row.price end
   sell.chosen = nil
   return NextRow()
 end
@@ -1468,12 +1667,22 @@ end
 
 local function Posted(p, note)
   local row = p.row
-  if not row.commodity and row.count > 1 then
+  if row.commodity and p.bag ~= nil then  -- a stack from the bag shown: the line stays for the rest
+    -- from the counts before the post: the bags may have told of it already (Revalidate)
+    row.inBag[p.bag] = math.max(0, p.inBag - p.qty)
+    row.done = row.done or {}
+    row.done[p.bag] = (row.done[p.bag] or 0) + p.qty
+    row.count = math.max(0, p.before - p.qty)
+    if row.count <= 0 then
+      row.state, row.count = "posted", 0
+      for _, n in pairs(row.done) do row.count = row.count + n end  -- shown as all it put up
+    end
+  elseif not row.commodity and row.count > 1 then
     row.count = row.count - 1  -- a stack of non-commodity items goes up one at a time
   else
     row.state = "posted"
   end
-  if sell.chosen == row and row.state ~= "ready" then sell.chosen = nil end
+  if sell.chosen == row and not Postable(row) then sell.chosen = nil end
   visit.posted = visit.posted + p.qty
   Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty)
   RecordPost(p)
@@ -1567,15 +1776,24 @@ local function PostClick()  -- runs from your click: at most one post call per c
     Say("Itemdex has no price to suggest for " .. RowName(row) .. ". Post it from the auction house's own Sell tab, or Skip it.")
     return Refresh()
   end
-  local loc, n = Locate(row)
+  local loc, n, total = Locate(row)
+  local bag = ShownBag()
   if not loc then
-    row.state = "gone"
-    Say(RowName(row) .. " isn't in your bags any more, so it was skipped. Click Post for the next one.")
+    local byBag, all = CountByBag(row)
+    if row.commodity and all > 0 then  -- not in the bag shown any more, but still in another
+      row.count, row.inBag = all, byBag
+      Say(RowName(row) .. " isn't in " .. BagName(bag) .. " any more. Click Post for the next one.")
+    else
+      row.state = "gone"
+      Say(RowName(row) .. " isn't in your bags any more, so it was skipped. Click Post for the next one.")
+    end
     return Refresh()
   end
-  if row.commodity and n ~= row.count then
-    row.count = n
-    Say(("You have %d x %s now. Check the line above, then click Post again."):format(n, RowName(row)))
+  if row.commodity and total ~= Units(row) then
+    local byBag, all = CountByBag(row)
+    row.count, row.inBag = all, byBag
+    Say(("You have %d x %s%s now. Check the line above, then click Post again."):format(Units(row), RowName(row),
+      bag ~= nil and (" in " .. BagName(bag)) or ""))
     return Refresh()
   end
   if row.decidedAt and GetTime() - row.decidedAt > STALE then
@@ -1593,7 +1811,7 @@ local function PostClick()  -- runs from your click: at most one post call per c
   end
   p = { row = row, name = RowName(row), commodity = row.commodity, qty = qty, price = anyway and row.alt or row.price,
         anyway = anyway, duration = settings.duration, at = GetTime(), before = CountInBags(row),
-        deposit = Deposit(row, qty) }  -- while the item is still in the bag
+        deposit = Deposit(row, qty), bag = row.commodity and bag or nil, inBag = total }  -- while the item is still in the bag
   sell.pending = p
   local needsConfirmation
   if row.commodity then
@@ -1673,15 +1891,21 @@ end
 
 -- Each line: its mark, then three prices: what it goes up at today (grey: only if you post it
 -- anyway), the cheapest someone else asks now, and its average. Why lives in the line's tooltip.
+-- With one bag shown, only its lines, and a trade good's units in it.
 local function SellLines()
   local out, nextRow = {}, Chosen()
   local none = GREY .. "–|r"
+  local bag = ShownBag()
   for _, row in ipairs(sell.rows) do
+   if InView(row) then
+    local units = Units(row)
+    local doneHere = bag ~= nil and row.commodity and units == 0 and row.done and row.done[bag]  -- its stacks there went up
     local detail, mark, cols
     if row.state == "searching" then
       detail, mark = GREY .. "checking the auction house...|r", MARK_WAIT
-    elseif row.state == "posted" then
+    elseif row.state == "posted" or doneHere then
       detail, mark = GREEN .. "posted|r", MARK_YES
+      if doneHere then units = doneHere end
     elseif row.state == "gone" then
       detail = GREY .. "no longer in your bags|r"
     elseif row.state == "skipped" then
@@ -1695,12 +1919,61 @@ local function SellLines()
       cols = { list, lowest, LineAverage(row) or none }
       mark = row.price and MARK_YES or MARK_NO
     end
-    out[#out + 1] = { icon = row.icon, name = Count(row.count) .. RowName(row), detail = detail, mark = mark,
+    out[#out + 1] = { icon = row.icon, name = Count(units) .. RowName(row), detail = detail, mark = mark,
                       cols = cols, link = row.link, itemID = row.itemID, isNext = row == nextRow, row = row,
-                      dim = not row.checked or (row.state ~= "ready" and row.state ~= "searching"),
-                      check = row.state ~= "posted" and row.state ~= "gone" }
+                      dim = not row.checked or doneHere or (row.state ~= "ready" and row.state ~= "searching"),
+                      check = row.state ~= "posted" and row.state ~= "gone" and not doneHere }
+   end
   end
   return out
+end
+
+-- The box over the list's boxes ticks (or unticks) every line shown: every bag's, or the one shown.
+-- Itemdex remembers each, as if you'd ticked it yourself.
+local function TickAll(on)
+  local n = 0
+  for _, line in ipairs(SellLines()) do
+    if line.check then
+      line.row.checked = on and true or false
+      settings.sell[line.row.key] = line.row.checked
+      n = n + 1
+    end
+  end
+  ui.follow = true
+  Say(on and ("Ticked all %d. Post puts them up one per click, from the top (or one per press of your Itemdex key)."):format(n)
+    or ("Unticked all %d."):format(n), true)
+  Refresh()
+end
+
+-- A bag button: show (and post) only that bag's lines; again, or All, for every bag.
+local function ShowBag(bag)
+  if sell.state then return end
+  settings.bag = (bag ~= nil and ShownBag() ~= bag) and bag or nil
+  sell.chosen = nil
+  ui.page, ui.follow = 1, true
+  local shown = ShownBag()
+  Say(shown ~= nil and ("Showing only %s: Post puts up only what's ticked in it."):format(BagName(shown))
+    or "Showing every bag.", true)
+  Refresh()
+end
+
+local function BagTooltip(owner)
+  local bag = owner.bag
+  if bag == nil then return end
+  local lines, ticked = 0, 0
+  for _, row in ipairs(sell.rows) do
+    local here = row.commodity and (row.inBag[bag] or 0) > 0 or (not row.commodity and row.bag == bag)
+    if here and row.state ~= "posted" and row.state ~= "gone" then
+      lines = lines + 1
+      if row.checked then ticked = ticked + 1 end
+    end
+  end
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:SetText(BagName(bag), 1, 1, 1)
+  GameTooltip:AddLine(("%d to sell in it, %d ticked."):format(lines, ticked), 1, 0.82, 0, true)
+  GameTooltip:AddLine(ShownBag() == bag and "Click to show every bag again."
+    or "Click to show only this bag. Post then puts up only what's ticked in it.", 1, 0.82, 0, true)
+  GameTooltip:Show()
 end
 
 -- Under the item's own tooltip on the Sell tab: what Itemdex compared the line with.
@@ -1822,7 +2095,7 @@ local function SellPreview(d)
   end
   local row, anyway = Chosen()
   if row and anyway then  -- Itemdex held it back: yours to post anyway, or skip
-    local qty = row.commodity and row.count or 1
+    local qty = PostQty(row)
     if not row.alt then
       return ("Itemdex won't post %d x %s and has no price to suggest."):format(qty, RowName(row))
         .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?")
@@ -1835,7 +2108,7 @@ local function SellPreview(d)
       .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r", "Post anyway", true
   end
   if row then
-    local qty = row.commodity and row.count or 1
+    local qty = PostQty(row)
     local deposit = Deposit(row, qty)
     return ("Next: post %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.price), DurationLabel(settings.duration))
       .. "\n" .. GREY .. row.reason .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r",
@@ -1853,20 +2126,26 @@ end
 local function Summary(d)
   if not d then return "" end
   if ui.tab == "buy" then
+    local picked = Picked(d)
+    if picked == NOTHING then
+      return "Nothing to buy: pick a list with the button above.\n" .. GREY .. ("Bought %d this visit"):format(visit.bought) .. "|r"
+    end
     local budget = Budget()
     local line = budget > 0
-      and ("Budget %s · spent %s · left %s"):format(Money(budget), Money(Spent()), Money(Left()))
+      and ("Budget %s%s · spent %s · left %s"):format(Money(budget), picked.daily and " a day" or "", Money(Spent()), Money(Left()))
       or ("No budget cap · spent %s on this list"):format(Money(Spent()))
     local second = ("Bought %d this visit"):format(visit.bought)
+      .. ((#Lists(d) < 2 and type(d.basket) == "string") and (" · list: " .. d.basket) or "")
     if buy.done < buy.total then second = second .. (" · scanning %d/%d..."):format(buy.done, buy.total) end
     return line .. "\n" .. GREY .. second .. "|r"
   end
-  local waiting = 0
+  local waiting, ticked = 0, 0
   for _, r in ipairs(sell.rows) do
     if r.state == "searching" then waiting = waiting + 1 end
+    if r.checked and InView(r) and (r.state == "searching" or Postable(r)) then ticked = ticked + 1 end
   end
-  local line = ("Posted %d this visit"):format(visit.posted)
-  if waiting > 0 then line = line .. (" · checking prices, %d to go..."):format(waiting) end
+  local line = ("%d ticked · posted %d this visit"):format(ticked, visit.posted)
+  if waiting > 0 then line = ("%d ticked · posted %d · checking prices, %d to go..."):format(ticked, visit.posted, waiting) end
   return line  -- one line: the list's legend and column names sit under it (hover the legend for the rules)
 end
 
@@ -1874,25 +2153,33 @@ Refresh = function()
   if not frame or not frame:IsShown() then return end
   local d, why = Data()
   local busy = (buy.state or sell.state) and true or false
-  w.info:SetText(d and (GREY .. "Prices for|r " .. tostring(d.house or "?") .. GREY .. " · made " .. Age(d) .. "|r")
-    or (RED .. why .. "|r"))
+  local newer = Newer(d)
+  local selling = ui.tab == "sell"
+  w.info:SetText(d and (GREY .. "Prices for|r " .. tostring(d.house or "?") .. GREY .. " · made " .. Age(d) .. "|r"
+    .. (newer and (GREEN .. " · newer ones are in|r") or "")) or (RED .. why .. "|r"))
   for name, b in pairs(w.tabs) do
     if name == ui.tab then b:LockHighlight() else b:UnlockHighlight() end
   end
-  w.duration:SetShown(ui.tab == "sell")
+  w.duration:SetShown(selling)
   w.duration:SetText(DurationLabel(settings.duration))
   w.duration:SetEnabled(not sell.state)
-  w.scan:SetText(ui.tab == "buy" and "Scan list" or "Scan bags")
+  local lists = Lists(d)
+  w.list:SetShown(not selling and #lists > 1)  -- a file from Itemdex Sync: every list, to pick from
+  w.list:SetText(d and #lists > 1 and Picked(d).name or "")
+  w.list:SetEnabled(not busy)
+  if selling or busy or #lists < 2 then w.menu:Hide() end
+  w.scan:SetText(selling and "Scan bags" or "Scan list")
   w.scan:SetEnabled(ahOpen and d ~= nil and not busy)
   w.summary:SetText(Summary(d))
 
-  local lines = ui.tab == "buy" and BuyLines() or SellLines()
-  local pages = math.max(1, math.ceil(#lines / ROWS))
+  local lines = selling and SellLines() or BuyLines()
+  local rows = ui.rows
+  local pages = math.max(1, math.ceil(#lines / rows))
   if ui.follow then  -- after a scan, buy, post or skip: show the page with the next one
     ui.follow = false
     for i, line in ipairs(lines) do
       if line.isNext then
-        ui.page = math.ceil(i / ROWS)
+        ui.page = math.ceil(i / rows)
         break
       end
     end
@@ -1901,12 +2188,38 @@ Refresh = function()
   w.pageText:SetText(ui.page .. " / " .. pages)
   w.prev:SetEnabled(ui.page > 1)
   w.nextPage:SetEnabled(ui.page < pages)
-  w.header:SetShown(ui.tab == "sell")
-  w.sort:SetShown(ui.tab == "sell")
+  w.header:SetShown(selling)
+  w.sort:SetShown(selling)
   w.sort:SetText(SORTS[settings.sort] or SORTS.ready)
   w.sort:SetEnabled(not sell.state)
-  for r = 1, ROWS do
-    local row, line = w.rows[r], lines[(ui.page - 1) * ROWS + r]
+  -- the bag buttons: every bag with something to sell, the one shown lit
+  local shown, bagsShown = ShownBag(), selling and #sell.bagList > 1
+  w.allBags:SetShown(bagsShown)
+  w.allBags:SetEnabled(not sell.state)
+  if shown == nil then w.allBags:LockHighlight() else w.allBags:UnlockHighlight() end
+  for i, b in ipairs(w.bags) do
+    local bag = bagsShown and sell.bagList[i] or nil
+    b.bag = bag
+    b:SetShown(bag ~= nil)
+    if bag ~= nil then
+      b.icon:SetTexture(BagIcon(bag))
+      b.icon:SetDesaturated(shown ~= nil and shown ~= bag)
+      if shown == bag then b:LockHighlight() else b:UnlockHighlight() end
+      b:SetEnabled(not sell.state)
+    end
+  end
+  -- the box over the list's boxes: ticked when every line shown is
+  local tickable, ticked = 0, 0
+  for _, line in ipairs(selling and lines or {}) do
+    if line.check then
+      tickable = tickable + 1
+      if line.row.checked then ticked = ticked + 1 end
+    end
+  end
+  w.all:SetChecked(tickable > 0 and ticked == tickable)
+  w.all:SetEnabled(tickable > 0 and not busy)
+  for r = 1, rows do
+    local row, line = w.rows[r], lines[(ui.page - 1) * rows + r]
     if line then
       row.icon:SetTexture(line.icon or 134400)
       row.icon:SetDesaturated(line.dim and true or false)
@@ -1954,12 +2267,14 @@ Refresh = function()
     skippable = sell.state == "confirm" or (not sell.state and Chosen() ~= nil)
   end
   w.skip:SetEnabled(skippable and ahOpen)
-  w.save:SetShown(visit.bought > 0 or visit.posted > 0)
+  w.save:SetShown(newer or visit.bought > 0 or visit.posted > 0)
+  w.save:SetText(newer and "Refresh" or "Save")
+  w.save:SetEnabled(not busy)
   w.message:SetText(ui.message)
 end
 
-local function Button(parent, text, width, height)
-  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+local function Button(parent, text, width, height, name)
+  local b = CreateFrame("Button", name, parent, "UIPanelButtonTemplate")
   b:SetSize(width, height or 22)
   b:SetText(text)
   return b
@@ -1989,18 +2304,162 @@ local Help
 
 local function ShowTab(tab)
   ui.tab, ui.page, ui.follow = tab, 1, true
+  w.menu:Hide()
   if tab == "sell" and ahOpen and not sell.scanned and not sell.state and Data() then ScanBags() end
   Refresh()
 end
 
+-- The big button, and Skip: what they do on the tab shown. A key bound to them does the same (ItemdexNext).
+local function Act()
+  if ui.tab == "buy" then BuyClick() else PostClick() end
+end
+
+local function Skip()
+  if ui.tab == "buy" then SkipBuy() else SkipSell() end
+end
+
+-- The List button's menu (Buy tab): which list Buy buys from. Itemdex Sync makes the ready-made ones
+-- anew every hour, and puts them all in the file.
+local function PickList(key)
+  local d = Data()
+  w.menu:Hide()
+  if not d or buy.state then return end
+  settings.basket, settings.basketFrom = key, type(d.pick) == "string" and d.pick or "none"
+  buy.token = NewToken(buy.token)  -- the last list's searches no longer count
+  wipe(buy.offers)
+  wipe(buy.notes)
+  buy.total, buy.done, buy.scanned = 0, 0, false
+  ui.page, ui.follow = 1, true
+  local picked = Picked(d)
+  if picked == NOTHING then
+    Say("Buying nothing. The Sell tab still works.", true)
+  elseif ahOpen then
+    Say("Buying from " .. picked.name .. ".", true)
+    return ScanList()
+  else
+    Say("Buying from " .. picked.name .. " at the auction house.", true)
+  end
+  Refresh()
+end
+
+local function ListMenu()
+  local d = Data()
+  local lists = Lists(d)
+  local picked = d and Picked(d)
+  for i, l in ipairs(lists) do
+    local b = w.menuItems[i]
+    if not b then
+      b = Button(w.menu, "", 236, 22)
+      b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 24)
+      b:SetScript("OnClick", Safely(function(self) PickList(self.key) end))
+      b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.name, 1, 1, 1)
+        if self.about then GameTooltip:AddLine(self.about, 1, 0.82, 0, true) end
+        GameTooltip:Show()
+      end)
+      b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+      w.menuItems[i] = b
+    end
+    local n = #l.shopping
+    b.key, b.name, b.about = l.key, l.name, type(l.text) == "string" and l.text or nil
+    b:SetText(l == NOTHING and "Nothing: only sell" or ("%s: %d to buy"):format(l.name, n))
+    if l == picked then b:LockHighlight() else b:UnlockHighlight() end
+    b:Show()
+  end
+  for i = #lists + 1, #w.menuItems do w.menuItems[i]:Hide() end
+  w.menu:SetHeight(12 + #lists * 24)
+  w.menu:Show()
+end
+
+local function ListTooltip(owner)
+  local d = Data()
+  if not d then return end
+  local picked = Picked(d)
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:SetText("Buying from: " .. picked.name, 1, 1, 1)
+  if type(picked.text) == "string" then GameTooltip:AddLine(picked.text, 1, 0.82, 0, true) end
+  GameTooltip:AddLine("Click to pick another list. Itemdex Sync makes the ready-made ones anew every hour "
+    .. "(its window picks one too).", 1, 0.82, 0, true)
+  GameTooltip:Show()
+end
+
+local function MakeRow(r)
+  local row = CreateFrame("Button", nil, frame)
+  row:SetHeight(ROW_H - 2)
+  row:SetPoint("TOPLEFT", 14, ROW_TOP - (r - 1) * ROW_H)
+  row:SetPoint("TOPRIGHT", -14, ROW_TOP - (r - 1) * ROW_H)
+  row.bg = row:CreateTexture(nil, "BACKGROUND")
+  row.bg:SetAllPoints()
+  row.bg:SetColorTexture(1, 0.82, 0, 0.14)  -- the next one up
+  row.check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+  row.check:SetSize(22, 22)
+  row.check:SetPoint("LEFT", -2, 0)
+  row.check:SetScript("OnClick", Safely(function(self) ToggleSell(row.data, self:GetChecked()) end))
+  Tooltip(row.check, "Ticked: Post sells it. Itemdex remembers your choice for this item.")
+  row.icon = row:CreateTexture(nil, "ARTWORK")
+  row.icon:SetSize(22, 22)
+  row.icon:SetPoint("LEFT", 24, 0)
+  row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  row.name:SetPoint("TOPLEFT", 52, -2)
+  row.name:SetPoint("RIGHT", -2, 0)
+  row.name:SetJustifyH("LEFT")
+  row.name:SetWordWrap(false)
+  row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  row.detail:SetPoint("BOTTOMLEFT", 52, 2)
+  row.detail:SetPoint("RIGHT", -2, 0)
+  row.detail:SetJustifyH("LEFT")
+  row.detail:SetWordWrap(false)
+  row.mark = row:CreateTexture(nil, "ARTWORK")  -- check mark: posts; X: held back
+  row.mark:SetSize(12, 12)
+  row.mark:SetPoint("BOTTOMLEFT", 52, 2)
+  row.cols = {}
+  for c = 1, 3 do  -- List today, Lowest now, Average: right-aligned under the header's names
+    local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    col:SetSize(96, 12)
+    col:SetPoint("BOTTOMRIGHT", -4 - (3 - c) * 100, 2)
+    col:SetJustifyH("RIGHT")
+    col:SetWordWrap(false)
+    row.cols[c] = col
+  end
+  row:SetScript("OnClick", Safely(function(self)
+    if ui.tab ~= "sell" or not self.data then return end
+    if IsModifiedClick and IsModifiedClick() and HandleModifiedItemClick and HandleModifiedItemClick(self.link) then
+      return  -- shift-click links the item in chat, as anywhere in the game
+    end
+    Choose(self.data)
+  end))
+  row:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    if self.link then GameTooltip:SetHyperlink(self.link) elseif self.itemID then GameTooltip:SetItemByID(self.itemID) end
+    if self.data and ui.tab == "sell" then pcall(CompareTooltip, self.data) end  -- a slip here mustn't lose the tooltip
+    GameTooltip:Show()
+  end)
+  row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  row:Hide()
+  return row
+end
+
+-- Lines a page: as many as the window's height holds. Drag its corner to make it taller.
+local function Layout()
+  local height = tonumber(frame:GetHeight()) or HEIGHT
+  ui.rows = Clamp(math.floor((height + ROW_TOP - BOTTOM) / ROW_H), 1, 60)
+  for r = #w.rows + 1, ui.rows do w.rows[r] = MakeRow(r) end
+  for r = ui.rows + 1, #w.rows do w.rows[r]:Hide() end
+end
+
 local function MakeWindow()
   frame = CreateFrame("Frame", "ItemdexFrame", UIParent, "BasicFrameTemplateWithInset")
-  frame:SetSize(WIDTH, HEIGHT)
+  local size = type(settings.size) == "table" and settings.size or {}
+  frame:SetSize(Clamp(tonumber(size[1]) or WIDTH, WIDTH, MAX_WIDTH), Clamp(tonumber(size[2]) or HEIGHT, MIN_HEIGHT, MAX_HEIGHT))
   frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -100)
   frame:SetFrameStrata("HIGH")
   frame:SetClampedToScreen(true)
   frame:SetMovable(true)
+  frame:SetResizable(true)
+  if frame.SetResizeBounds then frame:SetResizeBounds(WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT) end
   frame:EnableMouse(true)
+  frame:EnableMouseWheel(true)
   frame:RegisterForDrag("LeftButton")
   if frame.SetDontSavePosition then frame:SetDontSavePosition(true) end
   frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
@@ -2010,7 +2469,12 @@ local function MakeWindow()
     settings.pos = { point, relPoint, x, y }  -- remembered for next time
   end)
   frame:SetScript("OnShow", function() Refresh() end)
+  frame:SetScript("OnHide", function() if w.menu then w.menu:Hide() end end)
   frame:SetScript("OnUpdate", QuoteTick)
+  frame:SetScript("OnMouseWheel", function(_, delta)  -- the mouse wheel turns the list's pages
+    ui.page = ui.page - (delta > 0 and 1 or -1)
+    Refresh()
+  end)
   frame:Hide()
   if UISpecialFrames then tinsert(UISpecialFrames, "ItemdexFrame") end  -- Escape closes it
 
@@ -2041,6 +2505,29 @@ local function MakeWindow()
   end))
   Tooltip(w.duration, "How long your auctions last. Click to change. Longer costs a bigger deposit.")
 
+  -- on the Buy tab, in the same place: the list Buy buys from, and its menu
+  w.list = Button(frame, "", 124)
+  w.list:SetPoint("LEFT", w.tabs.sell, "RIGHT", 12, 0)
+  w.list:SetScript("OnClick", Safely(function()
+    if w.menu:IsShown() then w.menu:Hide() else ListMenu() end
+  end))
+  w.list:SetScript("OnEnter", function(self) ListTooltip(self) end)
+  w.list:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  local arrow = w.list:CreateTexture(nil, "OVERLAY")  -- it opens a menu
+  arrow:SetSize(12, 12)
+  arrow:SetPoint("RIGHT", -5, -1)
+  arrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+  w.menu = CreateFrame("Frame", nil, frame)
+  w.menu:SetPoint("TOPLEFT", w.list, "BOTTOMLEFT", 0, -2)
+  w.menu:SetSize(248, 36)
+  w.menu:SetFrameStrata("DIALOG")
+  w.menu:EnableMouse(true)
+  local shade = w.menu:CreateTexture(nil, "BACKGROUND")
+  shade:SetAllPoints()
+  shade:SetColorTexture(0.06, 0.06, 0.06, 0.96)
+  w.menu:Hide()
+  w.menuItems = {}
+
   w.help = Button(frame, "?", 24)
   w.help:SetPoint("TOPRIGHT", -12, -46)
   w.help:SetScript("OnClick", Safely(function() Help() end))
@@ -2058,19 +2545,27 @@ local function MakeWindow()
   w.summary:SetPoint("TOPRIGHT", -14, -74)
   w.summary:SetJustifyH("LEFT")
 
-  -- the Sell list's legend and column names, over its three prices (hover the legend for more)
+  -- the Sell list's box that ticks every line, its legend and column names, over its three prices
+  -- (hover the legend for more)
   w.header = CreateFrame("Frame", nil, frame)
-  w.header:SetSize(WIDTH - 28, 14)
+  w.header:SetHeight(14)
   w.header:SetPoint("TOPLEFT", 14, ROW_TOP + 15)
+  w.header:SetPoint("TOPRIGHT", -14, ROW_TOP + 15)
+  w.all = CreateFrame("CheckButton", nil, w.header, "UICheckButtonTemplate")
+  w.all:SetSize(22, 22)
+  w.all:SetPoint("LEFT", -2, 0)
+  w.all:SetScript("OnClick", Safely(function(self) TickAll(self:GetChecked()) end))
+  Tooltip(w.all, "Ticks every line shown (every bag's, or the one bag shown), or unticks them all. Post then puts "
+    .. "the ticked ones up from the top, one per click.")
   local legend = CreateFrame("Frame", nil, w.header)
-  legend:SetSize(130, 14)
-  legend:SetPoint("LEFT", 0, 0)
+  legend:SetSize(96, 14)
+  legend:SetPoint("LEFT", 24, 0)
   legend:EnableMouse(true)
   legend:SetScript("OnEnter", function(self) LegendTooltip(self) end)
   legend:SetScript("OnLeave", function() GameTooltip:Hide() end)
   local key = legend:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   key:SetPoint("LEFT", 2, 0)
-  key:SetText("|T" .. MARK_YES .. ":12|t posts  |T" .. MARK_NO .. ":12|t held back")
+  key:SetText("|T" .. MARK_YES .. ":12|t posts  |T" .. MARK_NO .. ":12|t waits")
   for c, label in ipairs({ "List today", "Lowest now", "Average" }) do
     local name = w.header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     name:SetPoint("RIGHT", -4 - (3 - c) * 100, 0)
@@ -2079,76 +2574,45 @@ local function MakeWindow()
   end
 
   w.rows = {}
-  for r = 1, ROWS do
-    local row = CreateFrame("Button", nil, frame)
-    row:SetSize(WIDTH - 28, ROW_H - 2)
-    row:SetPoint("TOPLEFT", 14, ROW_TOP - (r - 1) * ROW_H)
-    row.bg = row:CreateTexture(nil, "BACKGROUND")
-    row.bg:SetAllPoints()
-    row.bg:SetColorTexture(1, 0.82, 0, 0.14)  -- the next one up
-    row.check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
-    row.check:SetSize(22, 22)
-    row.check:SetPoint("LEFT", -2, 0)
-    row.check:SetScript("OnClick", Safely(function(self) ToggleSell(row.data, self:GetChecked()) end))
-    Tooltip(row.check, "Ticked: Post sells it. Itemdex remembers your choice for this item.")
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(22, 22)
-    row.icon:SetPoint("LEFT", 24, 0)
-    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.name:SetPoint("TOPLEFT", 52, -2)
-    row.name:SetPoint("RIGHT", -2, 0)
-    row.name:SetJustifyH("LEFT")
-    row.name:SetWordWrap(false)
-    row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.detail:SetPoint("BOTTOMLEFT", 52, 2)
-    row.detail:SetPoint("RIGHT", -2, 0)
-    row.detail:SetJustifyH("LEFT")
-    row.detail:SetWordWrap(false)
-    row.mark = row:CreateTexture(nil, "ARTWORK")  -- check mark: posts; X: held back
-    row.mark:SetSize(12, 12)
-    row.mark:SetPoint("BOTTOMLEFT", 52, 2)
-    row.cols = {}
-    for c = 1, 3 do  -- List today, Lowest now, Average: right-aligned under the header's names
-      local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-      col:SetSize(96, 12)
-      col:SetPoint("BOTTOMRIGHT", -4 - (3 - c) * 100, 2)
-      col:SetJustifyH("RIGHT")
-      col:SetWordWrap(false)
-      row.cols[c] = col
-    end
-    row:SetScript("OnClick", Safely(function(self)
-      if ui.tab ~= "sell" or not self.data then return end
-      if IsModifiedClick and IsModifiedClick() and HandleModifiedItemClick and HandleModifiedItemClick(self.link) then
-        return  -- shift-click links the item in chat, as anywhere in the game
-      end
-      Choose(self.data)
-    end))
-    row:SetScript("OnEnter", function(self)
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      if self.link then GameTooltip:SetHyperlink(self.link) elseif self.itemID then GameTooltip:SetItemByID(self.itemID) end
-      if self.data and ui.tab == "sell" then pcall(CompareTooltip, self.data) end  -- a slip here mustn't lose the tooltip
-      GameTooltip:Show()
-    end)
-    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    w.rows[r] = row
-  end
+  Layout()
 
+  -- under the list: its pages, the bags (Sell tab), and its order
   w.prev = Button(frame, "<", 24, 20)
-  w.prev:SetPoint("TOPLEFT", 12, ROW_TOP - ROWS * ROW_H - 2)
+  w.prev:SetPoint("BOTTOMLEFT", 12, BOTTOM - 22)
   w.prev:SetScript("OnClick", function()
     ui.page = ui.page - 1
     Refresh()
   end)
   w.pageText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  w.pageText:SetPoint("LEFT", w.prev, "RIGHT", 6, 0)
+  w.pageText:SetPoint("LEFT", w.prev, "RIGHT", 2, 0)
+  w.pageText:SetWidth(44)
   w.nextPage = Button(frame, ">", 24, 20)
-  w.nextPage:SetPoint("LEFT", w.pageText, "RIGHT", 6, 0)
+  w.nextPage:SetPoint("LEFT", w.pageText, "RIGHT", 2, 0)
   w.nextPage:SetScript("OnClick", function()
     ui.page = ui.page + 1
     Refresh()
   end)
-  w.sort = Button(frame, SORTS.ready, 120, 20)
-  w.sort:SetPoint("TOPRIGHT", -12, ROW_TOP - ROWS * ROW_H - 2)
+  w.allBags = Button(frame, "All", 34, 20)
+  w.allBags:SetPoint("BOTTOMLEFT", 116, BOTTOM - 22)
+  w.allBags:SetScript("OnClick", Safely(function() ShowBag(nil) end))
+  Tooltip(w.allBags, "Shows every bag's things to sell. Click a bag beside it to show only that bag's: Post then "
+    .. "puts up only what's ticked in it.")
+  w.bags = {}
+  for i = 1, BAGS + 1 do
+    local b = CreateFrame("Button", nil, frame)
+    b:SetSize(20, 20)
+    b:SetPoint("LEFT", w.allBags, "RIGHT", 4 + (i - 1) * 22, 0)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    b:SetScript("OnClick", Safely(function(self) ShowBag(self.bag) end))
+    b:SetScript("OnEnter", function(self) BagTooltip(self) end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:Hide()
+    w.bags[i] = b
+  end
+  w.sort = Button(frame, SORTS.ready, 88, 20)
+  w.sort:SetPoint("BOTTOMRIGHT", -12, BOTTOM - 22)
   w.sort:SetScript("OnClick", Safely(function()
     settings.sort = settings.sort == "bag" and "ready" or "bag"
     if not sell.state then SortSell() end
@@ -2158,35 +2622,57 @@ local function MakeWindow()
     .. "bags hold them. Click to switch.")
 
   w.preview = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  w.preview:SetPoint("TOPLEFT", 14, ROW_TOP - ROWS * ROW_H - 26)
-  w.preview:SetPoint("TOPRIGHT", -14, ROW_TOP - ROWS * ROW_H - 26)
+  w.preview:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 14, BOTTOM - 26)
+  w.preview:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", -14, BOTTOM - 26)
   w.preview:SetHeight(56)
   w.preview:SetJustifyH("LEFT")
   w.preview:SetJustifyV("TOP")
 
-  w.action = Button(frame, "Buy", 210, 30)
+  -- named, so a macro can click it too: /click ItemdexActionButton
+  w.action = Button(frame, "Buy", 210, 30, "ItemdexActionButton")
   w.action:SetPoint("BOTTOMLEFT", 12, 36)
-  w.action:SetScript("OnClick", Safely(function()
-    if ui.tab == "buy" then BuyClick() else PostClick() end
-  end))
+  w.action:SetScript("OnClick", Safely(Act))
   w.skip = Button(frame, "Skip", 80, 30)
   w.skip:SetPoint("LEFT", w.action, "RIGHT", 6, 0)
-  w.skip:SetScript("OnClick", Safely(function()
-    if ui.tab == "buy" then SkipBuy() else SkipSell() end
-  end))
+  w.skip:SetScript("OnClick", Safely(Skip))
   Tooltip(w.skip, "Leaves out the one shown above (for this visit) and moves on to the next.")
   w.save = Button(frame, "Save", 74, 22)
   w.save:SetPoint("BOTTOMRIGHT", -12, 40)
-  w.save:SetScript("OnClick", function() ReloadUI() end)
-  Tooltip(w.save, "Reloads the interface (same as /reload) so the game saves what Itemdex bought and spent. "
-    .. "The game only saves addon data on /reload or logout.")
+  w.save:SetScript("OnClick", function()
+    local d = Data()
+    settings.reloaded = { t = time(), listed = d and d.listed or nil }  -- to say if nothing newer came
+    ReloadUI()
+  end)
+  Tooltip(w.save, "Reloads the interface, same as /reload. The game then saves what Itemdex bought, spent and posted, "
+    .. "and loads the newest prices and list Itemdex Sync has put in the folder (\"Refresh\": newer ones are in). The "
+    .. "game only does either on /reload or logout. The auction house closes: open it again.")
 
   w.message = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   w.message:SetPoint("BOTTOMLEFT", 14, 4)
-  w.message:SetPoint("BOTTOMRIGHT", -14, 4)
+  w.message:SetPoint("BOTTOMRIGHT", -22, 4)
   w.message:SetHeight(28)
   w.message:SetJustifyH("LEFT")
   w.message:SetJustifyV("TOP")
+
+  -- the corner: drag it for a bigger window, and more lines a page
+  local grip = CreateFrame("Button", nil, frame)
+  grip:SetSize(16, 16)
+  grip:SetPoint("BOTTOMRIGHT", -3, 3)
+  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  grip:SetScript("OnMouseDown", function() frame:StartSizing("BOTTOMRIGHT") end)
+  grip:SetScript("OnMouseUp", function()
+    frame:StopMovingOrSizing()
+    settings.size = { math.floor(frame:GetWidth() + 0.5), math.floor(frame:GetHeight() + 0.5) }
+    local point, _, relPoint, x, y = frame:GetPoint(1)
+    settings.pos = { point, relPoint, x, y }
+  end)
+  Tooltip(grip, "Drag for a bigger window: more lines a page. The mouse wheel turns the pages.")
+  frame:SetScript("OnSizeChanged", function()
+    Layout()
+    Refresh()
+  end)
 end
 
 -- Next to the auction house when it fits on screen, unless you've moved the window before.
@@ -2199,7 +2685,7 @@ local function PlaceWindow()
   end
   local ah = AuctionHouseFrame
   local right = ah and ah:IsShown() and ah:GetRight()
-  if right and UIParent:GetRight() and right + 8 + WIDTH <= UIParent:GetRight() then
+  if right and UIParent:GetRight() and right + 8 + (tonumber(frame:GetWidth()) or WIDTH) <= UIParent:GetRight() then
     frame:SetPoint("TOPLEFT", ah, "TOPRIGHT", 8, 0)
   else
     frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -100)
@@ -2241,6 +2727,8 @@ handlers.ADDON_LOADED = function(name)
   end
   if settings.duration ~= 1 and settings.duration ~= 2 and settings.duration ~= 3 then settings.duration = DEFAULTS.duration end
   if not SORTS[settings.sort] then settings.sort = DEFAULTS.sort end
+  if type(settings.bag) ~= "number" or settings.bag < 0 or settings.bag > BAGS then settings.bag = nil end
+  if type(settings.basket) ~= "string" then settings.basket, settings.basketFrom = nil, nil end
   for _, t in ipairs({ "spent", "got", "sell", "log", "auctions" }) do  -- auctions: the website reads it (2.7)
     if type(settings[t]) ~= "table" then settings[t] = {} end
   end
@@ -2305,6 +2793,7 @@ handlers.AUCTION_HOUSE_CLOSED = function()
   wipe(buy.notes)
   buy.total, buy.done, buy.scanned = 0, 0, false
   wipe(sell.rows)  -- bag contents change while you're away: scan again next time
+  wipe(sell.bagList)
   sell.scanned, sell.chosen = false, nil
   frame:Hide()
   if visit.bought > 0 or visit.posted > 0 then
@@ -2477,7 +2966,24 @@ end
 -- Your auctions: the mailbox says what sold and what came back (ReadMail).
 handlers.MAIL_INBOX_UPDATE = function() ReadMail() end
 
-handlers.PLAYER_ENTERING_WORLD = function() SaveBags() end
+-- After the Refresh button: what it brought, or that nothing newer was there.
+local function Reloaded()
+  local r, d = settings.reloaded, Data()
+  settings.reloaded = nil
+  if type(r) ~= "table" or not (d and d.sync) or time() - (tonumber(r.t) or 0) > 300 then return end
+  if (tonumber(d.listed) or 0) > (tonumber(r.listed) or 0) then
+    local wanted = ListCounts(d)
+    Print("Newer prices are in" .. (wanted > 0 and (", and %d thing%s to buy"):format(wanted, wanted == 1 and "" or "s") or "")
+      .. ". Open the auction house.")
+  elseif Newer(d) then
+    Print("No newer prices were there. Is Itemdex Sync running on this PC? Its window says when it last got some.")
+  end
+end
+
+handlers.PLAYER_ENTERING_WORLD = function()
+  SaveBags()
+  Reloaded()
+end
 handlers.PLAYER_LOGOUT = function() SaveBags() end  -- also on /reload: the last word before the file is written
 
 handlers.BAG_UPDATE_DELAYED = function()
@@ -2524,8 +3030,40 @@ Help = function()
     .. "[ready] (the button under the list)"):format(settings.sort))
   Print("  On the Sell tab: |T" .. MARK_YES .. ":0|t Itemdex posts it at List today; |T" .. MARK_NO
     .. ":0|t it holds it back (hover the line to see why). Click any line, then Post, to post it now: an X line goes "
-    .. "up at its grey List today price.")
+    .. "up at its grey List today price. The box over the list ticks every line; the bag buttons under it show one bag.")
+  Print("  A key for Buy/Post: Options, Keybindings, AddOns, Itemdex. Each press buys or posts one, like a click: the "
+    .. "game allows no more. Drag the window's corner for more lines a page.")
   Print("  /itemdex reset - forget what you bought from the current list (its spending and counts)")
+end
+
+-- Key bindings (Bindings.xml; in the game: Options, Keybindings, AddOns, Itemdex). A key press counts as
+-- a click: one press does what one click on the button does, at most one buy or post, and only with
+-- the auction house and this window open.
+BINDING_HEADER_ITEMDEX = "Itemdex"
+BINDING_NAME_ITEMDEX_NEXT = "Buy or post the next one (the big button)"
+BINDING_NAME_ITEMDEX_SKIP = "Skip the next one"
+BINDING_NAME_ITEMDEX_TOGGLE = "Open or close the Itemdex window"
+
+local warned = -math.huge
+local function KeyReady()
+  if frame and frame:IsShown() and ahOpen then return true end
+  if GetTime() - warned > 10 then  -- pressed away from the auction house: say so, but not on every press
+    warned = GetTime()
+    Print("Open the auction house first: the Itemdex key buys or posts there.")
+  end
+  return false
+end
+
+function ItemdexNext()
+  if KeyReady() then Safely(Act)() end
+end
+
+function ItemdexSkip()
+  if KeyReady() then Safely(Skip)() end
+end
+
+function ItemdexToggle()
+  if frame then Safely(Toggle)() end
 end
 
 SLASH_ITEMDEX1 = "/itemdex"
@@ -2573,7 +3111,7 @@ SlashCmdList.ITEMDEX = function(msg)
   elseif cmd == "reset" then
     local id = ListID()
     if id then
-      settings.spent[id] = nil
+      settings.spent[SpentID()] = nil
       for k in pairs(settings.got) do
         if tostring(k):match("@(%d+)$") == tostring(id) then settings.got[k] = nil end
       end

@@ -126,6 +126,7 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 ### 11. Raid-night and patch speculation
 - **How:** stock consumables before weekly demand peaks or announced changes.
 - **Needs:** 3+ weeks of hourly prices to see the weekly cycle. Watch new Forever items (Heavy Thorium Bar, Elixir of the Owl, Waylaid Crates) for swings.
+- **Flasks, first look (2026-12-21):** they do cost more at raid time, 2 to 7% over the day's median from 8 pm to midnight Eastern, but the 5% cut eats most of that. Buying the cheapest 15% in the afternoon and selling at the cheapest that evening would have made, on average over nine flasks on Alliance: −16% on Thursday, +15% on Friday, −5% on Saturday, +7% on Sunday. Horde swung the same way. In all, about nothing. Experiment E4 tests it on paper.
 
 ### 12–13. Skip for now
 - **Vendor arbitrage:** the 200 best Alliance cases total 49 silver. Use the vendor price only as a safety net.
@@ -138,7 +139,7 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 ### When to buy: the rule (added 2026-12-18)
 The Addon page's shopping list applies this to every item listed under its usual price after the cut. It replaces "3σ and 25% under", which said nothing about fees or demand.
 
-1. **It sells.** Of the auctions like it that ended while fairly priced (0.9–1.1× the regular price) over two weeks, at least **20%** were bought; a stack counts for the share of its units bought (since 2026-12-20: before, only stacks bought whole counted). Thin items lean on similar ones: gear with a random suffix (only greens have one) on the same suffix stats, slot, armor or weapon type and 10-level bracket; other gear, which is just the item, on the same slot, type, quality and bracket (blue leather chests at 40–49); then everything on its category. Each level is pulled toward the one above it, so five auctions can't make or break an item. At 20% per listing, three tries sell half the time; under it, most of what you buy ends at a vendor after eating deposits.
+1. **It sells.** Of the auctions like it that ended while fairly priced (0.9–1.1× the regular price) over two weeks, at least **20%** were bought; a stack counts for the share of its units bought (since 2026-12-21: before, only stacks bought whole counted). Thin items lean on similar ones: gear with a random suffix (nearly always greens) on the same suffix stats, slot, armor or weapon type and 10-level bracket; other gear, which is just the item, on the same slot, type, quality and bracket (blue leather chests at 40–49); then everything on its category. Each level is pulled toward the one above it, so five auctions can't make or break an item. At 20% per listing, three tries sell half the time; under it, most of what you buy ends at a vendor after eating deposits.
 2. **It pays.** Expected net per unit = resale × (1 − cut) × P(sold within 3 listings) − deposit × (expected unsold listings) + vendor × P(never sold). Buy only where that beats the price by **30%**, and only lots worth **25 silver** or more (the page lets you change both; until 2026-12-19 they were 15% and 10s). From the live Alliance list that day: lots returning 15% to 30% tied up half the gold for under a quarter of the profit, and a resale price 10% lower than expected eats most of a 15% margin; lots under 25s were 44% of the clicks for 15% of the profit. The resale price is the usual (median) sale price (5+ sales a week) or a backed regular price, but never above the cheapest listing left once the lot is bought, and for gear with under 5 sales never over **1.5×** the median of similar gear (3+ priced, else the price is *unproven*). Buying out a whole market of 3+ auctions resells at most at its dearest ask: that's strategy 6, a reset, and needs a human call.
 3. **Best first.** Lots go by expected profit ÷ (their share of the budget + their share of the bag space). With only gold short, that's the best return on cost; with only bags short, the most profit per slot. A lot is at most **a quarter** of a week's sales, gear one at a time, and it's bought whole or not at all.
 
@@ -148,7 +149,7 @@ The Addon page's shopping list applies this to every item listed under its usual
 
 **Deposits are big here.** Classic's rates are 5%, 20% and 60% of the vendor price for 2, 8 and 24 hours at a faction house, and 75%, 150% and 300% at Blackwater; the addon shows Forever's real one before every post. On gear selling near vendor price, a failed 24-hour listing costs over half the vendor price. Fairly priced auctions that sold did so in 2–3 hours on average (one day of data), so **8-hour auctions for gear** may keep most of the sales for a third of the risk. Test it: post half a batch at 8 hours and half at 24.
 
-**What the first day says about suffixes.** On Alliance every suffix sells about the same share of its fairly priced auctions, 34% to 43%, from *of the Bandit* to *of Spirit*. The market already prices the unpopular ones lower, so demand shows in price and volume more than in whether a fair listing sells: *of the Bandit* sold about 2,050 a day, *of Concentration* about 50. That's why the rule prices each item by its own sales and leans on suffix-and-slot groups only for the sell chance. A suffix that "doesn't sell" fails test 1 for the slots where it doesn't; the [Demand](#/lab?tab=demand) tab shows where.
+**What the first day says about suffixes.** On Alliance every suffix sells about the same share of its fairly priced auctions, 34% to 43%, from *of the Bandit* to *of Spirit*. The market already prices the unpopular ones lower, so demand shows in price and volume more than in whether a fair listing sells: *of the Bandit* sold about 2,050 a day, *of Concentration* about 50. That's why the rule prices each item by its own sales and leans on suffix-and-slot groups only for the sell chance. A suffix that "doesn't sell" fails test 1 for the slots where it doesn't; the [Greens by suffix](#/sellers?view=suffix) tab shows where.
 
 ## 3. The experiment program
 
@@ -176,6 +177,14 @@ Run all three on **one bank character that holds only experiment gold.** Start i
 - **Buy:** at the Alliance floor, if **Blackwater's cheapest × 0.85 ≥ 1.25 × cost**. At most 40 units, or a quarter of Blackwater's sales that day, whichever is less.
 - **Sell:** Blackwater's cheapest − 1c, 24 hours. Carry it on the same trip as E2.
 - **Stop-loss:** two expiries, then sell at the Alliance floor. End at −15g.
+
+### E4. Raid-night flasks (on paper, to 28 December)
+- **Hypothesis:** on raid nights flasks cost enough more from 8 to 11 pm Eastern than in the afternoon to pay for the 5% cut and the odd one that doesn't sell.
+- **Items:** Supreme Power, Distilled Wisdom, the Titans (17 to 18g each, 330 to 510 sold a day on Alliance), Natural Aggression, Precision, Accuracy and Swiftness (34 to 48g, 60 to 170 a day). Not Chromatic Resistance or Petrification: both lost a third to a half of their price in four days.
+- **Paper trade, every day:** buy at the average of the cheapest 15% between noon and 6 pm, sell at the cheapest between 8 and 11 pm the same day, after the cut. The site's hourly history has every number, so no gold is at risk.
+- **Same day only:** holding one overnight is another bet. From Thursday to Monday the three classic ones fell 8 to 12%, and the four new Natural ones rose 7 to 19%.
+- **Go live if** the evenings to the 28th average +10% or more, Tuesday and Wednesday included: the first two after a weekly reset we'll see. Then one of each to start (about 210g for the seven).
+- **Also watch:** Alliance to Blackwater. A Supreme Power bought at 17g 44s nets 20g 20s there after the 15% cut (+16%), and about 40 sell there a day. It takes the trip, and a 24-hour deposit of about 1g 50s is lost when one doesn't sell.
 
 ### What to log
 One row per lot: experiment, item, house, buy time, units, total cost, post time, post price, duration, deposit, relists, end time, units sold, revenue after the cut, deposits lost, units unsold.

@@ -4,7 +4,7 @@ the clicks? Then, when the list is longer than the budget or the bags allow, wha
   sell chance   of an item's auctions that ended while priced fairly (0.9 to 1.1 times its regular
                 price, sales.PRICE_EDGES) over the last two weeks, the share that were bought. An
                 item with few ended auctions leans on similar ones (demand_key): gear with a random
-                suffix (only greens have them) on the same suffix stats, slot, armor or weapon type
+                suffix (nearly always greens) on the same suffix stats, slot, armor or weapon type
                 and level bracket; other gear, which is just the item, on the same slot, type,
                 quality and level bracket; then everything on its category, and that on the house.
                 Each house is its own market: Alliance and Horde don't share buyers.
@@ -56,6 +56,23 @@ RESET_AUCTIONS = 3    # buying out a stackable good's whole market of this many 
 GROUP_CAP = 1.5       # gear with under sales.MIN_SALES sales a week resells at most at 1.5x similar gear's median...
 GROUP_MIN = 3         # ...when at least 3 similar items (itself included) have a price; fewer: its price is unproven
 LIMIT = 300           # most lots one plan lists
+# Ready-made lists out of the lots that pass, each fitted to a budget and the bag space (basket).
+# Picked on the live Alliance list of 2026-12-19 so they differ: few goods sit this far under their
+# price, so a basket of goods was nearly always empty. `sure`: only what sells for sure (is_sure);
+# `per_lot`: the biggest profit per lot first, not the best for what it uses up; `gold` and `lots`: at
+# most that much, that many.
+BASKETS = (
+    {"key": "best", "name": "Most profit", "text": "The most gold for your budget and bag space, out of everything on the list."},
+    {"key": "sure", "name": "Surest sellers", "sure": True,
+     "text": "Only items with a good record of their own: 5 or more sold this week, and at least 60% of their auctions "
+             "sell. Less profit, fewer surprises."},
+    {"key": "clicks", "name": "Fewest clicks", "per_lot": True,
+     "text": "The biggest profit per lot, so fewer buys and posts for your time."},
+    {"key": "try", "name": "First try", "sure": True, "gold": 10_000, "lots": 5,
+     "text": "Up to five cheap, sure lots for at most 1g: enough to learn the addon, little to lose."},
+)
+BASKET_BUDGET, BASKET_SLOTS = 100_000, 20  # what a basket is fitted to until you give your own: 10g, 20 slots
+SURE_ENDED, SURE_SELL = 5, 0.60            # sells for sure: 5+ of its own auctions ended, 60%+ of them sold
 
 
 def deposit_rate(hours: int, neutral: bool) -> float:
@@ -162,7 +179,7 @@ def _house(conn, source_id: int):
 
 
 def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 24, budget: int = 0,
-         slots: int = 0, limit: int = LIMIT, min_return: float | None = None, min_gain: int | None = None,
+         slots: int = 0, limit: int | None = LIMIT, min_return: float | None = None, min_gain: int | None = None,
          compare: bool = False) -> dict:
     """What to buy on one house (`source_id`) to resell: on the same house, or for an arbitrage on
     the neutral one (`sell_source`: Blackwater from Alliance or Horde, or back). Alliance and Horde
@@ -173,8 +190,10 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
     `max` (the most to pay for a unit and still clear the return), the units listed at or under it
     (no more than a quarter of what sells in a week where it's sold), what they cost and the
     expected profit. Then the buying order: the best expected profit for the budget and the bag
-    space each lot takes (0 = no limit), and which lots fit, whole. With `compare`, `cutoffs` says
-    what each pair of CUTOFFS would leave within that budget and those bags."""
+    space each lot takes (0 = no limit), and which lots fit, whole. `baskets` are BASKETS made from
+    these rows and `fitted` what they were fitted to: the budget and the bag space, or a basket's own
+    where none is given. With `compare`, `cutoffs` says what each pair of CUTOFFS would leave within
+    that budget and those bags."""
     min_return = MIN_RETURN if min_return is None else float(min_return)
     min_gain = MIN_GAIN if min_gain is None else int(min_gain)
     if not 0 <= min_return <= MAX_RETURN or not 0 <= min_gain <= MAX_GAIN:
@@ -188,8 +207,49 @@ def plan(conn, source_id: int, *, sell_source: int | None = None, hours: int = 2
            "rules": {"min_sell": MIN_SELL, "min_return": min_return, "min_gain": min_gain, "tries": TRIES,
                      "week_share": WEEK_SHARE, "group_cap": GROUP_CAP, "group_min": GROUP_MIN},
            "rows": rows[:limit], "total": len(rows)}
+    out["fitted"] = {"budget": budget or BASKET_BUDGET, "slots": slots or BASKET_SLOTS}
+    out["baskets"] = []
+    for kind in BASKETS:
+        b = basket(out["rows"], kind["key"], budget, slots)
+        out["baskets"].append({**{k: b[k] for k in ("key", "name", "text", "cost", "slots", "profit", "chance")},
+                               "ids": [r["variant_id"] for r in b["rows"]]})
     if compare:
         out["cutoffs"] = _compare(market, budget, slots)
+    return out
+
+
+def is_sure(r: dict) -> bool:
+    """Does a lot's item sell for sure, as far as its own record says: not similar gear's, nor at a
+    price that rests on a few odd sales?"""
+    return (r["chance_basis"] == "item" and r["ended"] >= SURE_ENDED and r["chance"] >= SURE_SELL
+            and r["resale_basis"] == "sales")
+
+
+def basket(rows: list, key: str, budget: int = 0, slots: int = 0) -> dict:
+    """One of BASKETS out of a plan's rows, whole lots only: the best expected profit for the share of
+    the budget and the bags each takes first, as _order hands them out (or the biggest profit per
+    lot). {"key", "name", "text", "rows": the lots, "cost", "slots", "profit", "chance": how often
+    they sell per listing, weighted by what each costs}."""
+    kind = next((b for b in BASKETS if b["key"] == key), None)
+    if kind is None:
+        raise ValueError(f"a basket is one of {', '.join(b['key'] for b in BASKETS)}")
+    gold = min(budget or BASKET_BUDGET, kind.get("gold", math.inf))
+    room = slots or BASKET_SLOTS
+    picks = [r for r in rows if r["verdict"] == "buy" and r["cost"] and (not kind.get("sure") or is_sure(r))]
+    if kind.get("per_lot"):
+        picks.sort(key=lambda r: -r["profit"])
+    else:
+        picks.sort(key=lambda r: -r["profit"] / (r["cost"] / gold + r["slots"] / room))
+    out = {**{k: kind[k] for k in ("key", "name", "text")}, "rows": [], "cost": 0, "slots": 0, "profit": 0}
+    for r in picks:
+        if len(out["rows"]) >= kind.get("lots", math.inf):
+            break
+        if out["cost"] + r["cost"] > gold or out["slots"] + r["slots"] > room:
+            continue
+        out["rows"].append(r)
+        for k in ("cost", "slots", "profit"):
+            out[k] += r[k]
+    out["chance"] = round(sum(r["chance"] * r["cost"] for r in out["rows"]) / out["cost"], 3) if out["cost"] else 0.0
     return out
 
 
@@ -361,6 +421,7 @@ def _lots(market: dict, min_return: float, min_gain: int) -> list[dict]:
                        if gear else None,
             "vendor": vendor, "deposit": round(deposit), "net": round(net), "max": most,
             "units": units, "cost": cost, "profit": profit,
+            "cap": cap,  # the most worth holding at once: a list remade every hour stops there
             "return": round(profit / cost, 3) if cost else None,
             "slots": math.ceil(units / stack) if units else 0, "verdict": verdict,
         })

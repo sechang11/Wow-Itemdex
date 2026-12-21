@@ -20,6 +20,22 @@ folder; the game reads it when you log in or type /reload. It holds:
             and find nothing usable in this one, so they skip similar gear
   same_stats  suffix bonus IDs whose stats a lower one already has -> that one, for the grouping
   listed    when the house's snapshot behind `similar` was taken: its cheapest listings go stale
+Files that Itemdex Sync fetches (the PC program in sync/, which puts a new one in the addon's folder
+after every snapshot) also say, for addon 2.8 on:
+  sync      true: newer prices come by themselves, a /reload loads them
+  due       when Blizzard's next snapshot should be out
+  daily     true: the budget is for a day, however many files come in it
+  basket    the name of the ready-made list (buying.BASKETS) it was made from
+  list      the shopping list's own id, when it's yours and outlives the file: what the addon bought
+            from it counts across files. Without one, every snapshot's list starts at nothing bought
+  hold      (in a shopping entry) the most worth having at once: the addon buys no more while what
+            it bought before is unsold, or every hour's list could add another
+and for addon 2.9 on:
+  baskets   every list to buy from, for the game to switch between (the List button): each
+            ready-made one (buying.BASKETS) and your own if you sent one, each with its key, name,
+            text, budget, daily, list (your own's id) and shopping. `shopping`, `budget`, `daily`,
+            `basket` and `list` above are the picked one's, which is all older addons read
+  pick      the key of the one picked in Itemdex Sync ("none": nothing to buy)
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
 Version 2 added targets and cut; the addon still reads version 1 files. Addon 2.1 added similar and
 listed, still version 2: older addons skip them. Addon 2.2 groups similar gear by suffix stats
@@ -30,6 +46,7 @@ in it and skip those comparisons, and 2.6 skips an older file's and says to down
 from __future__ import annotations
 
 import io
+import re
 import time
 import zipfile
 from pathlib import Path
@@ -37,6 +54,7 @@ from pathlib import Path
 from . import analyze, sales, stats, suffixes
 
 ADDON_DIR = Path(__file__).with_name("addon") / "Itemdex"
+SYNC_DIR = Path(__file__).with_name("sync")  # Itemdex Sync: the program for the player's PC
 DATA_VERSION = 2
 MAX_ITEMS = 2000  # most entries one shopping list (or sell plan) may have
 MAX_NOTE = 200    # longest note a sell plan entry may carry
@@ -257,12 +275,24 @@ def shopping_list(conn, items: list) -> list[dict]:
         row = _variant(conn, vid)
         if row is None:
             continue  # gone since the page loaded, or a battle pet
+        try:
+            hold = int(entry.get("hold") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("the most to hold must be a whole number") from None
         out.append({"key": price_key(row["item_id"], row["bonus_key"]), "item": row["item_id"],
                     "suffix": suffixes.suffix_id(row["bonus_key"]),
                     "name": analyze.display_name(row["name"], row["item_id"], bonus_key=row["bonus_key"]),
                     "base": row["name"] or "",  # what to type in the auction house search
-                    "max": max_price, "units": units})
+                    "max": max_price, "units": units, "hold": max(0, hold)})
     return out
+
+
+def _entry(e: dict) -> str:
+    """One shopping list entry, as Lua."""
+    suffix = f", suffix = {e['suffix']}" if e["suffix"] else ""
+    return (f"{{ key = {lua_string(e['key'])}, item = {e['item']}{suffix}, name = {lua_string(e['name'])}, "
+            f"base = {lua_string(e['base'])}, max = {e['max']}, units = {e['units']}"
+            + (f", hold = {e['hold']}" if e["hold"] else "") + " }")
 
 
 def target_table(conn, targets: list | None) -> dict[str, dict]:
@@ -297,9 +327,11 @@ def target_table(conn, targets: list | None) -> dict[str, dict]:
 
 
 def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None = None,
-              targets: list | None = None) -> str:
+              targets: list | None = None, sync: dict | None = None) -> str:
     """Data.lua for one auction house: its prices, plus a shopping list and a sell plan (either
-    may be empty)."""
+    may be empty). `sync`, for the files Itemdex Sync fetches: {"due": when the next snapshot should
+    be out, "daily": is the budget a day's, "basket": the ready-made list's name or None, "list":
+    your own list's id or None}."""
     src = conn.execute("SELECT name, faction, last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
     if src is None:
         raise LookupError("unknown auction house")
@@ -311,7 +343,8 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
     lines = [
         f"-- Itemdex addon data for {src['name']}, made {made}.",
-        "-- Put this file in Interface\\AddOns\\Itemdex\\ as Data.lua (replacing the one there), then type /reload in game.",
+        ("-- Itemdex Sync put this file here and replaces it every hour; type /reload in game to load it." if sync else
+         "-- Put this file in Interface\\AddOns\\Itemdex\\ as Data.lua (replacing the one there), then type /reload in game."),
         "-- Prices come from the Blizzard Developer API: the addon stops using them 29 days after this date.",
         "ItemdexData = {",
         f" version = {DATA_VERSION},",
@@ -319,14 +352,31 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
         f" house = {lua_string(src['name'])},",
         f" cut = {analyze.ah_cut(src['faction'])},",
         f" budget = {max(0, int(budget))},",
-        " suffixes = {",
     ]
+    if sync:
+        lines.append(" sync = true,")
+        lines += [f" {k} = {int(sync[k])}," for k in ("due", "list") if sync.get(k)]
+        if sync.get("daily"):
+            lines.append(" daily = true,")
+        if sync.get("basket"):
+            lines.append(f" basket = {lua_string(sync['basket'])},")
+        if sync.get("pick"):
+            lines.append(f" pick = {lua_string(sync['pick'])},")
+        if sync.get("baskets"):  # every list, for the game to switch between
+            lines.append(" baskets = {")
+            for b in sync["baskets"]:
+                head = [f"key = {lua_string(b['key'])}", f"name = {lua_string(b['name'])}",
+                        f"text = {lua_string(b.get('text') or '')}", f"budget = {max(0, int(b['budget']))}"]
+                head += ["daily = true"] if b.get("daily") else []
+                head += [f"list = {int(b['list'])}"] if b.get("list") else []
+                lines.append("  { " + ", ".join(head) + ", shopping = {")
+                lines += [f"   {_entry(e)}," for e in shopping_list(conn, b["items"])]
+                lines.append("  } },")
+            lines.append(" },")
+    lines.append(" suffixes = {")
     lines += [f"  [{bonus}] = {lua_string(name)}," for bonus, name in sorted(suffixes.names().items(), key=lambda kv: int(kv[0]))]
     lines += [" },", " shopping = {"]
-    for e in shopping:
-        suffix = f", suffix = {e['suffix']}" if e["suffix"] else ""
-        lines.append(f"  {{ key = {lua_string(e['key'])}, item = {e['item']}{suffix}, name = {lua_string(e['name'])}, "
-                     f"base = {lua_string(e['base'])}, max = {e['max']}, units = {e['units']} }},")
+    lines += [f"  {_entry(e)}," for e in shopping]
     lines += [" },", " targets = {"]
     lines += [f"  [{lua_string(key)}] = {{ price = {t['price']}"
               + (f", floor = {t['floor']}" if t["floor"] else "") + f", note = {lua_string(t['note'])} }},"
@@ -355,9 +405,33 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
 
 def zip_bytes() -> bytes:
     """The addon folder as a zip, ready to extract into Interface\\AddOns."""
+    return _zipped(ADDON_DIR, "Itemdex")
+
+
+def sync_zip_bytes(site: str) -> bytes:
+    """Itemdex Sync as a zip, with the address of the website it's for in site.txt."""
+    return _zipped(SYNC_DIR, "Itemdex Sync", {"site.txt": site.rstrip("/") + "\n"}, windows=True)
+
+
+def _zipped(folder: Path, name: str, extra: dict | None = None, *, windows: bool = False) -> bytes:
+    """A folder's files as a zip with one folder in it. `windows`: with Windows line ends, which a .cmd
+    needs, whatever git made of them on the server."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for path in sorted(ADDON_DIR.iterdir()):
-            if path.is_file():
-                z.write(path, f"Itemdex/{path.name}")
+        files = {path.name: path.read_bytes() for path in sorted(folder.iterdir()) if path.is_file()}
+        files.update({file: text.encode("utf-8") for file, text in (extra or {}).items()})
+        for file, data in files.items():
+            z.writestr(f"{name}/{file}", data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") if windows else data)
     return buf.getvalue()
+
+
+def addon_version() -> str:
+    """The addon's version, from its toc: Itemdex Sync installs it when it's newer than yours."""
+    found = re.search(r"(?m)^## Version:\s*(\S+)", (ADDON_DIR / "Itemdex.toc").read_text(encoding="utf-8"))
+    return found.group(1) if found else "0"
+
+
+def sync_version() -> str:
+    """Itemdex Sync's version, from its script: an older one says there's a newer download."""
+    found = re.search(r"(?m)^\$Version\s*=\s*'([^']+)'", (SYNC_DIR / "ItemdexSync.ps1").read_text(encoding="utf-8-sig"))
+    return found.group(1) if found else "0"

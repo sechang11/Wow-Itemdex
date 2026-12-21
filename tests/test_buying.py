@@ -151,6 +151,35 @@ class BuyingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 buying.plan(self.conn, self.source, **bad)
 
+    def test_baskets_are_ready_made_lists_fitted_to_a_budget(self):
+        plan = self.plan(budget=60_000, slots=4)
+        rows = {r["variant_id"]: r for r in plan["rows"]}
+        self.assertEqual([b["key"] for b in plan["baskets"]], ["best", "sure", "clicks", "try"])
+        self.assertEqual(plan["fitted"], {"budget": 60_000, "slots": 4})
+        for b in plan["baskets"]:
+            lots = [rows[vid] for vid in b["ids"]]
+            self.assertTrue(all(r["verdict"] == "buy" for r in lots))  # nothing that fails the rule
+            self.assertEqual((b["cost"], b["profit"], b["slots"]),
+                             tuple(sum(r[k] for r in lots) for k in ("cost", "profit", "slots")))
+            self.assertLessEqual(b["cost"], 60_000)
+            self.assertLessEqual(b["slots"], 4)
+        best = next(b for b in plan["baskets"] if b["key"] == "best")
+        self.assertEqual(set(best["ids"]), {r["variant_id"] for r in plan["rows"] if r["take"]})  # what the plan itself takes
+        sure = next(b for b in plan["baskets"] if b["key"] == "sure")
+        self.assertEqual([rows[vid]["name"] for vid in sure["ids"]], ["Silk Cloth"])  # its own record, and real sales
+        # with no limits given, a basket has its own
+        self.assertEqual(self.plan()["fitted"], {"budget": buying.BASKET_BUDGET, "slots": buying.BASKET_SLOTS})
+        # clicks: the biggest profit per lot first; try: small, whatever the budget
+        clicks = buying.basket(plan["rows"], "clicks", 10 ** 9, 1)
+        self.assertEqual([r["profit"] for r in clicks["rows"]], [max(r["profit"] for r in plan["rows"] if r["verdict"] == "buy")])
+        first = buying.basket(plan["rows"], "try", 10 ** 9, 100)
+        self.assertLessEqual(first["cost"], 10_000)
+        self.assertLessEqual(len(first["rows"]), 5)
+        with self.assertRaises(ValueError):
+            buying.basket(plan["rows"], "nope")
+        # what's worth having at once, for a list remade every hour: a quarter of a week's sales, one of a piece of gear
+        self.assertEqual((self.rows()["Iron Ore"]["cap"], self.rows()["Gypsy Tunic of the Eagle"]["cap"]), (7, 1))
+
     def test_comparing_cut_offs_matches_asking_for_each(self):
         plan = buying.plan(self.conn, self.source, budget=20_000, slots=5, compare=True)
         self.assertEqual(len(plan["cutoffs"]), len(buying.CUTOFFS[0]) * len(buying.CUTOFFS[1]))
@@ -367,6 +396,46 @@ class BuyingTests(unittest.TestCase):
                 self.assertEqual(json.loads(r.read())["rows"][0]["suffix"], "of the Eagle")
             with urllib.request.urlopen(f"{base}buy?source={self.source}&sell={self.blackwater}", timeout=10) as r:
                 self.assertEqual(json.loads(r.read())["sell_name"], "PvP · Blackwater")
+            # Itemdex Sync: which snapshot is newest, then the addon's file with a basket made from it
+            with urllib.request.urlopen(f"{base}addon/info", timeout=10) as r:
+                info = json.loads(r.read())
+            self.assertEqual([h["name"] for h in info["houses"]], ["PvP · Alliance", "PvP · Horde", "PvP · Blackwater"])
+            self.assertEqual([b["key"] for b in info["baskets"]], ["best", "sure", "clicks", "try"])
+            self.assertRegex(info["addon"], r"^\d+\.\d+\.\d+$")
+            self.assertRegex(info["sync"], r"^\d+\.\d+\.\d+$")
+            ask = f"{base}addon/sync?source={self.source}&budget=20&slots=10&back=15&gain=10"
+            with urllib.request.urlopen(f"{ask}&basket=best", timeout=10) as r:
+                said, text = json.loads(r.headers["X-Itemdex-Sync"]), r.read().decode("utf-8")
+            wanted = buying.basket(self.plan(budget=200_000, slots=10)["rows"], "best", 200_000, 10)
+            self.assertEqual((said["house"], said["basket"], said["budget"]), ("PvP · Alliance", "Most profit", 200_000))
+            self.assertEqual((said["lots"], said["cost"], said["profit"]), (len(wanted["rows"]), wanted["cost"], wanted["profit"]))
+            for line in (" budget = 200000,", " sync = true,", " daily = true,", ' basket = "Most profit",', ' pick = "best",'):
+                self.assertIn(line, text)
+            self.assertNotIn(" list = ", text)
+            shopping = text.split("\n shopping = {\n")[1].split("\n },")[0]  # the picked list, which older addons read
+            self.assertEqual(shopping.count("hold = "), said["lots"])
+            for kind in buying.BASKETS:  # every list, for the game to switch between
+                got = buying.basket(self.plan(budget=200_000, slots=10)["rows"], kind["key"], 200_000, 10)
+                head = (f'  {{ key = "{kind["key"]}", name = "{kind["name"]}", text = "{kind["text"]}", '
+                        f'budget = {10_000 if kind["key"] == "try" else 200_000}, daily = true, shopping = {{')
+                self.assertIn(head, text)
+                block = text.split(head)[1].split("\n  } },")[0]
+                self.assertEqual(block.count("max = "), len(got["rows"]), kind["key"])
+            self.assertIn('name = "Gypsy Tunic of the Eagle", base = "Gypsy Tunic", ', text)
+            with urllib.request.urlopen(f"{ask}&basket=try", timeout=10) as r:
+                self.assertEqual(json.loads(r.headers["X-Itemdex-Sync"])["budget"], 10_000)  # First try stays small
+            with urllib.request.urlopen(f"{base}addon/sync?source={self.source}", timeout=10) as r:  # only selling
+                said, text = json.loads(r.headers["X-Itemdex-Sync"]), r.read().decode("utf-8")
+            self.assertEqual((said["basket"], said["lots"], said["cost"]), (None, 0, None))
+            self.assertIn(" shopping = {\n },", text)
+            self.assertNotIn("\n daily = true,", text)  # nothing picked; the lists are there to pick in the game
+            self.assertIn(' pick = "none",', text)
+            self.assertIn('  { key = "best", ', text)
+            for bad, code in (("basket=nope", 400), ("basket=best&hours=5", 400), ("basket=best&budget=-1", 400),
+                              ("basket=best&back=5000", 400), ("basket=best&slots=x", 400), ("source=99&basket=best", 404)):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(f"{base}addon/sync?{bad if 'source' in bad else f'source={self.source}&{bad}'}", timeout=10)
+                self.assertEqual(caught.exception.code, code, bad)
             for bad in ("hours=12", "budget=-1", f"sell={self.horde}", "sell=999"):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     urllib.request.urlopen(f"{base}buy?source={self.source}&{bad}", timeout=10)

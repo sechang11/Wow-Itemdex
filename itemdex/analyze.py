@@ -26,7 +26,7 @@ DEEP_MARKET = 3  # listings at a time (median over the window) that make a regul
 PROVEN_SALE = 0.75  # ...or else sales typically at this share of it or more, over the week
 # Bump when the deal rules change: the collector then redoes `current` from the stored snapshot
 # at startup (rebuild_current), instead of waiting up to an hour for Blizzard's next one.
-CURRENT_RULES = "3"  # 3: the typical sale price is the median, not the average
+CURRENT_RULES = "4"  # 3: the typical sale price is the median, not the average; 4: sold_week, sold out or not
 
 
 def ah_cut(faction: str | None) -> float:
@@ -131,6 +131,14 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
                          "proven, cut, signal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          rows)
         conn.executemany("INSERT OR REPLACE INTO deal_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", flagged)
+        # everything that sold this week, listed now or not, for the best sellers
+        conn.execute("DELETE FROM sold_week WHERE source_id = ?", (source_id,))
+        if days >= 1 / 24:
+            conn.executemany(
+                "INSERT INTO sold_week (source_id, variant_id, item_id, taken_at, sold7, sold_day, sale_price) "
+                "SELECT ?, id, item_id, ?, ?, ?, ? FROM variants WHERE id = ?",
+                [(source_id, taken_at, units, round(units / days, 2), round(typical) if typical else None, vid)
+                 for vid, (units, _, typical) in sold.items()])
     return len(flagged)
 
 
@@ -194,7 +202,7 @@ def compact(conn, settings, now: int | None = None) -> int:
 DEAL_SQL = """
 SELECT c.*, v.bonus_key, v.pet_species, s.name AS source_name, s.faction AS source_faction,
        i.name AS item_name, i.quality, i.icon AS item_icon, i.class_id, i.class_name,
-       i.subclass_name, i.item_level, p.name AS pet_name, p.icon AS pet_icon
+       i.subclass_name, i.item_level, i.required_level, p.name AS pet_name, p.icon AS pet_icon
 FROM current c
 JOIN variants v ON v.id = c.variant_id
 JOIN sources s ON s.id = c.source_id
@@ -240,7 +248,7 @@ def _deal(r, direction: str, sigma: float, discount: float, gap: float, min_valu
         "variant": variant_label(r["bonus_key"], pet), "quality": r["quality"],
         "icon": (r["pet_icon"] or r["item_icon"]) if pet else r["item_icon"],
         "class_id": categories.ah_class(r["class_id"]), "class_name": r["class_name"],
-        "subclass_name": r["subclass_name"], "item_level": r["item_level"],
+        "subclass_name": r["subclass_name"], "item_level": r["item_level"], "required_level": r["required_level"],
         "price": r["min_price"], "normal": ref, "ref_kind": "listings" if signal == "gap" else "history",
         "change": (r["min_price"] / ref - 1) if ref else None,
         "z": r["z"], "gap": r["gap"], "samples": r["samples"], "quantity": r["quantity"],

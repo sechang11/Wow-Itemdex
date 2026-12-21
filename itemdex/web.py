@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -31,6 +32,7 @@ TIME_LEFT = {"SHORT": "Short", "MEDIUM": "Medium", "LONG": "Long", "VERY_LONG": 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_POST = 1_000_000  # bytes: a shopping list of a couple of thousand items
+OWN_LIST = "What you ticked on the website and sent to the game. Itemdex Sync keeps its prices fresh."
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -666,18 +668,116 @@ class Api:
                 "qualities": QUALITIES[:6], "counts": {**dict(summary), "deals": deals, "below_vendor": below},
                 "ah_cut": analyze.ah_cut(src["faction"])}
 
-    def addon_data(self, body) -> str:
+    def addon_data(self, body) -> tuple[str, dict | None]:
         """Data.lua for the in-game addon: one house's prices plus the shopping list picked on the site.
-        body: {"source": id, "budget": copper, "items": [{"variant_id", "max": copper each, "units"}]}"""
+        body: {"source": id, "budget": copper, "items": [{"variant_id", "max": copper each, "units"}]}.
+        Itemdex Sync also sends "list", the list's id, as it asks for the same list with every
+        snapshot's prices: then what's in the file comes too (_synced), for the program to say."""
         if not isinstance(body, dict):
             raise ValueError("send a JSON object")
         items = body.get("items") or []
         if not isinstance(items, list):
             raise ValueError("items must be a list")
         budget = int(body.get("budget") or 0)
+        mine = int(body.get("list") or 0)
+        opts = body.get("baskets")
         with closing(db.connect(self.db_path, init=False)) as conn:
             source = self._source_id(conn, {"source": str(body.get("source") or "")})
-            return addon.data_file(conn, source, items, budget, targets=body.get("targets"))
+            if mine > 0 and isinstance(opts, dict):  # Itemdex Sync: your list, and every ready-made one with it
+                args = self._basket_args({k: str(v) for k, v in opts.items() if v is not None and k != "pick"})
+                try:
+                    lists = self._baskets(conn, source, args)
+                except BadRequest:
+                    lists = []  # your own list still comes
+                own = {"key": "own", "name": "Your own list", "text": OWN_LIST, "budget": budget, "list": mine,
+                       "items": items}
+                pick = opts.get("pick")
+                pick = "own" if pick is None else (str(pick) or "none")
+                return self._sync_file(conn, source, [own] + lists, pick, targets=body.get("targets"))
+            sync = {"due": collect.next_due(conn), "list": mine} if mine > 0 else None
+            text = addon.data_file(conn, source, items, budget, targets=body.get("targets"), sync=sync)
+            return text, self._synced(conn, source, "Your own list", items, budget) if sync else None
+
+    def addon_sync(self, q) -> tuple[str, dict]:
+        """Data.lua as Itemdex Sync fetches it after every snapshot: one house's prices, and the
+        ready-made shopping list asked for (`basket`, buying.BASKETS; without one, prices only), made
+        from that snapshot for `budget` gold a day and `slots` bag slots, at the cut-offs `back` and
+        `gain`. Every other ready-made list comes too, for the game to switch to (addon 2.9). With it,
+        what's in the file (_synced), for the program to say."""
+        key = q.get("basket") or ""
+        if key and not any(b["key"] == key for b in buying.BASKETS):
+            raise BadRequest(f"basket must be one of {', '.join(b['key'] for b in buying.BASKETS)}")
+        args = self._basket_args(q)
+        with closing(db.connect(self.db_path, init=False)) as conn:
+            source = self._source_id(conn, q)
+            try:
+                lists = self._baskets(conn, source, args)
+            except BadRequest:
+                if key:
+                    raise
+                lists = []  # prices only, as asked: the lists to switch to are extra
+            return self._sync_file(conn, source, lists, key or "none")
+
+    @staticmethod
+    def _basket_args(q: dict) -> dict:
+        """What the ready-made lists are made for: `budget` gold a day, `slots` bag slots, auctions of
+        `hours`, the cut-offs `back` (%) and `gain` (silver)."""
+        budget = _float(q, "budget", 0.0)
+        if budget < 0:
+            raise BadRequest("budget must be 0 or more gold")
+        return {"budget": round(budget * 10_000), "slots": _int(q, "slots", 0, 0, 10_000), "hours": _int(q, "hours", 24),
+                "back": _float(q, "back"), "gain": _float(q, "gain")}
+
+    @staticmethod
+    def _baskets(conn, source: int, args: dict) -> list[dict]:
+        """Every ready-made list (buying.BASKETS) out of one plan of this snapshot: [{"key", "name",
+        "text", "budget": a day's, "daily", "items"}]."""
+        back, gain, budget, slots = args["back"], args["gain"], args["budget"], args["slots"]
+        try:
+            rows = buying.plan(conn, source, hours=args["hours"], budget=budget, slots=slots, limit=None,
+                               min_return=None if back is None else back / 100,
+                               min_gain=None if gain is None else round(gain * 100))["rows"]
+        except ValueError as e:
+            raise BadRequest(str(e)) from None
+        out = []
+        for kind in buying.BASKETS:
+            got = buying.basket(rows, kind["key"], budget, slots)
+            out.append({"key": kind["key"], "name": kind["name"], "text": kind["text"], "daily": True,
+                        "budget": min(budget or buying.BASKET_BUDGET, kind.get("gold", math.inf)),  # First try stays small
+                        "items": [{"variant_id": r["variant_id"], "max": r["max"], "units": r["units"], "hold": r["cap"],
+                                   "cost": r["cost"], "profit": r["profit"]} for r in got["rows"]]})
+        return out
+
+    def _sync_file(self, conn, source: int, lists: list, pick: str, *, targets=None) -> tuple[str, dict]:
+        """A file for Itemdex Sync with every list in it, and `pick` (a key, or "none") as the one to buy
+        from: what older addons read, and where the game starts."""
+        picked = next((b for b in lists if b["key"] == pick), None)
+        sync = {"due": collect.next_due(conn), "pick": pick, "baskets": lists}
+        if picked:
+            sync.update(basket=picked["name"], daily=picked.get("daily"), list=picked.get("list"))
+        items, budget = (picked["items"], picked["budget"]) if picked else ([], 0)
+        text = addon.data_file(conn, source, items, budget, targets=targets, sync=sync)
+        return text, self._synced(conn, source, picked["name"] if picked else None, items, budget)
+
+    @staticmethod
+    def _synced(conn, source: int, basket: str | None, items: list, budget: int) -> dict:
+        """What a file made for Itemdex Sync holds, for the program to say (the X-Itemdex-Sync header)."""
+        house = conn.execute("SELECT name, last_taken_at FROM sources WHERE id = ?", (source,)).fetchone()
+        known = basket and all("cost" in e for e in items)  # your own list's costs are the page's to say
+        return {"house": house["name"], "taken": house["last_taken_at"], "due": collect.next_due(conn), "basket": basket,
+                "lots": len(items), "budget": budget, "cost": sum(e["cost"] for e in items) if known else None,
+                "profit": sum(e["profit"] for e in items) if known else None}
+
+    def get_addon_info(self, conn, q):
+        """For Itemdex Sync, which asks every minute: each house's newest snapshot, when the next one is
+        due, the ready-made lists to pick from, and the newest versions of the addon and of itself."""
+        houses = [dict(r) for r in conn.execute(
+            "SELECT id, name, ruleset, faction, last_taken_at AS taken FROM sources WHERE active = 1 "
+            "ORDER BY kind != 'commodities', ruleset, house_id, name")]
+        return {"now": int(time.time()), "houses": houses, "due": collect.next_due(conn),
+                "baskets": [{k: b[k] for k in ("key", "name", "text")} for b in buying.BASKETS],
+                "budget": buying.BASKET_BUDGET, "slots": buying.BASKET_SLOTS,
+                "addon": addon.addon_version(), "sync": addon.sync_version()}
 
     def bag_prices(self, body) -> dict:
         """Prices on every house for the items in your bags (the My bags page reads the addon's saved
@@ -687,13 +787,21 @@ class Api:
         with closing(db.connect(self.db_path, init=False)) as conn:
             return addon.bag_prices(conn, body["items"])
 
-    # --- the Lab (unlisted): market statistics for trading experiments, see lab.py ----------
+    # --- the Lab: market statistics for trading experiments, see lab.py ---------------------
 
     def get_lab_top(self, conn, q):
+        """Best sellers: `group` item, base, suffix or class, ranked `by` units, gold, price or chance, of
+        everything or one category (`class`), kind of gear (`kind`) or random suffix (`suffix`: "*" any)."""
         source = self._source_id(conn, q)
-        return {"source": source, "rows": lab.top(
-            conn, source, group=_choice(q, "group", lab.GROUPS, "item"), by=_choice(q, "by", ("units", "gold"), "units"),
-            limit=_int(q, "limit", 50, 1, 200), class_id=_int(q, "class"))}
+        kind = q.get("kind") or None
+        if kind and kind not in dict(buying.GEAR_KINDS):
+            raise BadRequest(f"kind must be one of {', '.join(k for k, _ in buying.GEAR_KINDS)}")
+        rows = lab.top(conn, source, group=_choice(q, "group", lab.GROUPS, "item"), by=_choice(q, "by", lab.ORDERS, "units"),
+                       limit=_int(q, "limit", 50, 1, 200), class_id=_int(q, "class"), suffix=q.get("suffix") or None, kind=kind)
+        for r in rows:  # where it's worn, in the game's words
+            worn = r.pop("inventory_type")
+            r["slot"] = SLOTS.get(SLOT_ALIASES.get(worn, worn))
+        return {"source": source, "rows": rows, "kinds": [{"key": k, "name": n} for k, n in buying.GEAR_KINDS]}
 
     def get_lab_sellers(self, conn, q):
         """How many items sell how well (by=chance) or how much (by=units), and the best and worst."""
@@ -772,7 +880,8 @@ def make_handler(api: Api):
         def log_message(self, fmt, *args):  # keep the console quiet
             pass
 
-        def _send(self, code: int, body: bytes, content_type: str, filename: str | None = None) -> None:
+        def _send(self, code: int, body: bytes, content_type: str, filename: str | None = None,
+                  synced: dict | None = None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -780,6 +889,8 @@ def make_handler(api: Api):
             self.send_header("X-Content-Type-Options", "nosniff")
             if filename:
                 self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            if synced:  # what's in a file made for Itemdex Sync
+                self.send_header("X-Itemdex-Sync", json.dumps(synced, separators=(",", ":")))
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -805,7 +916,7 @@ def make_handler(api: Api):
                 body = json.loads(self.rfile.read(length))
                 if path == "/api/bags":
                     return self._json(200, api.bag_prices(body))
-                text = api.addon_data(body)
+                text, synced = api.addon_data(body)
             except (ValueError, TypeError, AttributeError) as e:
                 return self._json(400, {"error": str(e) or "bad request"})
             except LookupError as e:
@@ -813,7 +924,16 @@ def make_handler(api: Api):
             except Exception:  # noqa: BLE001 - report, don't kill the server
                 traceback.print_exc()
                 return self._json(500, {"error": "internal error (details in the server console)"})
-            self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8", filename="Data.lua")
+            self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8", filename="Data.lua", synced=synced)
+
+        def _site(self) -> str:
+            """This website's address, for Itemdex Sync to call: the public one, or where it was asked."""
+            if os.environ.get("RAILWAY_PUBLIC_DOMAIN"):
+                return f"https://{os.environ['RAILWAY_PUBLIC_DOMAIN']}"
+            host = self.headers.get("Host") or ""
+            if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", host):
+                return f"http://localhost:{self.server.server_port}"
+            return f"{'https' if self.headers.get('X-Forwarded-Proto') == 'https' else 'http'}://{host}"  # behind a proxy
 
         def _json(self, code: int, data) -> None:
             self._send(code, json.dumps(data, separators=(",", ":")).encode(), "application/json; charset=utf-8")
@@ -826,6 +946,10 @@ def make_handler(api: Api):
             if url.path.startswith("/api/"):
                 q = {k: v[-1] for k, v in parse_qs(url.query).items()}
                 try:
+                    if url.path == "/api/addon/sync":
+                        text, synced = api.addon_sync(q)
+                        return self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8", filename="Data.lua",
+                                          synced=synced)
                     self._json(200, api.handle(url.path[5:].strip("/"), q))
                 except BadRequest as e:
                     self._json(400, {"error": str(e)})
@@ -841,6 +965,8 @@ def make_handler(api: Api):
                 target = STATIC_DIR / "privacy.html"
             elif url.path == "/downloads/Itemdex.zip":
                 return self._send(200, addon.zip_bytes(), "application/zip", filename="Itemdex.zip")
+            elif url.path == "/downloads/ItemdexSync.zip":
+                return self._send(200, addon.sync_zip_bytes(self._site()), "application/zip", filename="ItemdexSync.zip")
             elif url.path.startswith("/static/"):
                 target = (STATIC_DIR / url.path[len("/static/"):]).resolve()
                 if STATIC_DIR not in target.parents or not target.is_file():

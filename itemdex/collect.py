@@ -391,7 +391,7 @@ def retire_untracked(conn, keys: list, log=print) -> None:
         return
     with conn:
         for source_id, _ in gone:
-            for table in ("current", "ladder", "auctions"):
+            for table in ("current", "ladder", "auctions", "sold_week"):
                 conn.execute(f"DELETE FROM {table} WHERE source_id = ?", (source_id,))
             # forgetting when it was fetched means tracking it again downloads it afresh (as retention does)
             conn.execute("UPDATE sources SET active = 0, last_modified = NULL, last_taken_at = NULL WHERE id = ?",

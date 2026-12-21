@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 import zipfile
@@ -177,6 +178,26 @@ class DataFileTests(unittest.TestCase):
         self.assertTrue(text.rstrip().endswith("}"))
         self.assertEqual(lua_balance(text), [])
 
+    def test_a_file_for_itemdex_sync(self):
+        cloak = {"variant_id": self.tiger, "max": 30_000, "units": 1}
+        text = addon.data_file(self.conn, self.source, [{**cloak, "hold": 4}], 100_000, now=NOW,
+                               sync={"due": NOW + 1200, "daily": True, "basket": 'Most "profit"'})
+        self.assertEqual(lua_balance(text), [])
+        for line in (" sync = true,", f" due = {NOW + 1200},", " daily = true,", ' basket = "Most \\"profit\\"",'):
+            self.assertIn(line, text)
+        self.assertIn("max = 30000, units = 1, hold = 4 },", text)
+        self.assertIn("Itemdex Sync put this file here", text)
+        self.assertNotIn(" list = ", text)
+        mine = addon.data_file(self.conn, self.source, [cloak], 100_000, now=NOW, sync={"due": None, "list": NOW - 60})
+        self.assertIn(f" list = {NOW - 60},", mine)
+        for gone in ("daily", "basket", " due = ", "hold = "):  # your own list: your count, your budget
+            self.assertNotIn(gone, mine)
+        plain = addon.data_file(self.conn, self.source, [cloak], 100_000, now=NOW)  # by hand: as it always was
+        for gone in ("sync = ", "daily", "hold = ", "Itemdex Sync"):
+            self.assertNotIn(gone, plain)
+        with self.assertRaises(ValueError):
+            addon.data_file(self.conn, self.source, [{**cloak, "hold": "lots"}], 0)
+
     def test_bad_lists(self):
         with self.assertRaises(ValueError):
             addon.data_file(self.conn, self.source, [{"variant_id": self.tiger, "max": 0, "units": 1}], 0)
@@ -281,9 +302,47 @@ class DataFileTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 400)
             with urllib.request.urlopen(base + "/downloads/Itemdex.zip", timeout=10) as r:
                 archive = zipfile.ZipFile(io.BytesIO(r.read()))
-            self.assertEqual(sorted(archive.namelist()), ["Itemdex/Data.lua", "Itemdex/HOW-TO.txt", "Itemdex/Itemdex.lua",
-                                                          "Itemdex/Itemdex.toc"])
+            self.assertEqual(sorted(archive.namelist()), ["Itemdex/Bindings.xml", "Itemdex/Data.lua", "Itemdex/HOW-TO.txt",
+                                                          "Itemdex/Itemdex.lua", "Itemdex/Itemdex.toc"])
+            self.assertIn("ItemdexNext()", archive.read("Itemdex/Bindings.xml").decode("utf-8"))  # a key per buy or post
             self.assertIn("HOW TO USE IT", archive.read("Itemdex/HOW-TO.txt").decode("utf-8"))
+            # your own list through Itemdex Sync: the same file, and what's in it for the program to say
+            req = urllib.request.Request(base + "/api/addon/data", method="POST", data=json.dumps(
+                {"source": self.source, "budget": 70_000, "list": NOW, "items": [{"variant_id": self.tiger, "max": 30_000, "units": 1}]}).encode())
+            with urllib.request.urlopen(req, timeout=10) as r:
+                said, text = json.loads(r.headers["X-Itemdex-Sync"]), r.read().decode("utf-8")
+            self.assertEqual((said["basket"], said["lots"], said["budget"], said["cost"]), ("Your own list", 1, 70_000, None))
+            self.assertIn(f" list = {NOW},", text)
+            # ...and with every ready-made list, for the game to switch to: your own is picked unless Sync says
+            own = {"source": self.source, "budget": 70_000, "list": NOW, "items": [{"variant_id": self.tiger, "max": 30_000, "units": 1}]}
+            for pick, top in ((None, "Your own list"), ("best", "Most profit"), ("", None)):
+                req = urllib.request.Request(base + "/api/addon/data", method="POST", data=json.dumps(
+                    {**own, "baskets": {"pick": pick, "budget": 5, "slots": 10, "back": None}}).encode())
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    said, text = json.loads(r.headers["X-Itemdex-Sync"]), r.read().decode("utf-8")
+                self.assertEqual(lua_balance(text), [])
+                self.assertEqual(said["basket"], top, pick)
+                self.assertIn(f' pick = "{ {None: "own", "": "none"}.get(pick, pick) }",', text)
+                self.assertIn(f'  {{ key = "own", name = "Your own list", text = "What you ticked on the website', text)
+                self.assertIn(f"budget = 70000, list = {NOW}, shopping = {{", text)
+                for key in ("best", "sure", "clicks", "try"):
+                    self.assertIn(f'  {{ key = "{key}", ', text)
+                self.assertEqual(f" list = {NOW},\n" in text, pick is None)  # what older addons read: the picked one
+            # the program itself, for this website's address, with the line ends Windows needs
+            with urllib.request.urlopen(base + "/downloads/ItemdexSync.zip", timeout=10) as r:
+                archive = zipfile.ZipFile(io.BytesIO(r.read()))
+            self.assertEqual(sorted(archive.namelist()), ["Itemdex Sync/Itemdex Sync.cmd", "Itemdex Sync/ItemdexSync.ps1",
+                                                          "Itemdex Sync/README.txt", "Itemdex Sync/site.txt"])
+            self.assertEqual(archive.read("Itemdex Sync/site.txt").decode(), base + "\r\n")
+            for name in archive.namelist():
+                self.assertEqual(archive.read(name).count(b"\n"), archive.read(name).count(b"\r\n"), name)
+            with unittest.mock.patch.dict("os.environ", {"RAILWAY_PUBLIC_DOMAIN": "itemdex.example"}):
+                with urllib.request.urlopen(base + "/downloads/ItemdexSync.zip", timeout=10) as r:
+                    archive = zipfile.ZipFile(io.BytesIO(r.read()))
+            self.assertEqual(archive.read("Itemdex Sync/site.txt").decode().strip(), "https://itemdex.example")
+            req = urllib.request.Request(base + "/downloads/ItemdexSync.zip", headers={"X-Forwarded-Proto": "https", "Host": "my.site"})
+            with urllib.request.urlopen(req, timeout=10) as r:  # behind a host's proxy
+                self.assertEqual(zipfile.ZipFile(io.BytesIO(r.read())).read("Itemdex Sync/site.txt").strip(), b"https://my.site")
         finally:
             server.shutdown()
             server.server_close()

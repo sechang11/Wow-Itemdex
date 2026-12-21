@@ -2,12 +2,25 @@ ITEMDEX FOR WOW: FOREVER - HOW TO USE IT
 =========================================
 
 Itemdex buys the shopping list you pick on the Itemdex website, and prices and posts what's in
-your bags. Every purchase and every post is one click of yours: Itemdex never buys or posts by
-itself (Blizzard doesn't allow addons to, and it shouldn't).
+your bags. Every purchase and every post is one click of yours, or one press of a key you bind to
+it: Itemdex never buys or posts by itself (Blizzard doesn't allow addons to, and it shouldn't). So
+one click can't buy a whole list or post a whole bag: the game takes one buy or one post per click
+or key press, whatever the addon. Anything that clicks or presses for you breaks the game's rules
+and can get your account banned. What Itemdex does instead: it works out the whole list, and each
+click (or press of your key) does the next one.
 
 
-1. INSTALL (once)
------------------
+THE EASY WAY: ITEMDEX SYNC
+--------------------------
+Itemdex Sync is a small program for the Windows PC you play on (from the website's Addon page). It
+installs and updates this addon, and after every hourly auction house snapshot it puts fresh prices,
+and a fresh list of what's worth buying if you want one, in the addon's folder. With it running, skip
+sections 1 and 2: when the Itemdex window says "newer ones are in", click its Refresh button (or type
+/reload) to load them. That click is the only step left, as the game reads new files only then.
+
+
+1. INSTALL BY HAND (once)
+-------------------------
 - Close the game completely.
 - The zip holds one folder, "Itemdex". Copy that folder into the game's AddOns folder, usually
       C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns
@@ -22,11 +35,12 @@ itself (Blizzard doesn't allow addons to, and it shouldn't).
 - The first install needs the game restarted; /reload doesn't find a new addon.
 
 
-2. GET YOUR DATA.LUA (whenever you want fresh prices or a new list)
--------------------------------------------------------------------
+2. GET YOUR DATA.LUA BY HAND (whenever you want fresh prices or a new list)
+---------------------------------------------------------------------------
 - On the Itemdex website's Addon page, pick the auction house your character uses (check the
-  faction and the server type) and click "Download Data.lua for selling". Get it just before you
-  sell: what similar gear is listed at counts for 12 hours after the website saw it.
+  faction and the server type), open "Rather do it by hand" and click "Download Data.lua for
+  selling". Get it just before you sell: what similar gear is listed at counts for 12 hours after
+  the website saw it.
 - To buy too, use the page's shopping list: it shows what's worth buying to resell (it sells,
   and the profit pays for the cut, the deposits and the clicks: by default at least 30% and 25
   silver a lot, which you can change). Set a budget and your free bag slots, then pick a basket
@@ -51,24 +65,43 @@ that's Itemdex. The "Itemdex" button under the auction house window, or /itemdex
 the window. Escape closes it too.
 
 The window, top to bottom:
-  Prices for ... made ...   Which Data.lua is loaded. Check it's your auction house.
+  Prices for ... made ...   Which Data.lua is loaded. Check it's your auction house. With Itemdex
+                            Sync, "newer ones are in" means the next hour's prices are there: click
+                            Refresh.
   Buy / Sell                The two tabs. With nothing left to buy, it opens on Sell.
+  List (Buy tab)            Which list Buy buys from, with Itemdex Sync: click it to pick another
+                            (see BUYING).
   24 Hours (Sell tab)       How long your auctions last. Click to change: 2, 8 or 24 hours.
                             Longer auctions cost a bigger deposit.
   Scan list / Scan bags     Searches again. It never buys or posts.
   ?                         Prints the settings and commands in chat.
-  Budget line               Budget, spent and left for this Data.lua; what you bought or posted
-                            this visit; "scanning 4/12..." while it searches.
+  Budget line               Budget, spent and left for this Data.lua, or for today with one of
+                            Itemdex Sync's hourly lists ("a day"); what you bought or posted this
+                            visit, and which list; "scanning 4/12..." while it searches.
   The list                  What's next is highlighted. Hover a line for the item's tooltip; on
                             the Sell tab it also shows what Itemdex compared the item with and why
-                            it will or won't post it.
-  Sort (Sell tab)           Under the list: "Sort: ready first" or "Sort: by bag". Click to switch.
+                            it will or won't post it. 12 lines a page at first: drag the window's
+                            bottom-right corner for more. The mouse wheel turns the pages.
+  Box over the list (Sell)  Ticks every line shown, or unticks them all.
+  Under the list (Sell)     The pages, then "All" and a button per bag: click a bag to show and
+                            post only what's in it (see SELLING). Then "Sort: ready" or
+                            "Sort: bags": click to switch.
   The line under the list   Says exactly what the big button does next, and why.
   Big button                Buy, Confirm, Post or Confirm post.
   Skip                      Leaves that one out (for this visit) and moves on.
-  Save                      Shows up once you've bought or posted: same as /reload, so the game
-                            saves what Itemdex counted.
+  Save / Refresh            Same as /reload: the game saves what Itemdex counted, your bags and your
+                            auctions, and loads the newest prices and list. "Save" shows up once
+                            you've bought or posted, "Refresh" when Itemdex Sync has newer ones.
   Last line                 What just happened. Important messages also go to chat.
+
+A KEY FOR BUY AND POST
+- Escape > Options > Keybindings > AddOns > Itemdex. Give "Buy or post the next one" a key you
+  don't use for anything else (or Shift + mouse wheel). Each press does what one click on the big
+  button does: one buy, one confirm or one post. You can also bind "Skip the next one" and "Open
+  or close the Itemdex window".
+- The key works only with the auction house open. Pressed elsewhere, it says so in chat.
+- Updated from an older Itemdex and the key isn't in the list? Restart the game once.
+- For a macro: /click ItemdexActionButton clicks the big button.
 
 
 BUYING (Buy tab)
@@ -84,6 +117,16 @@ BUYING (Buy tab)
 - What it buys: only what's on your list; only at or under your max price each; never more than the
   count you picked; never past your budget; never more gold than you have; never your own auctions.
   What you buy arrives in your mailbox. Spending and counts are kept per Data.lua.
+- Pick the list in game: with Itemdex Sync, the file holds every ready-made list (Most profit,
+  Surest sellers, Fewest clicks, First try) and your own, if you sent one from the website. The
+  List button at the top of the Buy tab says which one Buy buys from: click it and pick another,
+  and Itemdex searches for that one. "Nothing: only sell" buys nothing. Your pick stays until you
+  pick another, here or in Itemdex Sync's window (its pick then counts, as the newer one).
+- With one of Itemdex Sync's hourly lists: the budget is a day's (it starts over at midnight, your
+  time), and the list starts over with every snapshot. It never buys more of an item than is worth
+  having at once while what it bought in the last 14 days is unsold ("you have 1 unsold: sell
+  first"). A sale counts once the auction house's mail about it has been in your open mailbox. Your
+  own list, sent from the website, keeps its counts and its budget until you send another.
 
 
 SELLING (Sell tab)
@@ -104,12 +147,17 @@ SELLING (Sell tab)
 - Ticked items get posted. Trade goods and consumables start ticked, and so does anything in the
   website's sell plan. Gear and everything else start unticked, so nothing you wear goes up by
   mistake; type /itemdex gear on to tick weapons and armor too. Click a box to change it: Itemdex
-  remembers your choice for that item.
+  remembers your choice for that item. The box over the list ticks every line shown (or unticks
+  them all).
+- Sell one bag: click its button under the list ("All" shows every bag again). The list then shows
+  only what's in that bag, and Post puts up only what's ticked in it: click the bag, tick the box
+  over the list, then click Post (or press your key) once per line. Stackable goods go up a stack
+  at a time from that bag, so what goes up is that bag's own, never what you keep in another.
 - The line under the list shows the next post, the reason for the price and the deposit, e.g.
       Next: post 20 x Thorium Ore at 1g 99s each (24 Hours)
       just under the cheapest, 2g 0s 0c - deposit 1s 20c
-  Click Post. Stackable goods: everything you carry of it goes up in one auction. Gear: one item
-  per click.
+  Click Post. Stackable goods: everything you carry of it goes up in one auction (with one bag
+  shown, a stack at a time). Gear: one item per click.
 - After each post the button says "Wait 2 s" and counts down: the auction house turns posts down
   when they come too fast ("You're doing that too fast", "The Auction House is busy"). If it
   turns one down anyway, nothing was posted, the item stays in your bags, and the wait doubles
@@ -132,7 +180,7 @@ SELLING (Sell tab)
 - Without a click, Post walks down the ticked lines: check marks first, then the X's, one by one,
   for you to post anyway or Skip. A skipped line says so; click it to bring it back.
 - The list is sorted once every price is in, so lines don't move while you work: check marks
-  first (ticked ones first), then X's. "Sort: by bag" (the button under the list, or
+  first (ticked ones first), then X's. "Sort: bags" (the button under the list, or
   /itemdex sort bag) keeps your bags' order instead.
 - Sometimes the game asks you to confirm a post (before the weekly maintenance it warns that
   unsold auctions come back early and you lose the deposit). The button then says "Confirm post":
@@ -190,13 +238,21 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex gear on         tick weapons and armor to sell, like trade goods [off]
   /itemdex sort bag        order the Sell list as your bags hold it; "ready" for check marks
                            first [ready] (the button under the list)
-  /itemdex reset           forget what you bought from the current Data.lua (its budget starts over)
+  /itemdex reset           forget what you bought from the current list (its budget, or today's, starts over)
   /itemdex help            this list, in chat (the ? button)
 
 
 MESSAGES
   "No prices yet", "over 29 days old", "newer than your Itemdex addon"
-        Get a fresh Data.lua (or a fresh addon) from the website, then /reload.
+        Run Itemdex Sync, or get a fresh Data.lua (or a fresh addon) from the website, then /reload.
+  "Newer prices are in, and 12 things to buy"
+        Refresh brought the next snapshot's prices and list. Open the auction house.
+  "No newer prices were there. Is Itemdex Sync running on this PC?"
+        Refresh loaded the same file again. Look for the gold coin by the clock in Windows; its window
+        says when it last got prices, and what's wrong if it couldn't.
+  "You still have what your list wants, unsold"
+        An hourly list wants no more of what Itemdex bought before and you haven't sold. Sell it, then
+        open your mailbox so Itemdex sees it sold.
   "Scan done: 5 to buy"                       Click Buy.
   "Bought 3 x Runecloth for 3g 54s"          Done. It's in your mailbox.
   "the price went up...", "the price jumped...", "isn't for sale at that price any more",
@@ -204,7 +260,8 @@ MESSAGES
         Nothing was bought. Click Scan list to check prices again.
   "The price quote ran out"                   Click Buy for a fresh quote.
   "What's left on your list costs more than your budget has left", "budget ... is used up"
-        Raise the budget on the website and download a new Data.lua (or /itemdex reset).
+        Raise the budget (in Itemdex Sync's window, or on the website and download a new Data.lua), or
+        type /itemdex reset.
   "won't buy N of your list's items: they have no count"
         An old Data.lua. Download a fresh one.
   "No answer from the auction house..."
@@ -253,11 +310,14 @@ and nobody else's name, not even a buyer's.
 To see them on the website:
   1. In game, open your mailbox. Itemdex says in chat what it found, e.g.
        Itemdex: Your auctions, from the mail: 20 sold, 37s 81c to you after the cut; 1 came back
-  2. Type /reload, or log out. That's when the game writes the file.
-  3. On the website, open Your bags (linked from the Addon page) and pick
+  2. Click Refresh or Save in the Itemdex window, type /reload, or log out. That's when the game
+     writes the file.
+  3. On the website, open Your bags. With Itemdex Sync running on the same PC, click Connect there
+     once and allow it when the browser asks: from then on the page updates by itself. Without it,
+     open "Rather pick the file yourself?" and pick
        World of Warcraft\_forever_\WTF\Account\<your account>\SavedVariables\Itemdex.lua
-     (not the Itemdex.lua in Interface\AddOns). Pick it again whenever you want it fresh.
-Your browser reads the file there: only the item numbers go to the website. It lists each item in
+     (not the Itemdex.lua in Interface\AddOns), again whenever you want it fresh.
+Your browser reads the file: only the item numbers go to the website. It lists each item in
 your bags with its usual price on your faction's auction house, the cheapest listing, sales per
 day, and how much more it would net at Blackwater after its 15% cut (Alliance and Horde never
 trade, so the other faction's house isn't offered). Under that, Your auctions: when each went up,

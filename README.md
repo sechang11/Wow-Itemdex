@@ -109,6 +109,14 @@ python dex.py serve --demo --open
 
 ## The website
 
+Every page is in the nav bar, in groups: looking things up, what sells, the game, and the Lab. (On a phone
+the bar is behind the *Menu* button.) Pages with an auction house to pick open on the one you picked last
+in that browser. Every chart starts with its answer in a sentence and has its numbers as a table under
+it; the fine print is folded away (*Finer filters*, *How do we find deals?*). The site says **usual price**
+for what the code and this file call the regular price.
+
+- **Home:** what the site can do for you, as questions, each with a taste of the answer (today's best
+  deals, what sells the most, how often auctions sell by price), and the words the site uses.
 - **Auction House:** browse one house like the in-game browser. Every auction gets its own row:
   stack size on the icon, level, time left, and bid and buyout per unit, cheapest first within
   each item. Or switch to one row per item. Blizzard's data doesn't include sellers. Filters:
@@ -125,51 +133,57 @@ python dex.py serve --demo --open
   - buyout per unit range
   - equipment slot
   - **Deals only**: far below the regular price
-  - **Below vendor price**: buy, then sell to a vendor for profit
+  - **Under vendor price**: buy, then sell to a vendor for profit
 
   Columns sort on click, and you can share the filtered view by URL. Click an auction to open the
   item's price history. Prices show as gold, silver and copper coins, every coin down to copper as
   the in-game auction house does. In the one-row-per-item view, each item also shows its regular
-  price with how much history it stands on ("8 d of data"), and its **sales**: units sold per day
+  price with how much history it stands on ("from 8 days of prices"), and its **sales**: units sold per day
   and their usual price over the last 7 days ([estimated](#estimated-sales)). Every price is a
   buyout: auctions you can only bid on are listed, but never move a price. Click a row to see
   every auction for that item: stack size, bid, buyout each, buyout total and time left.
-- **Deals / Price spikes:** listings far below or above their regular price, across all tracked
+- **Deals / Price spikes:** listings far below or above their regular price, on your house or across all tracked
   houses, with the same history and sales columns.
-- **Itemdex:** search every known item.
-- **Addon** (unlisted): pick deals for a shopping list, cap it to a budget, and download it for the
-  [in-game addon](#in-game-addon). It isn't in the menu: open `/#/addon`.
-- **Lab** (unlisted, `/#/lab`): our trading experiment.
+- **Best sellers:** what sells on one house, estimated over the last week, in six views, each a chart of
+  bars (25 of up to 100; hover one for its numbers):
+  - **Most gold** and **Most sold:** single items by gold or units a day, of everything or one category.
+  - **Greens by suffix:** gear with a random suffix (nearly always greens). A *Gypsy Tunic of the Eagle*
+    and one *of the Bear* are two items to the other views, so none of them comes near the top, though
+    together they sell for more than any single item. Here every suffix is a bar, with the stats it adds, by
+    gold a day, units a day, price each or how often it sells, for all gear or one kind (cloth, leather,
+    one-hand weapons...). A click on a suffix lists the items that carry it best. Folded under them, a map of
+    every suffix on every kind of gear (`GET /api/lab/demand`).
+  - **By category:** which categories bring in the gold. A click opens a category's own best sellers.
+  - **Surest to sell** and **Hardly ever sells:** of an item's auctions at a normal price (within 10% of the
+    usual one) over two weeks, how many sold, for items with 10 or more. Ranked by what the record makes
+    likely: 40 sold of 40 says at least 96%, 10 of 10 at least 86% (`GET /api/lab/sellers`).
+
+  All but the last two are `GET /api/lab/top` (`group`, `by`, `class`, `kind`, `suffix`).
+- **When to sell:** when people buy, by hour of day in your time, and whether it matters when you post
+  (`GET /api/lab/hours`).
+- **How to price:** the share of auctions that sell at each price against the usual one
+  (`GET /api/lab/sellthrough`).
+- **All items:** search every known item.
+- **Addon:** [Itemdex Sync](#itemdex-sync), the program that keeps the [in-game addon](#in-game-addon) up
+  to date, and the shopping list: deals worth buying, capped to a budget, for the addon to buy.
+- **Your bags:** what's in your bags and what became of your auctions, priced; see
+  [In-game addon](#in-game-addon).
+- **Lab:** our trading experiment.
   - **Playbook:** strategies an AI drew up from the live data.
-  - **E1 Gap flips:** the playbook's first experiment, ready to run.
+  - **Gap flips:** the playbook's first experiment (E1), ready to run.
     - It finds commodities with a few cheap units under their wall: the price at which a fifth of
       all units are listed.
     - It buys at most at wall × 0.95 ÷ 1.12, and only when those units are under 15% of supply.
     - It posts 1c under the cheapest listing left, never above the wall.
     - Pick items and a budget, then download the plan as `Data.lua`: the addon's shopping list, with a
       post target for each item.
-  - **Best & worst sellers:** for one house, or one of its categories, a chart of how many items
-    sell how well (the share of their fairly priced auctions that sold over two weeks, of items with
-    10 or more) or how much (units a day), and the 20 best and 20 worst as bars. Ranked by how sure
-    the share is: 40 of 40 sold ranks over 10 of 10. The worst by amount are the listed items whose
-    stock would take longest to clear (`GET /api/lab/sellers`). Below, every best seller by item,
-    base item, random suffix or category, by units or gold a day, with its sold share and time to sell.
-  - **Demand:** weapons and armor on one house as a heatmap: kinds of gear (cloth, leather, mail,
-    plate, cloaks, rings, off-hands, one-hand, two-hand, ranged) by random suffix (only greens have
-    one), then gear without a suffix by quality. Colored by sell chance (the share of fairly priced
-    auctions bought over two weeks; 10 ended or more) or by units sold a day, with a readout per
-    cell on hover or focus and a table view (`GET /api/lab/demand`).
-  - **Timing:** when things sell, by hour of day, and whether the hour an auction is listed changes
-    its odds.
-  - **Price & speed:** the share of auctions that sold at each price level against the regular price,
-    and how fast.
   - **Journal** and **Guide:** what we did and how to run an experiment.
 
   The documents are Markdown files in `itemdex/static/lab/`.
 - **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the
   long-term average price, estimated sales, the cheapest listings, and deal history.
 - **Check now:** the top bar shows how old the snapshot is and when Blizzard's next one is due
-  ("snapshot 8m ago · next ~7:32 PM"). *Check now* asks Blizzard right away instead of waiting for
+  ("Prices from 6:32 PM · next ~7:32 PM"). *Check now* asks Blizzard right away instead of waiting for
   the collector, and redraws the page if there's a newer snapshot; otherwise it says when the next
   is due. Blizzard publishes once an hour (on WoW: Forever, at the same minute every hour), so it
   can't fetch anything sooner than that. It asks at most once a minute, however many people click,
@@ -206,23 +220,69 @@ Add `--demo` to any command to point it at the demo database, or `--db path` for
 The Itemdex addon (`itemdex/addon/Itemdex`) buys your shopping list and prices your bags at the
 auction house. Blizzard only lets an addon buy or post as the direct result of a click or key
 press, so it's one click per auction: it can't run on its own, and nothing should (that's
-botting, against the game's terms and Blizzard's API terms).
+botting, against the game's terms and Blizzard's API terms). One click can't buy a whole list or
+post a whole bag either; what the addon does is line them up, so each click, or each press of a
+key bound to it (`Bindings.xml`: *Options, Keybindings, AddOns, Itemdex*), does the next one.
 
-Addons can't reach the internet. The website's **Addon** page makes a `Data.lua` file instead.
-The page is unlisted: it's not in the menu, but anyone with the address (`/#/addon`) can open it,
-and the download (`/downloads/Itemdex.zip`) isn't password-protected.
-1. Download the addon there (`/downloads/Itemdex.zip`) and extract it into
+Since 2.9 the window can be dragged bigger (more lines a page; the mouse wheel turns them), the Sell
+tab has a box that ticks every line and a button per bag to show and post one bag only (a stack at a
+time, so what goes up is that bag's), and the Buy tab picks which list to buy from when the file
+carries several (Itemdex Sync's).
+
+Addons can't reach the internet. The website makes a `Data.lua` file with its prices and your shopping
+list instead, and the game reads it on `/reload`.
+
+### Itemdex Sync
+
+Itemdex Sync (`itemdex/sync`, version 1.0, for Windows 10 and 11) does the file work, so nothing needs
+downloading, unzipping or uploading by hand. It's a PowerShell script with a small window and an icon by
+the clock, with nothing to install: the Addon page has it (`/downloads/ItemdexSync.zip`, with the site's
+address in `site.txt`), `Itemdex Sync.cmd` starts it, and `README.txt` in it is its manual.
+
+- **Every hour**, once the site has Blizzard's next snapshot (it asks `GET /api/addon/info`, every minute
+  from when one is due), it puts a new `Data.lua` in `_forever_\Interface\AddOns\Itemdex`: that
+  snapshot's prices, and a basket made anew from it (`GET
+  /api/addon/sync?source=&basket=&budget=&slots=&back=&gain=`; without `basket`, prices only), or your
+  own list, sent from the Addon page, with fresh prices around it (`POST /api/addon/data` with its
+  `list` id, and `baskets` for the rest). Every ready-made basket, and your own list, goes in the file
+  too (`baskets`, with `pick` the one picked in the program), so the game can switch between them
+  (addon 2.9). It installs and updates the addon the same way, from `/downloads/Itemdex.zip`. Files are
+  replaced whole or not at all.
+- **In game** the Itemdex window says *newer ones are in* once the next snapshot's file should be there,
+  and its **Save** button becomes **Refresh** (addon 2.8): a `/reload`, which loads the file and makes the
+  game save the addon's own. Games read addon files only then, so this click can't be automated, and
+  nothing here touches the running game.
+- **Hourly lists** (`Data.lua` says `sync`, `daily`, `basket` and `due`) keep a budget a day, by your
+  clock, whatever the number of files, and what was bought from a snapshot counts however often it's
+  fetched. Each entry says the most worth `hold`ing at once (a quarter of a week's sales; one of a piece
+  of gear): the addon doesn't buy more while what it bought in the last 14 days is unsold. Your own list
+  has an id (`list`), so what was bought from it counts until you send another.
+- **Your browser** can reach it, on that PC only, at `http://127.0.0.1:47815`: `GET /status`,
+  `GET /saved` (the addon's saved file, for Your bags), `POST /settings`, `POST /list` and
+  `POST /refresh`. It answers only pages of the site in `site.txt` (by their `Origin`, and the `Host`
+  must be this PC). The pages ask only after you click **Connect**, since browsers ask you whether a
+  website may reach apps on your device (Chrome's *Local Network Access*), and from then on by themselves.
+- It finds the game by the running process, the registry, Battle.net's records and the usual folders, or
+  you pick it; your auction house by your characters' faction. Your choices are kept in
+  `%APPDATA%\Itemdex Sync\settings.json`. For testing: `-Once` does one round without a window, and
+  `-Site`, `-Game`, `-SettingsFile` and `-Port` point it elsewhere.
+
+### By hand
+
+1. Download the addon from the Addon page (`/downloads/Itemdex.zip`) and extract it into
    `World of Warcraft\_forever_\Interface\AddOns`, so you get `AddOns\Itemdex\Itemdex.toc` (not
    `Itemdex\Itemdex`). Restart the game. If the AddOns list says *Out of date*, tick *Load out of
    date AddOns*. `HOW-TO.txt` in the zip explains every button.
-2. Pick the auction house and click **Download Data.lua for selling**: the prices the addon sells
-   by, with no shopping list. To buy too, use the shopping list below it (see *Buying to resell*
-   below): set your budget, free bag slots and auction length, pick a **basket** (or tick your own;
+2. Pick the auction house and click **Download Data.lua for selling** (under *Rather do it by hand*): the
+   prices the addon sells by, with no shopping list. To buy too, use the page's shopping list (see
+   *Buying to resell* below): set your budget, free bag slots and auction length, pick a **basket** (or tick your own;
    nothing starts ticked), then **Download Data.lua with this list**. Hovering a column name explains it.
    Save the file in the Itemdex folder named exactly `Data.lua` (replacing the old one), and type
    `/reload` in game.
 3. At the auction house the Itemdex window opens and searches by itself. Each purchase or post is
    one click; stackable goods take a second click to confirm the final price.
+
+### At the auction house
 
 **Buying** (*Buy* tab): the line under the list says what the next click does, e.g. "Next: buy 3 x
 Runecloth at 1g 18s each = 3g 54s". Click **Buy**, or **Skip** it. Gear is bought on that click.
@@ -294,7 +354,7 @@ and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` tic
 armor to sell; `sort ready|bag` orders the Sell list; `reset` forgets what you bought from the
 current list; `help` lists them all, with the Sell tab's marks. The
 game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button
-does a `/reload`.
+(**Refresh** when Itemdex Sync has newer prices) does a `/reload`.
 
 `Data.lua` (version 2) also carries the house's `cut` and an optional sell plan, `targets`: per
 item, the most to post at (`price`), optionally the least (`floor`) and a `note`. The site makes one
@@ -309,11 +369,12 @@ taken. Addons before 2.1 skip these; 2.1 grouped by suffix name, so it finds not
 `Data.lua` holds Blizzard API data, so the addon refuses one older than 29 days. The prices are
 for the auction house you picked on the website: use them at that house.
 
-**Your bags** (`/#/bags`, unlisted, linked from the Addon page): since 2.4 the addon keeps each
+**Your bags** (`/#/bags`): since 2.4 the addon keeps each
 character's bags in its saved file (`ItemdexSettings.bags["Name - Realm"] = {t, faction, items =
 {{bag, slot, id, n, link, bound}}}`, the faction since 2.5), updated as the bags change and written
-by the game on `/reload` or logout. The page reads that file
-(`WTF\Account\<account>\SavedVariables\Itemdex.lua`) in the browser with a small Lua table reader,
+by the game on `/reload` or logout. The page gets that file
+(`WTF\Account\<account>\SavedVariables\Itemdex.lua`) from Itemdex Sync by itself every time the game
+writes it, or you pick it. It reads it in the browser with a small Lua table reader,
 keeps what it read in the browser's local storage until **Forget my bags**, and sends only item IDs
 and the bonus IDs of their links to `POST /api/bags` (`{"items": [{"id", "bonus"}]}`), which answers
 with each item's usual price, cheapest listing, units listed and sales per day on every house. The
@@ -347,7 +408,7 @@ item listed under its resale price after the cut (the usual sale price over the 
 least 5 sold, else a regular price backed by a market or by sales) and gives each a verdict:
 - **doesn't sell:** a fairly priced listing (0.9–1.1× the regular price) of it is bought less than
   20% of the time. That's its own share of the fairly priced auctions that ended over two weeks,
-  pulled toward its group's: gear with a random suffix (only greens have one) groups by suffix
+  pulled toward its group's: gear with a random suffix (nearly always greens) groups by suffix
   stats, slot, armor or weapon type and 10-level bracket; other gear, which is just the item, by
   slot, type, quality and bracket (blue leather chests at 40–49); anything else stands alone. The
   group is pulled toward the category, and the category toward the house.
@@ -471,7 +532,7 @@ stock at a steady price keeps them.
 long it was up, and how many units have been bought from it (`auctions.bought`: stacks often go a
 few at a time). Every ended auction is added to two tables, `outcomes` and `listing_hours`:
 - how much of it was bought: the share of its units, so a stack of 20 that sold 15 and ran out
-  counts 0.75, gear 1 or 0. (Until 2026-12-20 only a stack bought whole counted, and Thistle Tea
+  counts 0.75, gear 1 or 0. (Until 2026-12-21 only a stack bought whole counted, and Thistle Tea
   showed 5% of its auctions sold while 5,600 sold a day: some consumables and ammo look slow until
   those days age out of the 14);
 - its price against the item's regular price, in levels from under 0.8× to 2× and over;
@@ -649,7 +710,7 @@ itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
 itemdex/sales.py     estimated sales: what changed between two snapshots, and how auctions ended
 itemdex/lab.py       the Lab's market statistics: best sellers, hours, sell-through by price
 itemdex/buying.py    buying to resell: sell chance (pooled with similar gear), fees, the margin,
-                     the buying order; the Demand heatmap's numbers
+                     the buying order; the numbers of the map under Greens by suffix
 itemdex/static/lab/  the Lab's documents: playbook, journal, guide (Markdown)
 itemdex/retention.py the 30-day limit from Blizzard's API terms
 itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily

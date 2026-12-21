@@ -209,7 +209,7 @@ CREATE TABLE IF NOT EXISTS outcomes (
   day INTEGER NOT NULL,     -- the UTC day they ended, as the unix time of its midnight
   bucket INTEGER NOT NULL,  -- price ÷ regular price, by sales.PRICE_EDGES
   ended INTEGER NOT NULL,   -- auctions gone
-  -- of those, bought; the rest ran out or were cancelled. Since 2026-12-20 an auction counts for the
+  -- of those, bought; the rest ran out or were cancelled. Since 2026-12-21 an auction counts for the
   -- share of its units bought, so a stack that sold 15 of 20 and ran out counts 0.75 (before, only a
   -- stack bought whole counted, and none of a stack that went a few at a time)
   sold REAL NOT NULL,
@@ -240,6 +240,20 @@ CREATE TABLE IF NOT EXISTS sales (
   value INTEGER NOT NULL,     -- what they cost in all, in copper
   price INTEGER,              -- what the middle one cost (median); NULL in rows from before it was kept
   PRIMARY KEY (source_id, variant_id, taken_at)
+) WITHOUT ROWID;
+
+-- What sold over the last week, per variant, listed now or not: the best sellers (lab.top). `current`
+-- has the same numbers but only for what is listed now, so an item that sold out would drop off the
+-- list, and a green with a suffix, often one of a kind, nearly always does. Remade with `current`.
+CREATE TABLE IF NOT EXISTS sold_week (
+  source_id INTEGER NOT NULL,
+  variant_id INTEGER NOT NULL,
+  item_id INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,  -- the snapshot it was worked out at
+  sold7 INTEGER NOT NULL,     -- units sold over the last 7 days (estimated)
+  sold_day REAL NOT NULL,     -- the same per day, over the hours actually watched
+  sale_price INTEGER,         -- typical (median) price those sold at, per unit
+  PRIMARY KEY (source_id, variant_id)
 ) WITHOUT ROWID;
 """
 

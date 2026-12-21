@@ -10,13 +10,7 @@
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="#/ah"><span class="brand-mark" aria-hidden="true"></span>Itemdex</a>
-    <nav class="nav" aria-label="Main">
-      <a href="#/ah" data-nav="ah">Auction House</a>
-      <a href="#/deals" data-nav="deals">Deals</a>
-      <a href="#/spikes" data-nav="spikes">Price spikes</a>
-      <a href="#/dex" data-nav="dex">Itemdex</a>
-    </nav>
+    <a class="brand" href="#/home"><span class="brand-mark" aria-hidden="true"></span>Itemdex</a>
     <form class="search" id="search" role="search">
       <input id="search-input" type="search" placeholder="Search items" aria-label="Search items" autocomplete="off">
     </form>
@@ -24,7 +18,37 @@
       <span class="status-text" id="status"></span>
       <button type="button" class="check-now" id="check-now" title="Ask Blizzard for a newer auction house snapshot now" hidden>Check now</button>
     </div>
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
   </div>
+  <nav class="nav" id="nav" aria-label="Main">
+    <div class="nav-inner">
+      <div class="nav-group">
+        <a href="#/home" data-nav="home" title="Where to start">Home</a>
+      </div>
+      <div class="nav-group">
+        <a href="#/ah" data-nav="ah" title="Every auction, laid out like in the game">Auction House</a>
+        <a href="#/deals" data-nav="deals" title="Listed far under the usual price right now">Deals</a>
+        <a href="#/spikes" data-nav="spikes" title="Far over the usual price right now: a good moment to sell">Price spikes</a>
+        <a href="#/dex" data-nav="dex" title="Look up any item and see how its price moved">All items</a>
+      </div>
+      <div class="nav-group">
+        <a href="#/sellers" data-nav="sellers" title="What sells: by gold, by number, greens by suffix">Best sellers</a>
+        <a href="#/when" data-nav="when" title="When buyers are around">When to sell</a>
+        <a href="#/pricing" data-nav="pricing" title="How the price you ask changes the odds that it sells">How to price</a>
+      </div>
+      <div class="nav-group">
+        <a href="#/addon" data-nav="addon" title="Buy and sell in the game, one click each">Addon</a>
+        <a href="#/bags" data-nav="bags" title="What your bags are worth, and what sold">Your bags</a>
+      </div>
+      <div class="nav-group" role="group" aria-label="Lab: our trading experiment">
+        <span class="nav-label" aria-hidden="true" title="Our experiment: can an AI make gold on the auction house?">Lab</span>
+        <a href="#/lab?tab=playbook" data-nav="lab:playbook" title="Our strategies for making gold, and how we test them">Playbook</a>
+        <a href="#/lab?tab=flips" data-nav="lab:flips" title="The first strategy, ready to run">Gap flips</a>
+        <a href="#/lab?tab=journal" data-nav="lab:journal" title="What we tried and what happened">Journal</a>
+        <a href="#/lab?tab=guide" data-nav="lab:guide" title="How to run an experiment, step by step">Guide</a>
+      </div>
+    </div>
+  </nav>
 </header>
 <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
 <main id="app" class="page" tabindex="-1"></main>

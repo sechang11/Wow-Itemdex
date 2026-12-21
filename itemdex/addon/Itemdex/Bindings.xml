@@ -1,0 +1,11 @@
+<Bindings>
+	<Binding name="ITEMDEX_NEXT" header="ITEMDEX" category="ADDONS">
+		ItemdexNext()
+	</Binding>
+	<Binding name="ITEMDEX_SKIP" category="ADDONS">
+		ItemdexSkip()
+	</Binding>
+	<Binding name="ITEMDEX_TOGGLE" category="ADDONS">
+		ItemdexToggle()
+	</Binding>
+</Bindings>
