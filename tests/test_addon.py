@@ -275,7 +275,28 @@ class DataFileTests(unittest.TestCase):
         text = addon.data_file(conn, house, [], 0, now=NOW)
         self.assertEqual(lua_balance(text), [])
         self.assertIn('  ["70:12727"] = 5000,', text.split(" prices = {")[1].split(" worth = {")[0])
-        self.assertIn(' worth = {\n  ["70:12727"] = 10000,\n },\n pace = {\n  ["70:12727"] = 21.33,\n },', text)
+        self.assertIn(' worth = {\n  ["70:12727"] = 10000,\n },\n sales = true,\n pace = {\n  ["70:12727"] = 21.33,\n },', text)
+        # `worth` tells what has a sales average: also when the two are the same, and not for what sold too rarely
+        for sold, price, there in ((8, 10_000, True), (4, 5_000, False)):
+            with conn:
+                conn.execute("UPDATE sold_week SET sale_price = ?, sold7 = ?", (price, sold))
+            text = addon.data_file(conn, house, [], 0, now=NOW)
+            self.assertIn('  ["70:12727"] = 10000,', text.split(" prices = {")[1].split(" worth = {")[0])
+            self.assertEqual('["70:12727"]' in text.split(" worth = {")[1].split(" sales = true,")[0], there, sold)
+
+    def test_what_waits_for_a_better_price(self):
+        # (price it could go up at, average, from sales, a suffix, stacks): right on its share it goes up, a copper under it waits
+        for average, from_sales, suffix, stacks, share in ((1_000, True, True, False, 1_000), (1_000, False, True, False, 750),
+                                                           (1_000, False, False, False, 900), (1_000, True, False, True, 900),
+                                                           (1_000, False, False, True, 810)):
+            self.assertEqual([addon.would_wait(share + n, average, from_sales, suffix, stacks) for n in (-1, 0)], [True, False], share)
+        # the addon and the site's hints go by the same numbers
+        lua = (addon.ADDON_DIR / "Itemdex.lua").read_text(encoding="utf-8")
+        fast = lua[lua.index("local FAST = {"):].split("\n}")[0]
+        self.assertEqual({k: float(re.search(rf"\b{k} = ([\d.]+)", fast)[1]) for k in addon.ASK}, addon.ASK)
+        app = (Path(addon.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        a = addon.ASK
+        self.assertIn(f"const ASK = {{ gear: {a['gear']}, plain: {a['plain']}, stacks: {a['stacks']}, scarce: {a['scarce']} }};", app)
 
     def test_what_goes_to_a_vendor(self):
         # gear, gear that sells under once a day, and what stacks: just under its share, and on it

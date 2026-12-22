@@ -19,13 +19,14 @@
 -- down the list, with all your gold but what you keep back for deposits (`keep`), until you have
 -- `limit` things to sell.
 --
--- What it asks (FastPrice): as much as buyers are likely to pay. A bit under its usual price, or half more
--- than that price when it sells fast and few are up. 1c under a cheaper seller, unless they ask so little that
--- they'll be bought anyway. Came back unsold? That's mostly someone undercutting you, or luck: the same again, until
--- the third time. Never under what a vendor pays, nor, until then, under what Itemdex paid. What a vendor pays
--- nearly as much for goes to a vendor (it says so, there too). The +10% and -10% buttons put your own touch on it,
--- item by item. Every auction is noted down with what its price was based on (RecordPost): the website's Your bags
--- page works out from that whether this works.
+-- What it asks (FastPrice): 1c under the cheapest other seller of the very same thing. When that's less than it
+-- sells for on average, Itemdex holds it back (an X) until it's worth selling. Nobody else sells one? Then it's
+-- scarce, and goes up for half more than its usual price; for the usual price once it came back unsold. Never under
+-- what a vendor pays. What a vendor pays nearly as much for goes to a vendor (it says so, there too). The +10% and
+-- -10% buttons put your own touch on it, item by item. Every auction is noted down with what its price was based on
+-- (RecordPost): the website's Your bags page works out from that whether this works.
+-- You can start at any line and press on: the next one is the next ticked line under it (NextRow).
+-- The Unsold tab lists what hasn't sold yet, and how long you've had it (My.Track), the longest first.
 -- Until 3.0 it held out for 150% whatever the item, and held back
 -- whatever others sold near the average: bags filled up. /itemdex patient on brings that back:
 --
@@ -55,7 +56,7 @@
 local ADDON = ...
 local DATA_VERSION = 2            -- the newest Data.lua this addon reads; version 1 files still work
 local MAX_AGE = 29 * 24 * 3600    -- Blizzard's API terms: the data may be kept at most 30 days
-local WIDTH, HEIGHT = 404, 620    -- at first: 12 lines a page, next to the auction house on a 1365 x 768 screen
+local WIDTH, HEIGHT = 460, 620    -- at first: 12 lines a page, next to the auction house on a 1365 x 768 screen
 local MIN_HEIGHT = 500            -- the smallest it gets (8 lines); drag its corner for more lines a page
 local MAX_WIDTH, MAX_HEIGHT = 900, 1600
 local ROW_H, ROW_TOP = 30, -104
@@ -63,11 +64,14 @@ local BOTTOM = 156                -- under the list: the page and bag buttons, w
 local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false, sort = "ready",
                    patient = false, keep = 30000, limit = 40 }  -- keep: copper; limit: things to sell at once; duration 3: 24 h
 local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 }, keep = { 0, 10 ^ 9 }, limit = { 1, 500 } }
-local FAST = { start = 0.95,         -- the price to ask: this much of the usual one...
-               buyers = 2, scarce = 1.5,  -- ...or this much, with so many buyers a day for each one up, yours too
-               over = 1.10,          -- ...or, for things that stack, this much: buyers always take the cheapest
-               bargain = 0.8,        -- who asks under this much of it gets bought anyway: no need to go under them
-               tries = 3, drop = 0.75,  -- came back unsold this often: time to let it go, for this much of that each time
+local FAST = { scarce = 1.5,         -- nobody else sells one: ask this much of its usual price. Never more, whoever is up
+               gear = 0.75, plain = 0.9,  -- too few sold last week for an average: about this much of its usual price
+                                     -- (gear with a suffix, everything else)
+               stacks = 0.9,         -- the cheapest of what stacks is a hair under its average most of the time: an X
+                                     -- only when it's under this much of it
+               tries = 3, days = 3,  -- less than you paid is an X too, until it came back this often, or you've had it
+                                     -- for this many days
+               grace = 3 * 86400,    -- what left your bags unexplained is forgotten after so many seconds (My.Track)
                vendor = 0.6, slow = 0.3, stack = 0.8,  -- a vendor who pays this much of the usual price is the better
                                      -- deal: for gear, for gear that sells less than once a day, for things that stack
                pause = 1.5,          -- seconds the button rests when it goes from selling to buying, or back
@@ -96,7 +100,7 @@ local GREY, GREEN, RED = "|cff9aa3ad", "|cff53c556", "|cffff6060"
 local MARK_YES = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local MARK_NO = "Interface\\RaidFrame\\ReadyCheck-NotReady"
 local MARK_WAIT = "Interface\\RaidFrame\\ReadyCheck-Waiting"
-local SORTS = { ready = "Sort: ready", bag = "Sort: bags" }
+local SORTS = { ready = true, waits = true, old = true, bag = true }  -- the Sell list's orders (the Sort button)
 local BAGS = 5                    -- bag numbers 0 (the backpack) to 5 (a reagent bag)
 
 local AH = C_AuctionHouse
@@ -534,23 +538,31 @@ local function Up()
   return n
 end
 
--- Everything you have to sell already: auctions up, what's ticked in your bags, what's in your mailbox.
+-- Everything you have to sell already: auctions up, what's ticked in your bags (the X's too: they take up room
+-- just the same), what's in your mailbox. Not what goes to a vendor.
 function My.Stock()
   local n = (My.auctions or Up()) + My.Waiting()
   for _, row in ipairs(sell.rows) do
-    if row.checked and (row.state == "searching" or row.state == "skipped"
-        or (row.state == "ready" and (row.price or settings.patient))) then  -- not what a vendor pays more for
+    if row.checked and not row.vendor and (row.state == "searching" or row.state == "skipped" or row.state == "ready") then
       n = n + 1
     end
   end
   return n
 end
 
+-- An auction's item, as Itemdex keys them (older notes don't have it).
+function My.KeyOf(a)
+  if not a.key and a.id and type(ItemdexData) == "table" and type(ItemdexData.suffixes) == "table" then
+    a.key = Key(a.id, SuffixOf(a.link))
+  end
+  return a.key
+end
+
 -- How often this item came back unsold lately, since the last one that sold.
 function My.CameBack(key)
   local n, since = 0, time() - STOCK_DAYS * 86400
   for _, a in ipairs(Ledger().list) do  -- in the order they went up
-    if a.id and (tonumber(a.t) or 0) >= since and Key(a.id, SuffixOf(a.link)) == key then
+    if (tonumber(a.t) or 0) >= since and My.KeyOf(a) == key then
       if (tonumber(a.sold) or 0) > 0 then n = 0 elseif a.expired then n = n + 1 end
     end
   end
@@ -575,6 +587,183 @@ function My.Pace(itemID, suffix)
   return tonumber(type(d.pace) == "table" and d.pace[Key(itemID, suffix)]) or 0
 end
 
+-- What an item sells for on average: what the middle one of last week's sales went for. With too few sold to say,
+-- an estimate from its usual price, as sales sit under that: the middle one of 779 greens with a suffix at 73% of
+-- it, of 646 without one at 91% (December 2026). The second result says it's an estimate. (Data.lua's `sales` says that
+-- everything with a sales average has a usual price of its own in there. Files from before 3.2 don't tell.)
+function My.Avg(itemID, suffix)
+  local d, avg = Data(), Average(itemID, suffix)
+  if avg and d.sales and not (type(d.worth) == "table" and d.worth[Key(itemID, suffix)]) then
+    return math.max(1, math.floor(avg * (suffix and FAST.gear or FAST.plain))), true
+  end
+  return avg, false
+end
+
+-- How long you've had what hasn't sold yet (settings.held, one list per character): for each thing, when its units
+-- came, the oldest first. A unit counts while it's in your bags, up for sale or in your mailbox. What sells is the
+-- oldest one. What leaves any other way (a vendor, the bank, another character) is forgotten after FAST.grace,
+-- unless it's back by then: so nothing that's read a moment too early or too late loses its date.
+function My.HeldList()
+  if type(settings.held) ~= "table" then settings.held = {} end
+  local l = settings.held[Who()]
+  if type(l) ~= "table" or type(l.items) ~= "table" then
+    l = { items = {}, first = true }
+    settings.held[Who()] = l
+  end
+  if type(l.mail) ~= "table" then l.mail = {} end      -- what your mailbox held when it was last open
+  if type(l.bought) ~= "table" then l.bought = {} end  -- what Itemdex bought since: that comes by mail
+  return l
+end
+
+-- Since when you've had the oldest of these, and what else is known (nil: Itemdex hasn't seen any).
+function My.Since(key)
+  local e = My.HeldList().items[key]
+  local lot = type(e) == "table" and type(e.lots) == "table" and e.lots[1]
+  if not lot then return nil end
+  return tonumber(lot.t), e
+end
+
+-- "3 days", redder the longer it's been.
+function My.HadFor(since)
+  local hours = math.max(0, time() - since) / 3600
+  local days = math.floor(hours / 24)
+  local text = hours < 1 and "new" or days < 1 and (math.floor(hours) .. " h") or days == 1 and "1 day" or (days .. " days")
+  return (days >= 7 and RED or days >= FAST.days and "|cffffa040" or days >= 1 and "|cffffffff" or GREY) .. text .. "|r"
+end
+
+-- So many units left: the oldest first.
+function My.Drop(e, n)
+  while n > 0 and e.lots[1] do
+    local lot = e.lots[1]
+    local k = math.min(n, tonumber(lot.n) or 1)
+    lot.n, n = (tonumber(lot.n) or 1) - k, n - k
+    if lot.n <= 0 then table.remove(e.lots, 1) end
+  end
+end
+
+-- The first time only: since when you've had it, from what Itemdex noted before 3.2. It bought it, or put it up for the
+-- first time, after the last one that sold.
+function My.Evidence(key)
+  local first, sold = nil, 0
+  for _, a in ipairs(Ledger().list) do
+    if not a.outside and My.KeyOf(a) == key then
+      if (tonumber(a.sold) or 0) > 0 then first, sold = nil, tonumber(a.t) or 0 else first = first or tonumber(a.t) end
+    end
+  end
+  for _, e in ipairs(settings.log) do
+    local t = tonumber(e.t) or 0
+    if e.kind == "buy" and e.key == key and t > sold and (not first or t < first) then first = t end
+  end
+  return first or time()
+end
+
+-- Looks where everything is and brings the dates up to date.
+function My.Track()
+  if type(settings) ~= "table" or type(ItemdexData) ~= "table" or type(ItemdexData.suffixes) ~= "table"
+    or (C_Container.GetContainerNumSlots(0) or 0) == 0 then return end  -- the suffixes tell one green from another
+  local l, now, have = My.HeldList(), time(), {}
+  local function Add(place, key, id, link, n)
+    local h = have[key] or { id = id, n = 0 }
+    have[key], h.link = h, h.link or link
+    h.n, h[place] = h.n + n, (h[place] or 0) + n
+    return h
+  end
+  for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+    for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+      local c = C_Container.GetContainerItemInfo(bag, slot)
+      if c and c.itemID and c.hyperlink and not c.isBound then
+        Add("bag", Key(c.itemID, SuffixOf(c.hyperlink)), c.itemID, c.hyperlink, c.stackCount or 1)
+      end
+    end
+  end
+  for _, box in ipairs({ l.mail, l.bought }) do
+    for key, m in pairs(box) do Add("mail", key, m.id, m.link, tonumber(m.n) or 1) end
+  end
+  local back, paid = {}, {}
+  for _, a in ipairs(Ledger().list) do
+    local key, sold, t = My.KeyOf(a), tonumber(a.sold) or 0, tonumber(a.t) or 0
+    if key and not a.outside then
+      if sold > 0 then
+        back[key] = nil
+      elseif a.expired and t >= now - STOCK_DAYS * 86400 then
+        back[key] = (back[key] or 0) + 1
+      end
+      local left, ends = (tonumber(a.qty) or 1) - sold, t + (tonumber(a.hours) or 24) * 3600
+      -- over, and no word of it in the mail when the whole mailbox was read two hours later: Itemdex missed it
+      local missed = l.looked and ends + 7200 < l.looked
+      if left > 0 and not a.expired and not a.canceled and not missed then
+        local h = Add(now < ends and "up" or "over", key, a.id, a.link, left)
+        if now < ends and (not h.ends or ends < h.ends) then h.ends, h.each = ends, tonumber(a.each) end
+      end
+    end
+  end
+  for _, e in ipairs(settings.log) do
+    if e.kind == "buy" and e.key and (tonumber(e.t) or 0) >= now - COST_DAYS * 86400 and (tonumber(e.qty) or 0) > 0 then
+      local p = paid[e.key] or { 0, 0 }
+      paid[e.key], p[1], p[2] = p, p[1] + e.qty, p[2] + (tonumber(e.total) or 0)
+    end
+  end
+  for key, h in pairs(have) do
+    local e = l.items[key]
+    if type(e) ~= "table" or type(e.lots) ~= "table" then
+      e = { lots = {} }
+      l.items[key] = e
+    end
+    local known, lots = 0, e.lots
+    for _, lot in ipairs(lots) do known = known + (tonumber(lot.n) or 1) end
+    local last = lots[#lots]
+    if h.n > known then
+      lots[#lots + 1] = { t = l.first and My.Evidence(key) or now, n = h.n - known }
+      e.short = nil
+    elseif h.n == known then
+      e.short = nil
+    elseif #lots > 1 and now - last.t < 120 and last.n >= known - h.n then  -- counted twice a moment ago
+      last.n = last.n - (known - h.n)
+      if last.n <= 0 then table.remove(lots) end
+    else
+      e.short = e.short or now
+      if now - e.short > FAST.grace then
+        My.Drop(e, known - h.n)
+        e.short = nil
+      end
+    end
+    e.id, e.link, e.n, e.bag, e.mail, e.up, e.over, e.ends, e.each = h.id, h.link, h.n, h.bag, h.mail, h.up, h.over, h.ends, h.each
+    e.back, e.paid = back[key], paid[key] and math.floor(paid[key][2] / paid[key][1] + 0.5) or nil
+    e.sale = (h.n > (h.bag or 0) or My.ForSale(key, h.id, SuffixOf(h.link), paid[key] ~= nil)) or nil  -- on the Unsold list, and the website's
+  end
+  for key, e in pairs(l.items) do
+    if not have[key] then
+      if type(e) ~= "table" or now - (tonumber(e.short) or now) > FAST.grace then
+        l.items[key] = nil
+      else
+        e.short, e.n, e.bag, e.mail, e.up, e.over, e.ends, e.each = e.short or now, 0, nil, nil, nil, nil, nil, nil
+      end
+    end
+  end
+  l.first = nil
+end
+
+-- The same, once things have been quiet for a second: a thing on its way from one place to another is in both, or in
+-- neither, for a moment.
+function My.TrackSoon()
+  local ask = {}
+  My.asked = ask
+  C_Timer.After(1, function()
+    if My.asked ~= ask then return end
+    if sell.state or buy.state then return My.TrackSoon() end
+    My.Track()
+    if Refresh then Refresh() end
+  end)
+end
+
+-- A weapon's or armor's item level (false: it's something else; nil: the game doesn't know the item yet).
+function My.ItemLevel(link, itemID)
+  if not GEAR_CLASSES[select(6, C_Item.GetItemInfoInstant(itemID)) or -1] then return false end
+  local ok, level
+  if C_Item.GetDetailedItemLevelInfo and link then ok, level = pcall(C_Item.GetDetailedItemLevelInfo, link) end
+  return ok and tonumber(level) or tonumber((select(4, C_Item.GetItemInfo(itemID))))
+end
+
 -- Your gold over time, for the website's Your bags page: a point an hour at most, per character.
 function My.SaveGold()
   if type(settings) ~= "table" then return end
@@ -595,8 +784,8 @@ end
 
 -- What was posted, and what its price was based on, so the results can say which prices sell: `how` it was
 -- set (FastPrice's word for it, "plan", "patient", or "anyway": yours), your own touch (`mine`), its usual
--- price, how many others were up and the cheapest of them, how many sell a day, how often it had come back
--- (row.note), and what Itemdex paid for it.
+-- price and its average, how many others were up and the cheapest of them, how many sell a day, how often it had
+-- come back (row.note), what Itemdex paid for it, and since when you had it.
 function RecordPost(p)
   local d, row = Data(), p.row
   local n, list, paid = row.note or {}, Ledger().list, My.Paid(row.key)
@@ -605,7 +794,8 @@ function RecordPost(p)
                       house = d and d.house or nil, anyway = p.anyway or nil, rules = settings.rules,
                       how = p.anyway and "anyway" or row.planned and "plan" or n.how or "patient", mine = n.mine,
                       usual = n.usual or My.Worth(row.itemID, row.suffix), up = n.up, low = n.low, pace = n.pace,
-                      back = n.back, stack = row.commodity or nil, paid = paid and math.floor(paid + 0.5) or nil }
+                      back = n.back, stack = row.commodity or nil, paid = paid and math.floor(paid + 0.5) or nil,
+                      key = row.key, avg = n.avg or My.Avg(row.itemID, row.suffix) or nil, had = My.Since(row.key) }
 end
 
 -- Forget auctions posted over LEDGER_DAYS ago, and mail that has gone.
@@ -662,11 +852,24 @@ function ReadMail()
   if type(settings) ~= "table" or not (GetInboxNumItems and GetInboxHeaderInfo and GetInboxInvoiceInfo) then return end
   local l, now = Ledger(), time()
   local seen, sold, got, back = {}, 0, 0, 0
+  local held, box = My.HeldList(), {}
   local shown, total = GetInboxNumItems()
   local items = math.max(0, (tonumber(total) or 0) - (tonumber(shown) or 0))  -- mail past what the box shows: things, most likely
   for i = 1, tonumber(shown) or 0 do
     local _, _, _, subject, money, _, daysLeft, holds = GetInboxHeaderInfo(i)
-    if (tonumber(holds) or 0) > 0 then items = items + 1 end
+    if (tonumber(holds) or 0) > 0 then
+      items = items + 1
+      for j = 1, GetInboxItemLink and GetInboxItem and (ATTACHMENTS_MAX_RECEIVE or 16) or 0 do
+        local link = GetInboxItemLink(i, j)
+        local _, id, _, n = GetInboxItem(i, j)
+        id = tonumber(id) or type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+        if link and id then
+          local key = Key(id, SuffixOf(link))
+          box[key] = box[key] or { id = id, link = link, n = 0 }
+          box[key].n = box[key].n + (tonumber(n) or 1)
+        end
+      end
+    end
     local invoice, itemName, _, bid, _, _, consignment, _, _, _, n = GetInboxInvoiceInfo(i)
     local kind, name, count, total, cut
     if invoice == "seller" and type(itemName) == "string" then  -- "Auction successful" ("Sale Pending" comes first: not it)
@@ -698,7 +901,10 @@ function ReadMail()
           local each = tonumber(a.each)
           count = count or (total and each and each > 0 and math.floor(total / each + 0.5)) or tonumber(a.qty) or 1
           local net = math.max(0, (total or 0) - cut)
-          a.sold = math.min(tonumber(a.qty) or count, (tonumber(a.sold) or 0) + count)
+          local had = tonumber(a.sold) or 0
+          a.sold = math.min(tonumber(a.qty) or count, had + count)
+          local e = My.KeyOf(a) and held.items[My.KeyOf(a)]
+          if type(e) == "table" and type(e.lots) == "table" then My.Drop(e, a.sold - had) end
           a.soldAt, a.got = a.soldAt or when, (tonumber(a.got) or 0) + net
           sold, got = sold + count, got + net
         else
@@ -709,6 +915,8 @@ function ReadMail()
     end
   end
   My.SetWaiting(items)
+  held.mail, held.bought = box, {}
+  if (tonumber(total) or 0) <= (tonumber(shown) or 0) then held.looked = now end  -- all of it was there to see
   if sold > 0 then wipe(buy.unsold) end
   if sold > 0 or back > 0 then
     local news = {}
@@ -1254,6 +1462,10 @@ function Bought(p, cost, note)
   if p.counted then return end
   p.counted = true
   My.SetWaiting(My.Waiting() + 1)  -- it comes by mail
+  local coming = My.HeldList().bought
+  coming[p.key] = coming[p.key] or { id = p.entry.item, link = p.offer.link, n = 0 }
+  coming[p.key].n = coming[p.key].n + p.qty
+  My.TrackSoon()
   settings.spent[p.list] = (settings.spent[p.list] or 0) + cost
   settings.got[p.gotKey] = (settings.got[p.gotKey] or 0) + p.qty
   wipe(buy.unsold)
@@ -1415,12 +1627,13 @@ function RowName(row)
   return row.link or ItemName(row.itemID)
 end
 
-local function DefaultChecked(row)
-  local saved = settings.sell[row.key]
+-- Is a thing for sale? As you ticked it last; else what the sell plan prices, what Itemdex bought (that's to sell),
+-- and consumables and trade goods.
+function My.ForSale(key, itemID, suffix, bought)
+  local saved = settings.sell[key]
   if saved ~= nil then return saved end
-  if Target(row.itemID, row.suffix) then return true end
-  if CostFloor(row.key) then return true end  -- Itemdex bought it: to sell
-  local classID = select(6, C_Item.GetItemInfoInstant(row.itemID))
+  if bought or Target(itemID, suffix) then return true end
+  local classID = select(6, C_Item.GetItemInfoInstant(itemID))
   return SELL_CLASSES[classID] == true or (settings.gear and GEAR_CLASSES[classID] == true) or false
 end
 
@@ -1572,84 +1785,71 @@ function CheapestOther(row, offers)
   return cheapest
 end
 
--- As much as buyers are likely to pay. Replayed on five days of real hourly prices of 629 greens on the live
--- Alliance house (December 2026), knowing only the prices from before each listing and counting fees, real
--- deposits, the wait and two visits a day, all of this together (24-hour auctions and the vendor too) got about a
--- quarter more for each green than 3.0 did. What it does, and why:
---  * it starts from the usual price, what the cheapest are normally listed at, not from the middle sale: where
---    that sits a third lower or more, as many buyers still paid the usual price. Bargains just go first. A bit
---    under it (FAST.start) got 1% more than right at it;
---  * it goes 1c under a cheaper seller, but not under one who asks less than FAST.bargain of its worth: they get
---    bought anyway. More of them than sell in a day is no bargain but the new price;
---  * half more when FAST.buyers buyers a day come for each one up: that got those 8% more. With fewer it got
---    next to nothing, even with none up: the usual price has the scarcity in it already;
---  * it doesn't come down for coming back. Of the ones that didn't sell, 86% had been undercut by then, and what sat
---    there as the cheapest sold as well afterwards as fresh ones: bad luck. Each time it's priced anew by who's
---    there, that's all. Only the FAST.tries-th time does it go cheaper, as it needs to leave your bags;
---  * a vendor who pays FAST.vendor of it gets it: the auction house left less, after its fees, the deposits
---    lost and the wait.
--- Never under what a vendor pays, nor under what Itemdex paid until it came back FAST.tries times: then its
--- gold is worth more than the wait.
+-- The price rule, the player's own (22 December 2026): 1c under the cheapest other seller, and an X when that's less
+-- than it sells for on average. Nobody else sells one? It's scarce, so more than usual. Replayed on five days of real
+-- hourly prices of 629 greens on the live Alliance house, knowing only what was known before each listing and counting
+-- fees, real deposits, the wait and two visits a day:
+--  * the average is what the middle one sold for in a week. A quarter of them start as an X that way, half of those
+--    have a price above it again within a day, and 86% are sold within 62 hours. That earned 1% to 6% less than 3.1,
+--    which asked its own price over somebody cheaper. Measured against the usual asking price instead, 58% would
+--    be an X, for 4% to 18% less gold;
+--  * with nobody else up, anything from the usual price to double it came out within 3% of each other: half more is the
+--    middle. Once it came back unsold, the plain usual price did 1% better than half more again. The same half more is
+--    the most to ask when the cheapest wants something silly;
+--  * the cheapest of what stacks sits a hair under its average most of the time (58%), and still sells: an X only when
+--    it's under FAST.stacks of it;
+--  * a vendor who pays FAST.vendor of the usual price gets it: the auction house left less, after its fees, the
+--    deposits lost and the wait. And never for less than a vendor pays.
+-- Less than Itemdex paid is an X too, but not forever: from FAST.tries returns or FAST.days days on, the gold in it is
+-- worth more than the wait.
 local function FastPrice(row, offers)
-  local avg, sim, basis = My.Worth(row.itemID, row.suffix), Similar(row), ""
-  if not avg and sim and sim.avg then  -- no history of its own: similar gear's
-    avg, basis = sim.avg, (sim.n == 1 and " (1 similar item's)" or (" (%d similar items')"):format(sim.n))
+  local usual, like = My.Worth(row.itemID, row.suffix), ""
+  local avg = My.Avg(row.itemID, row.suffix)
+  if not usual then  -- no history of its own: similar gear's
+    local sim = Similar(row)
+    if sim and sim.avg then
+      usual, avg, like = sim.avg, math.max(1, math.floor(sim.avg * FAST.gear)), " (similar gear's)"
+    end
   end
-  if not avg then return nil, "no usual price yet, for it or anything similar" end
-  local vendor, cost = VendorFloor(row.itemID), CostFloor(row.key)
+  if not usual then return nil, "no average yet, for it or anything similar" end
+  avg = avg or usual
   local pace, pays = My.Pace(row.itemID, row.suffix), My.VendorPays(row.itemID)
   local slow = pace < 1 and type(Data().pace) == "table"  -- (files from before 3.1 don't say)
-  if pays >= avg * (row.commodity and FAST.stack or slow and FAST.slow or FAST.vendor) then
+  if pays >= usual * (row.commodity and FAST.stack or slow and FAST.slow or FAST.vendor) then
     row.vendor = pays
     return nil, ("sell it to a vendor, who pays %s: after fees and waiting, the auction house leaves you less"):format(Money(pays))
   end
-  local back, floor, paid = My.CameBack(row.key), vendor, false
-  if cost and cost > vendor and back < FAST.tries then floor, paid = cost, true end
-  local theirs, up = {}, 0  -- what others have up, the cheapest first
+  local low, up, back = CheapestOther(row, offers), 0, My.CameBack(row.key)
   for _, o in ipairs(offers) do
-    if o.others > 0 and (o.commodity or o.suffix == row.suffix) then
-      theirs[#theirs + 1] = o
-      up = up + o.others
+    if o.others > 0 and (o.commodity or o.suffix == row.suffix) then up = up + o.others end
+  end
+  local how, price, reason
+  local most = math.max(1, PostPrice(math.max(usual * FAST.scarce, avg)))
+  if low then
+    how, price, reason = "under", PostPrice(low - settings.undercut), Money(settings.undercut) .. " under the cheapest, " .. Money(low)
+    if price > most then
+      how, price, reason = "most", most, "half more than its usual price" .. like .. ": the cheapest wants even more, " .. Money(low)
     end
+  elseif back > 0 then
+    how, price, reason = "again", math.max(1, PostPrice(math.max(usual, avg))), "nobody else sells one. It came back unsold, so its usual price" .. like
+  else
+    how, price, reason = "alone", most, "nobody else sells one: half more than its usual price" .. like
   end
-  -- what to ask with nobody cheaper
-  local how, times, why = "usual", FAST.start, up == 0 and ": nobody else sells one" or ""
-  if row.commodity then
-    times = FAST.over
-  elseif pace >= FAST.buyers * (up + 1) then
-    how, times, why = "scarce", FAST.scarce, ": it sells fast, and " .. (up == 0 and "nobody else has one" or "few are up")
-  end
-  if back >= FAST.tries and (up == 0 or not row.commodity) then  -- (of what stacks, the cheapest sells: being that is enough)
-    how, times, why = "last", times * FAST.drop ^ (back - FAST.tries + 1), (": it came back %d times"):format(back)
-  end
-  local over = math.floor((times - 1) * 100 + 0.5)
-  local price = avg * times
-  local reason = (over == 0 and "" or ("%d%% %s "):format(math.abs(over), over > 0 and "over" or "under"))
-    .. "its usual price" .. basis .. why
-  if price < floor then
-    how, price, reason = paid and "paid" or "vendor", floor, paid and "what you paid for it, after the cut" or "what a vendor pays"
-  end
-  -- the ones who ask less
-  local ahead, under = 0, nil
-  for _, o in ipairs(theirs) do
-    local just = PostPrice(o.price - settings.undercut)
-    if just >= price then break end
-    if just < floor then
-      under = under or o.price
-    elseif o.price >= avg * FAST.bargain or ahead + o.others > math.max(1, pace) then
-      how, price, reason = "under", just, ("just under the %s, %s"):format((under or ahead > 0) and "next one up" or "cheapest", Money(o.price))
-      break
-    end
-    ahead = ahead + o.others
-  end
-  price = math.max(PostPrice(price), My.Postable(floor))
-  if under then
-    reason = reason .. ("; one at %s sells first"):format(Money(under))
-  elseif ahead > 0 then
-    reason = reason .. ("; %d at a bargain price sell%s first"):format(ahead, ahead == 1 and "s" or "")
-  end
-  row.note = { how = how, usual = math.floor(avg + 0.5), up = up, low = theirs[1] and theirs[1].price or nil,
+  row.note = { how = how, usual = math.floor(usual + 0.5), avg = math.floor(avg + 0.5), up = up, low = low,
                back = back, pace = pace > 0 and pace or nil }
+  if low and price < avg * (row.commodity and FAST.stacks or 1) then
+    return nil, "the cheapest asks " .. Money(low) .. ", and it sells for more than that on average: wait for a better day"
+  end
+  if low and price < avg then reason = reason .. ". A bit under its average, as usual for what stacks" end
+  local floor, cost = VendorFloor(row.itemID), CostFloor(row.key)
+  if price < floor then
+    if low then return nil, "a vendor pays more than that, after the auction house's cut" end
+    row.note.how, price, reason = "vendor", My.Postable(floor), "what a vendor pays"
+  end
+  if cost and price < cost and back < FAST.tries and time() - (My.Since(row.key) or time()) < FAST.days * 86400 then
+    if low then return nil, "that's less than you paid: " .. Money(cost) .. " gets it back after the cut. Wait for a better day" end
+    row.note.how, price, reason = "paid", My.Postable(cost), "what you paid for it, after the cut"
+  end
   return price, reason
 end
 
@@ -1726,31 +1926,133 @@ local function Override(row, offers)
   return nil
 end
 
--- 1: Itemdex posts it (check mark), 2: holds it back (X), 3: still checking, 4: posted, skipped or gone.
+-- 1: Itemdex posts it (check mark), 2: it waits (X), 3: for a vendor, 4: still checking, 5: posted, skipped or gone.
 local function Verdict(row)
-  if row.state == "searching" then return 3 end
-  if row.state ~= "ready" then return 4 end
-  return row.price and 1 or 2
+  if row.state == "searching" then return 4 end
+  if row.state ~= "ready" then return 5 end
+  return row.price and 1 or row.vendor and 3 or 2
 end
 
--- The Sell list's order: ready to post first (check marks, then X's, ticked first within each), or
--- as your bags hold them (/itemdex sort). It's sorted when a scan starts and once every price is in,
+-- The Sell list's order (the Sort button, /itemdex sort): check marks first and then the X's, the X's first, what
+-- you've had the longest first, or as your bags hold it. It's sorted when a scan starts and once every price is in,
 -- so lines don't move under your mouse while you work down the list.
 function SortSell()
-  local order = {}
-  for i, row in ipairs(sell.rows) do order[row] = i end
-  local byBag = settings.sort == "bag"
+  local order, since, by = {}, {}, settings.sort
+  for i, row in ipairs(sell.rows) do
+    order[row], since[row] = i, My.Since(row.key) or math.huge
+  end
+  local rank = by == "waits" and { 2, 1, 3, 4, 5 } or { 1, 2, 3, 4, 5 }
   table.sort(sell.rows, function(a, b)
-    if not byBag then
-      local va, vb = Verdict(a), Verdict(b)
-      if va ~= vb then return va < vb end
+    local va, vb = Verdict(a), Verdict(b)
+    if by == "ready" or by == "waits" then
+      if va ~= vb then return rank[va] < rank[vb] end
       if a.checked ~= b.checked then return a.checked end
+    elseif by == "old" then
+      if (va == 5) ~= (vb == 5) then return vb == 5 end
+      if since[a] ~= since[b] then return since[a] < since[b] end
     end
     if a.bag ~= b.bag then return a.bag < b.bag end
     if a.slot ~= b.slot then return a.slot < b.slot end
     return order[a] < order[b]
   end)
+  sell.last, sell.waits = nil, nil  -- from the top again
   ui.follow = true
+end
+
+-- Tidy bags (a button): what's ticked trades places inside your bags, so that what's ready to go up sits together, then
+-- the X's, then what's for a vendor. Everything else stays where it is, and so does a reagent bag. It only moves
+-- things around: nothing is sold. A few at a time, as the game locks a thing while it moves.
+local TidyStep
+local function TidyDone(text)
+  sell.tidy = nil
+  local taken, slots = {}, BagSlots()
+  for _, row in ipairs(sell.rows) do  -- where each piece of gear is now
+    if not row.commodity and row.state ~= "posted" and row.state ~= "gone" then
+      for i, s in ipairs(slots) do
+        if not taken[i] and Same(row, s) then
+          taken[i], row.bag, row.slot, row.inBag = true, s.bag, s.slot, { [s.bag] = s.count }
+          break
+        end
+      end
+    end
+  end
+  Revalidate()
+  SortSell()  -- the list in the same order as the bags now
+  Say(text, true)
+  if Refresh then Refresh() end
+end
+
+TidyStep = function()
+  local run = sell.tidy
+  if not run then return end
+  if not ahOpen then sell.tidy = nil return end
+  if CursorHasItem and CursorHasItem() then return TidyDone("Stopped tidying: you're holding something.") end
+  local places, count = {}, { 0, 0, 0 }
+  for bag = 0, NUM_BAG_SLOTS or 4 do
+    local ok, _, family = pcall(C_Container.GetContainerNumFreeSlots, bag)
+    for slot = 1, ok and (family or 0) == 0 and C_Container.GetContainerNumSlots(bag) or 0 do  -- bags that hold anything
+      local c = C_Container.GetContainerItemInfo(bag, slot)
+      local group = c and c.itemID and not c.isBound and run.groups[Key(c.itemID, SuffixOf(c.hyperlink))]
+      if group then
+        places[#places + 1] = { bag = bag, slot = slot, group = group, locked = c.isLocked }
+        count[group] = count[group] + 1
+      end
+    end
+  end
+  for i, p in ipairs(places) do p.want = i <= count[1] and 1 or i <= count[1] + count[2] and 2 or 3 end
+  local wrong, moves = false, 0
+  for i, a in ipairs(places) do
+    if a.group ~= a.want and not a.moved then
+      wrong = true
+      local other
+      for j = i + 1, #places do
+        local b = places[j]
+        if b.group == a.want and b.want ~= b.group and not b.moved and not b.locked then
+          other = other or b
+          if b.want == a.group then other = b break end  -- both in their place at once
+        end
+      end
+      if other and not a.locked and moves < 6 then
+        a.moved, other.moved, moves = true, true, moves + 1
+        C_Container.PickupContainerItem(a.bag, a.slot)
+        C_Container.PickupContainerItem(other.bag, other.slot)
+        if CursorHasItem and CursorHasItem() and ClearCursor then ClearCursor() end
+      end
+    end
+  end
+  run.steps, run.moves = run.steps + 1, run.moves + moves
+  if not wrong then
+    local parts = {}
+    for g, text in ipairs({ "%d ready to sell", "%d with an X", "%d for a vendor" }) do
+      if count[g] > 0 then parts[#parts + 1] = text:format(count[g]) end
+    end
+    if #parts == 0 then return TidyDone("Nothing ticked is in your bags.") end
+    return TidyDone((run.moves > 0 and "Bags tidied: " or "Your bags are tidy already: ") .. table.concat(parts, ", then ") .. ".")
+  elseif run.steps > 80 then
+    return TidyDone("Some things wouldn't move. Click Tidy bags again.")
+  end
+  C_Timer.After(0.25, function()
+    local ok, err = pcall(TidyStep)
+    if not ok then TidyDone("error: " .. tostring(err)) end
+  end)
+end
+
+function My.Tidy()
+  if sell.state or buy.state or sell.tidy then return end
+  if not sell.scanned then return Say("Click Scan bags first.") end
+  if CursorHasItem and CursorHasItem() then return Say("Put down what you're holding first.") end
+  local groups = {}
+  for _, row in ipairs(sell.rows) do
+    if row.checked and row.state == "searching" then return Say("Still checking prices. Try again in a moment.", true) end
+    if row.checked and (row.state == "ready" or row.state == "skipped") then
+      groups[row.key] = row.price and 1 or row.vendor and 3 or 2
+    end
+  end
+  if settings.sort == "bag" or settings.sort == "old" then settings.sort = "ready" end  -- the list, too (TidyDone)
+  sell.tidy = { groups = groups, steps = 0, moves = 0 }
+  Say("Tidying your bags...", true)
+  TidyStep()
+  Refresh()
 end
 
 -- A line's price, with your own touch on it (the +10% and -10% buttons).
@@ -1803,26 +2105,19 @@ local function Decided(row, offers)
       if r.state == "searching" then return end
     end
     sell.sorted = true
-    SortSell()
+    if not sell.byHand then  -- (you've clicked a line already: the list stays as it is until you sort it)
+      SortSell()
+      if ui.turned then ui.follow = false end  -- you're looking at another page: it stays
+    end
   end
 end
 
--- When the pages of a search so far (the cheapest first) are enough to price these rows by. For each one
--- they show another seller of this very suffix who isn't a bargain, or more bargains than sell in a day;
--- and so many up that it isn't scarce for how fast it sells.
+-- When the pages of a search so far (the cheapest first) are enough to price these rows by: once they show another
+-- seller of each one's very suffix.
 local function EnoughFor(rows)
   return function(offers)
     for _, row in ipairs(rows) do
-      local pace, line = My.Pace(row.itemID, row.suffix), (My.Worth(row.itemID, row.suffix) or 0) * FAST.bargain
-      local up, low = 0, 0
-      for _, o in ipairs(offers) do
-        if o.commodity or o.suffix == row.suffix then
-          up = up + o.others
-          if o.price < line then low = low + o.others end
-        end
-      end
-      if up == low and low <= math.max(1, pace) then return false end
-      if not row.commodity and pace >= FAST.buyers * (up + 1) then return false end
+      if not CheapestOther(row, offers) then return false end
     end
     return true
   end
@@ -1856,8 +2151,9 @@ function ScanBags()
   if not ahOpen then return Say("Open the auction house first.") end
   if sell.state then return Say("Wait for the post in progress to finish.") end
   sell.token = NewToken(sell.token)
-  sell.scanned, sell.sorted, sell.chosen = true, false, nil
+  sell.scanned, sell.sorted, sell.chosen, sell.tidy, sell.byHand, ui.turned = true, false, nil, nil, nil, nil
   wipe(sell.rows)
+  My.Track()  -- since when you've had them
   local byKey = {}
   for _, s in ipairs(BagSlots()) do
     local status = AH.GetItemCommodityStatus(s.loc)
@@ -1870,11 +2166,11 @@ function ScanBags()
     else
       local row = { key = key, itemID = s.itemID, suffix = suffix, link = s.link, icon = s.icon, count = s.count,
                     bag = s.bag, slot = s.slot, commodity = status == COMMODITY, state = "searching",
-                    inBag = { [s.bag] = s.count } }
+                    inBag = { [s.bag] = s.count }, level = My.ItemLevel(s.link, s.itemID) }
       if status ~= COMMODITY and status ~= ((Enum and Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Item) or 1) then
         row.state, row.reason = "ready", "item details still loading (click Scan bags again)"
       end
-      row.checked = DefaultChecked(row)
+      row.checked = My.ForSale(key, s.itemID, suffix, My.Paid(key) ~= nil)
       sell.rows[#sell.rows + 1] = row
       if row.commodity then byKey[key] = row end
     end
@@ -1913,7 +2209,7 @@ end
 
 -- Bags changed: update amounts, and mark what's gone (moved items are found again when posting).
 function Revalidate()
-  if sell.state or #sell.rows == 0 then return end
+  if sell.state or sell.tidy or #sell.rows == 0 then return end
   local slots = BagSlots()
   for _, row in ipairs(sell.rows) do
     if row.state ~= "posted" and row.state ~= "gone" then
@@ -1927,17 +2223,27 @@ function Revalidate()
   end
 end
 
--- The next ticked line to post, of those the list shows (all bags, or the one picked): first the ones
--- Itemdex priced, then the ones it held back, for you to post anyway or skip (the second result says
--- it's one of those).
+-- The next ticked line to post, of those the list shows (all bags, or the one picked): the first one from the line you
+-- last posted or skipped on down, so you can start anywhere and press on. With none left below, from the top. Only what
+-- Itemdex posts (check marks); but after an X you posted or skipped yourself, the X's below it come up too, one by
+-- one. The second result says it's one of those: Post anyway.
 local function NextRow()
-  local searching = false
-  for _, row in ipairs(sell.rows) do
-    if row.checked and row.price and Postable(row) then return row, false end
-    if row.checked and row.state == "searching" and InView(row) then searching = true end
+  local rows, from, searching = sell.rows, 1, false
+  for i, row in ipairs(rows) do
+    if row == sell.last then from = i end
   end
-  if searching or not settings.patient then return nil end  -- held-back lines: last, once every price is in
-  for _, row in ipairs(sell.rows) do
+  for k = 0, #rows - 1 do
+    local i = (from + k - 1) % #rows + 1
+    local row = rows[i]
+    if row.checked and Postable(row) then
+      if row.price then return row, false end
+      if sell.waits and i > from and row.alt and not row.vendor then return row, true end
+    elseif row.checked and row.state == "searching" and InView(row) then
+      searching = true
+    end
+  end
+  if searching or not settings.patient then return nil end  -- patient: held-back lines last, once every price is in
+  for _, row in ipairs(rows) do
     if row.checked and Postable(row) then return row, true end
   end
   return nil
@@ -1970,6 +2276,7 @@ end
 -- A click on a Sell line makes it the next one to post (again to let go). A skipped line comes back.
 function Choose(row)
   if not row or sell.state then return end
+  sell.byHand = true  -- you're picking lines: they stay where they are until you sort them (Decided)
   if row.state == "skipped" then row.state = "ready" end
   if row.state == "searching" then
     return Say("Still checking the price of " .. RowName(row) .. ". Click it again in a moment.", true)
@@ -1982,7 +2289,7 @@ end
 
 function ClearPost()
   sell.pending, sell.state = nil, nil
-  ui.follow = true
+  ui.follow = "on"  -- the page goes on with you: never back to the top by itself (Refresh)
 end
 
 -- The auction house turns posts down when they come too fast ("You're doing that too fast", "The
@@ -2052,11 +2359,21 @@ function Posted(p, note)
     row.state = "posted"
   end
   if sell.chosen == row and not Postable(row) then sell.chosen = nil end
+  sell.last, sell.waits = row, p.anyway or nil
+  if not row.checked then  -- one you never ticked: the next one is the next *ticked* line, so with none below, say so
+    local seen, below = false, false
+    for _, r in ipairs(sell.rows) do
+      below = below or seen and r.checked and Postable(r) and (r.price or p.anyway and r.alt and not r.vendor) and true or false
+      seen = seen or r == row
+    end
+    if not below then note = (note or "") .. ". Tick the lines below to go on down the list" end
+  end
   visit.posted = visit.posted + p.qty
   if My.auctions then My.auctions = My.auctions + 1 end
   Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty)
   RecordPost(p)
   ClearPost()
+  My.TrackSoon()
   Pause()  -- the next post waits a moment: the auction house refuses posts that come too fast
   Say(("Posted %d x %s at %s each (%s)%s%s."):format(p.qty, p.name, Money(p.price), DurationLabel(p.duration),
     p.anyway and ", posted anyway" or "", note or ""))
@@ -2147,7 +2464,7 @@ function PostClick()  -- runs from your click: at most one post call per click
     WaitForPost(p)
     return Refresh()
   end
-  if buy.state or sell.state then return end  -- waiting for the auction house: the button is off anyway
+  if buy.state or sell.state or sell.tidy then return end  -- waiting for the auction house: the button is off anyway
   if PostWait() > 0 then  -- the button says "Wait"; a key binding or a quick double click still lands here
     Say(("Wait %d s: the auction house refuses posts that come too fast."):format(math.ceil(PostWait())), true)
     return Refresh()
@@ -2234,7 +2551,8 @@ function SkipSell()
   if not row then return end
   row.state = "skipped"
   if sell.chosen == row then sell.chosen = nil end
-  ui.follow = true
+  sell.last, sell.waits = row, not row.price or nil
+  ui.follow = "on"
   Say("Skipped " .. RowName(row) .. ". Click its line to bring it back.", true)
   Refresh()
 end
@@ -2265,7 +2583,7 @@ local function BuyLines()
       detail = Money(o.price) .. " each " .. GREY .. "(" .. (why or "skipped") .. ")|r"
     end
     out[#out + 1] = { icon = Icon(o.entry.item), name = Count(qty > 0 and qty or o.qty) .. OfferName(o), detail = detail,
-                      link = o.link, itemID = o.entry.item, isNext = o == nextOffer, dim = qty == 0 }
+                      link = o.link, itemID = o.entry.item, isNext = o == nextOffer, dim = qty == 0, offer = o }
   end
   for _, n in ipairs(buy.notes) do
     out[#out + 1] = { icon = Icon(n.entry.item), name = ItemName(n.entry.item, n.entry.name),
@@ -2274,16 +2592,25 @@ local function BuyLines()
   return out
 end
 
--- A Sell line's average: its own, else similar gear's (marked ~), else the rough guess (marked ?)
--- that only a Post anyway price leans on, else nil.
+-- A Sell line's average: its own ("~" in front: an estimate, from its usual price or from similar gear's), else the
+-- rough guess (marked ?) that only a Post anyway price leans on, else nil.
 local function LineAverage(row)
-  local avg = settings.patient and Average(row.itemID, row.suffix) or My.Worth(row.itemID, row.suffix)
-  if avg then return Money(avg) end
+  local avg, about = My.Avg(row.itemID, row.suffix)
+  if settings.patient then avg, about = Average(row.itemID, row.suffix), false end
+  if avg then return (about and "~" or "") .. Money(avg) end
   local sim = Similar(row)
-  if sim and sim.avg then return "~" .. Money(sim.avg) end
+  if sim and sim.avg then return "~" .. Money(settings.patient and sim.avg or sim.avg * FAST.gear) end
   local guess = Guess(row)
   if guess then return GREY .. "?" .. Money(guess) .. "|r" end
   return nil
+end
+
+-- At the end of a line's name: a weapon's or armor's item level, and how long you've had it.
+local function Side(level, since)
+  local parts = {}
+  if level then parts[1] = GREY .. "item level|r |cffffffff" .. level .. "|r" end
+  if since then parts[#parts + 1] = My.HadFor(since) end
+  return table.concat(parts, GREY .. " · |r")
 end
 
 -- Each line: its mark, then three prices: what it goes up at today (grey: only if you post it
@@ -2316,7 +2643,9 @@ local function SellLines()
       cols = { list, lowest, LineAverage(row) or none }
       mark = row.price and MARK_YES or MARK_NO
     end
+    if row.level == nil then row.level = My.ItemLevel(row.link, row.itemID) end
     out[#out + 1] = { icon = row.icon, name = Count(units) .. RowName(row), detail = detail, mark = mark,
+                      side = Side(row.level, row.state ~= "posted" and row.state ~= "gone" and My.Since(row.key) or nil),
                       cols = cols, link = row.link, itemID = row.itemID, isNext = row == nextRow, row = row,
                       dim = not row.checked or doneHere or (row.state ~= "ready" and row.state ~= "searching"),
                       check = row.state ~= "posted" and row.state ~= "gone" and not doneHere }
@@ -2336,8 +2665,7 @@ local function TickAll(on)
       n = n + 1
     end
   end
-  ui.follow = true
-  Say(on and ("Ticked all %d. Post puts them up one per click, from the top (or one per press of your Itemdex key)."):format(n)
+  Say(on and ("Ticked all %d. Click the line to start with, then press on: one goes up per press, on down the list."):format(n)
     or ("Unticked all %d."):format(n), true)
   Refresh()
 end
@@ -2373,15 +2701,34 @@ local function BagTooltip(owner)
   GameTooltip:Show()
 end
 
+-- How long you've had something, how often it came back, and what Itemdex paid for it.
+function ui.HeldText(key)
+  local since, e = My.Since(key)
+  if not since then return nil end
+  return My.HadFor(since) .. ((e.back or 0) > 0 and (", came back unsold %d time%s"):format(e.back, e.back == 1 and "" or "s") or "")
+    .. (e.paid and (", you paid " .. Money(e.paid)) or "")
+end
+
+local function TipLine(label, text)
+  GameTooltip:AddLine(label .. "|cffffffff" .. text .. "|r", 1, 0.82, 0, true)
+end
+
 -- Under the item's own tooltip on the Sell tab: what Itemdex compared the line with.
 local function CompareTooltip(row)
-  local d = Data()
+  local d, Line = Data(), TipLine
   if not d or row.state ~= "ready" then return end
-  local function Line(label, text) GameTooltip:AddLine(label .. "|cffffffff" .. text .. "|r", 1, 0.82, 0, true) end
   GameTooltip:AddLine(" ")
-  GameTooltip:AddLine("Itemdex compared it with", 0.4, 0.8, 1)
-  local avg = Average(row.itemID, row.suffix)
-  Line("Its average: ", avg and Money(avg) or "none yet")
+  -- first of all, what it does with it, and why
+  local yes = row.price ~= nil
+  GameTooltip:AddLine((yes and "|T" .. MARK_YES .. ":0|t Itemdex sells it" or row.vendor and "|T" .. MARK_NO .. ":0|t For a vendor"
+    or "|T" .. MARK_NO .. ":0|t It waits"), 0.4, 0.8, 1)
+  if yes then
+    Line("So: ", "post at " .. Money(row.price) .. (row.reason and (", " .. row.reason) or ""))
+  else
+    Line("So: ", "won't post, " .. tostring(row.reason or "?"))
+    Line("Post it anyway (click the line, then Post) at: ",
+      row.alt and (Money(row.alt) .. ", " .. row.altWhy) or "no price to suggest")
+  end
   -- this item on the auction house now (the scan), and its other suffixes
   local same, bySuffix = {}, {}
   for _, o in ipairs(row.offers or {}) do
@@ -2395,6 +2742,12 @@ local function CompareTooltip(row)
     end
   end
   Line("Listed by others now: ", #same > 0 and table.concat(same, ", ") or "none")
+  local avg, about = My.Avg(row.itemID, row.suffix)
+  if settings.patient then avg, about = Average(row.itemID, row.suffix), false end
+  Line("Its average: ", avg and (about and ("about " .. Money(avg) .. " (too few sold last week to know)") or Money(avg)) or "none yet")
+  if avg and not settings.patient then Line("Usually listed at: ", Money(My.Worth(row.itemID, row.suffix))) end
+  local had = ui.HeldText(row.key)
+  if had then Line("You've had it: ", had) end
   if not row.commodity then
     local others = {}
     for name, price in pairs(bySuffix) do others[#others + 1] = { name = name, price = price } end
@@ -2405,7 +2758,7 @@ local function CompareTooltip(row)
     local sim, why = Similar(row)
     if sim then
       Line(("Similar gear, item level %d, required level %d to %d: "):format(sim.itemLevel, sim.from, sim.to),
-        sim.avg and ("average %s over %d item%s"):format(Money(sim.avg), sim.n, sim.n == 1 and "" or "s") or "no average yet")
+        sim.avg and ("usually %s, over %d item%s"):format(Money(sim.avg), sim.n, sim.n == 1 and "" or "s") or "no price yet")
       if not sim.fresh then
         Line("Their listings: ", "not used, the website saw them " .. Since(sim.listed))
       elseif sim.low then
@@ -2418,12 +2771,19 @@ local function CompareTooltip(row)
         or "nothing with exactly the same stats")
     end
   end
-  if row.price then
-    Line("So: ", "post at " .. Money(row.price) .. (row.reason and (", " .. row.reason) or ""))
-  else
-    Line("So: ", "won't post, " .. tostring(row.reason or "?"))
-    Line("Post it anyway (click the line, then Post) at: ",
-      row.alt and (Money(row.alt) .. ", " .. row.altWhy) or "no price to suggest")
+end
+
+-- Under the item's own tooltip on the Buy tab: why it's worth buying.
+function ui.BuyTooltip(o)
+  local e, qty = o.entry, math.max(1, (Fit(o)))
+  local each, sells, gain = o.total / math.max(1, o.qty), tonumber(e.sells), tonumber(e.gain)
+  if not sells then return end  -- a list of your own: it only says what you want to pay at most
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine("Why buy it", 0.4, 0.8, 1)
+  TipLine("Costs now: ", Money(each) .. " each")
+  TipLine("Should sell for about: ", Money(sells) .. " each")
+  if gain and gain > 0 then
+    TipLine("That's about: ", Money(gain * qty / math.max(1, tonumber(e.units) or 1)) .. " for you, after the auction house's cut and what doesn't sell")
   end
 end
 
@@ -2434,21 +2794,20 @@ local function LegendTooltip(owner)
   GameTooltip:SetText("The Sell list", 1, 1, 1)
   for _, text in ipairs({
     yes .. " Itemdex posts it at List today when you click Sell.",
-    no .. " Itemdex holds it back, for now. Hover the line to see why.",
-    "Ticked lines go up one per click of Post: " .. yes .. " lines first, then " .. no
-      .. " lines, so you can post them anyway (grey List today) or Skip.",
-    "Click any line, ticked or not, to make it the next one Post puts up. Click it again to let go.",
-    ("Lowest now: the cheapest anyone else asks for this very item (~: a similar item, same stats, slot and type, "
-      .. "that set the price). Usual: what it goes for lately (~: similar gear's, when it has none of its own; "
-      .. "?: a rough guess from gear with the same suffix up to %d levels lower, which only a grey Post anyway "
-      .. "price leans on)."):format(SIMILAR_LEVELS),
+    no .. " It waits: selling it now would bring less than it usually does. Hover the line to see why.",
     settings.patient and ("Rules: nobody else lists it: %d%% of the average, or 1c under a similar item listed above it "
       .. "· others list it within %d%% of the average or under: wait · else 1c under the cheapest (by %s). /itemdex help "
       .. "lists the commands."):format(settings.high, settings.band, Money(settings.undercut))
-      or ("How it sets List today: %d%% under the usual price, or %d%% over it when it sells fast and few are up. 1c under a "
-      .. "cheaper seller, unless they ask so little that they'll be bought anyway. Came back unsold? Mostly somebody went under "
-      .. "you, or bad luck: the same again. After %d times, %d%% less each time."):format(
-      100 - FAST.start * 100 + 0.5, FAST.scarce * 100 - 100, FAST.tries, 100 - FAST.drop * 100),
+      or ("How it sets List today: %s under the cheapest other seller. Is that less than the average? Then it waits (for what "
+      .. "stacks: less than %d%% of it). Nobody else sells one? Then it's scarce: %d%% more than what it's usually listed at. "
+      .. "It came back unsold and there's still nobody? Then that usual price."):format(Money(settings.undercut), FAST.stacks * 100 + 0.5,
+      FAST.scarce * 100 - 100),
+    ("Lowest now: the cheapest anyone else asks for this very item. Average: what the middle one of last week's sales went "
+      .. "for (~: an estimate, as too few sold to know; ?: a rough guess from gear with the same suffix up to %d levels lower, "
+      .. "which only a grey Post anyway price leans on)."):format(SIMILAR_LEVELS),
+    "Ticked lines go up one per click of Sell, down the list from the one you last posted.",
+    "Click any line, ticked or not, to make it the next one Post puts up, X or not (at its grey price). Click it again to let go.",
+    "At the end of each line: gear's item level, and how long you've had it.",
     "Know better? The +10% and -10% buttons change the price of the one that's next, and Itemdex remembers that for the item.",
     not settings.patient and "To a vendor: one pays so much that the auction house would leave you less, after its fees and the wait." or nil,
   }) do
@@ -2457,17 +2816,79 @@ local function LegendTooltip(owner)
   GameTooltip:Show()
 end
 
+-- The Unsold tab: everything you have that hasn't sold, what you've had the longest first: where it is, how often it
+-- came back unsold, and since when you've had it (My.Track). What's not ticked for sale and never was up isn't in it.
+local function Where(e)
+  local parts = {}
+  local function Place(n, text)
+    if (n or 0) > 0 then parts[#parts + 1] = ((e.n or 0) > n and (n .. " ") or "") .. text end
+  end
+  Place(e.bag, "in your bags")
+  if e.up then
+    local left = math.max(0, (e.ends or 0) - time())
+    Place(e.up, ("up for %s, %s left"):format(Money(e.each or 0), left >= 5400 and (math.floor(left / 3600 + 0.5) .. " h")
+      or (math.ceil(left / 60) .. " min")))
+  end
+  Place(e.over, "its auction is over: look in your mailbox")
+  Place(e.mail, "in your mailbox")
+  return table.concat(parts, ", ")
+end
+
+local function HeldLines()
+  local out = {}
+  for key, e in pairs(My.HeldList().items) do
+    local since, n = My.Since(key), tonumber(e.n) or 0
+    if since and n > 0 and e.sale then
+      local name = type(e.link) == "string" and e.link or ItemName(e.id)
+      out[#out + 1] = { icon = Icon(e.id), name = Count(n) .. name, side = Side(My.ItemLevel(e.link, e.id), nil), key = key, since = since,
+                        n = n, held = e, link = e.link, itemID = e.id, cols = { "", "", My.HadFor(since) },
+                        detail = GREY .. Where(e) .. ((e.back or 0) > 0 and (" · came back %d time%s"):format(e.back, e.back == 1 and "" or "s")
+                          or "") .. "|r" }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.since ~= b.since then return a.since < b.since end
+    return a.key < b.key
+  end)
+  return out
+end
+
+function ui.HeldSummary(lines)
+  if #lines == 0 then return "Nothing unsold. What's ticked for sale, or up, shows here with how long you've had it." end
+  local old, worth = 0, 0
+  for _, line in ipairs(lines) do
+    if time() - line.since >= FAST.days * 86400 then old = old + 1 end
+    local id, suffix = strsplit(":", line.key)
+    worth = worth + (My.Avg(tonumber(id), tonumber(suffix)) or 0) * line.n
+  end
+  return ("%d thing%s unsold · %d for %d days or more · they'd sell for about %s"):format(#lines, #lines == 1 and "" or "s", old, FAST.days, Money(worth))
+end
+
+function ui.HeldTooltip(line)
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine("Not sold yet", 0.4, 0.8, 1)
+  TipLine("Where: ", Where(line.held))
+  TipLine("You've had it: ", ui.HeldText(line.key) or "?")
+  local id, suffix = strsplit(":", line.key)
+  local avg, about = My.Avg(tonumber(id), tonumber(suffix))
+  if avg then TipLine("Its average: ", (about and "about " or "") .. Money(avg)) end
+  if (line.held.bag or 0) > 0 then GameTooltip:AddLine("Click to find it in the Sell list.", 0.6, 0.6, 0.6, true) end
+end
+
 -- With nothing left to sell or buy: what to do now.
 local function AllDone(d)
-  local waiting, forVendor = My.Waiting(), 0
+  local waiting, forVendor, waits = My.Waiting(), 0, 0
   if waiting > 0 then
     return ("%d thing%s wait%s in your mailbox: take them out, then come back to sell them."):format(waiting,
       waiting == 1 and "" or "s", waiting == 1 and "s" or "")
   end
   for _, row in ipairs(sell.rows) do
-    if row.vendor and row.checked and row.state == "ready" then forVendor = forVendor + 1 end
+    if row.checked and row.state == "ready" and not row.price then
+      if row.vendor then forVendor = forVendor + 1 else waits = waits + 1 end
+    end
   end
-  local also = forVendor > 0 and (" %d thing%s to sell to a vendor."):format(forVendor, forVendor == 1 and "" or "s") or ""
+  local also = (waits > 0 and (" %d with an X wait%s for a better price."):format(waits, waits == 1 and "s" or "") or "")
+    .. (forVendor > 0 and (" %d thing%s to sell to a vendor."):format(forVendor, forVendor == 1 and "" or "s") or "")
   local due = d and d.sync and (tonumber(d.due) or 0) + SYNC_LAG or 0
   if Newer(d) then return "New prices are in: click Refresh, then open the auction house again." end
   if due > time() then return "All done for now. New prices come at " .. date("%H:%M", due) .. "." .. also end
@@ -2513,7 +2934,9 @@ local function SellPreview(d)
   elseif sell.state == "posting" then
     return ("Posting %d x %s at %s each..."):format(p.qty, p.name, Money(p.price)), "Posting...", false
   end
+  if sell.tidy then return "Tidying your bags: check marks together, X's together...", "Tidying...", false end
   local row, anyway = Chosen()
+  local away = ui.away and (" · on page " .. ui.away) or ""  -- the next one isn't on the page you're looking at
   if row and anyway then  -- Itemdex held it back: yours to post anyway, or skip
     local qty = PostQty(row)
     if not row.alt then
@@ -2524,13 +2947,13 @@ local function SellPreview(d)
     local length, deposit = My.Length(row, qty)
     return ("Post anyway? %d x %s at %s each%s (%s)"):format(qty, RowName(row), Money(row.alt),
       row.guessed and ", a rough guess" or "", DurationLabel(length))
-      .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?") .. My.DepositText(length, deposit) .. "|r", "Post anyway", true
+      .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?") .. My.DepositText(length, deposit) .. away .. "|r", "Post anyway", true
   end
   if row then
     local qty = PostQty(row)
     local length, deposit = My.Length(row, qty)
     return ("Next: post %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.price), DurationLabel(length))
-      .. "\n" .. GREY .. row.reason .. My.DepositText(length, deposit) .. "|r", "Sell", true
+      .. "\n" .. GREY .. row.reason .. My.DepositText(length, deposit) .. away .. "|r", "Sell", true
   end
   if not d then return "", "Sell", false end
   if not ahOpen then return "Open the auction house to start.", "Sell", false end
@@ -2559,12 +2982,16 @@ local function Summary(d)
     if buy.done < buy.total then second = second .. (" · scanning %d/%d..."):format(buy.done, buy.total) end
     return line .. "\n" .. GREY .. second .. "|r"
   end
-  local waiting, ticked = 0, 0
+  local waiting, ticked, ready = 0, 0, 0
   for _, r in ipairs(sell.rows) do
     if r.state == "searching" then waiting = waiting + 1 end
-    if r.checked and InView(r) and (r.state == "searching" or Postable(r)) then ticked = ticked + 1 end
+    if r.checked and InView(r) and (r.state == "searching" or Postable(r)) then
+      ticked = ticked + 1
+      if r.price then ready = ready + 1 end
+    end
   end
-  local line = ("%d ticked · %d listed this visit · %d of %d things to sell"):format(ticked, visit.posted, My.Stock(), settings.limit)
+  local line = ("%d to list · %d wait%s · %d listed this visit · %d of %d things to sell"):format(ready, ticked - ready,
+    ticked - ready == 1 and "s" or "", visit.posted, My.Stock(), settings.limit)
   if waiting > 0 then line = ("%d ticked · checking prices, %d to go..."):format(ticked, waiting) end
   return line  -- one line: the list's legend and column names sit under it (hover the legend for the rules)
 end
@@ -2591,9 +3018,9 @@ Refresh = function()
   if not frame or not frame:IsShown() then return end
   Advance()
   local d, why = Data()
-  local busy = (buy.state or sell.state) and true or false
+  local busy = (buy.state or sell.state or sell.tidy) and true or false
   local newer = Newer(d)
-  local selling = ui.tab == "sell"
+  local selling, holding, buying = ui.tab == "sell", ui.tab == "held", ui.tab == "buy"
   w.info:SetText(d and (GREY .. "Prices for|r " .. tostring(d.house or "?") .. GREY .. " · made " .. Age(d) .. "|r"
     .. (newer and (GREEN .. " · newer ones are in|r") or "")) or (RED .. why .. "|r"))
   for name, b in pairs(w.tabs) do
@@ -2603,38 +3030,45 @@ Refresh = function()
   w.duration:SetText(DurationLabel(settings.duration))
   w.duration:SetEnabled(not sell.state)
   local lists = Lists(d)
-  w.list:SetShown(not selling and #lists > 1)  -- a file from Itemdex Sync: every list, to pick from
+  w.list:SetShown(buying and #lists > 1)  -- a file from Itemdex Sync: every list, to pick from
   w.list:SetText(d and #lists > 1 and Picked(d).name or "")
   w.list:SetEnabled(not busy)
-  if selling or busy or #lists < 2 then w.menu:Hide() end
+  w.scan:SetShown(not holding)
   w.scan:SetText(selling and "Scan bags" or "Scan list")
   w.scan:SetEnabled(ahOpen and d ~= nil and not busy)
-  w.summary:SetText(Summary(d))
 
-  local lines = selling and SellLines() or BuyLines()
+  local lines = selling and SellLines() or holding and HeldLines() or BuyLines()
+  w.summary:SetText(holding and ui.HeldSummary(lines) or Summary(d))
   local rows = ui.rows
   local pages = math.max(1, math.ceil(#lines / rows))
+  local nextPage, lastPage
+  for i, line in ipairs(lines) do
+    if line.isNext then nextPage = math.ceil(i / rows) end
+    if line.row and line.row == sell.last then lastPage = math.ceil(i / rows) end
+  end
   if ui.follow then  -- after a scan, buy, post or skip: show the page with the next one
+    -- but once you've posted or skipped one here, it only turns on, not back: with none left below, the next one is
+    -- up at the top again, and the line over the button says so (away). It goes there when you do.
+    local back = ui.follow == "on" and selling and nextPage and lastPage == ui.page and nextPage < lastPage
+    if nextPage and not back then ui.page = nextPage end
     ui.follow = false
-    for i, line in ipairs(lines) do
-      if line.isNext then
-        ui.page = math.ceil(i / rows)
-        break
-      end
-    end
   end
   ui.page = Clamp(ui.page, 1, pages)
+  ui.away = nextPage and nextPage ~= ui.page and nextPage or nil
   w.pageText:SetText(ui.page .. " / " .. pages)
   w.prev:SetEnabled(ui.page > 1)
   w.nextPage:SetEnabled(ui.page < pages)
   w.header:SetShown(selling)
-  w.keep:SetShown(not selling)
+  w.heldHeader:SetShown(holding)
+  w.keep:SetShown(buying)
   w.keep:SetText("Keep " .. math.floor(settings.keep / 10000) .. "g")
-  w.limit:SetShown(not selling)
+  w.limit:SetShown(buying)
   w.limit:SetText("Limit " .. settings.limit)
   w.sort:SetShown(selling)
-  w.sort:SetText(SORTS[settings.sort] or SORTS.ready)
-  w.sort:SetEnabled(not sell.state)
+  w.sort:SetEnabled(not busy)
+  w.tidy:SetShown(selling)
+  w.tidy:SetEnabled(ahOpen and not busy and #sell.rows > 0)
+  if busy or (w.menu.owner and not w.menu.owner:IsShown()) then w.menu:Hide() end
   -- the bag buttons: every bag with something to sell, the one shown lit
   local shown, bagsShown = ShownBag(), selling and #sell.bagList > 1
   w.allBags:SetShown(bagsShown)
@@ -2669,8 +3103,10 @@ Refresh = function()
       row.name:SetText(line.name)
       row.name:SetAlpha(line.dim and 0.6 or 1)
       row.detail:SetText(line.detail or "")
+      row.side:SetText(line.side or "")
       row.detail:SetPoint("BOTTOMLEFT", line.mark and 68 or 52, 2)
-      row.detail:SetShown(line.cols == nil)
+      row.detail:SetPoint("BOTTOMRIGHT", line.cols and -104 or -4, 2)
+      row.detail:SetShown(line.detail ~= nil)
       row.mark:SetShown(line.mark ~= nil)
       if line.mark then row.mark:SetTexture(line.mark) end
       for c = 1, 3 do
@@ -2682,7 +3118,7 @@ Refresh = function()
       row.check:SetShown(line.check and true or false)
       row.check:SetChecked(line.row and line.row.checked or false)
       row.check:SetEnabled(not busy)
-      row.link, row.itemID, row.data = line.link, line.itemID, line.row
+      row.link, row.itemID, row.data, row.held, row.offer = line.link, line.itemID, line.row, line.held and line or nil, line.offer
       row:Show()
     else
       row:Hide()
@@ -2690,7 +3126,10 @@ Refresh = function()
   end
 
   local text, label, enabled
-  if ui.tab == "buy" then
+  if holding then
+    text, label, enabled = "What hasn't sold yet, the longest first. Click a line to find it in the Sell list.\n" .. GREY
+      .. "Open your mailbox now and then: that's where Itemdex sees what sold and what came back.|r", "Go on selling", not busy
+  elseif buying then
     text, label, enabled = BuyPreview(d)
     if sell.state then enabled = false end
   else
@@ -2712,7 +3151,9 @@ Refresh = function()
   w.action:SetText(label)
   w.action:SetEnabled(enabled and ahOpen and d ~= nil)
   local skippable
-  if ui.tab == "buy" then
+  if holding or sell.tidy then
+    skippable = false
+  elseif buying then
     skippable = buy.state == "confirm" or (not buy.state and NextOffer() ~= nil)
   else
     skippable = sell.state == "confirm" or (not sell.state and Chosen() ~= nil)
@@ -2755,18 +3196,42 @@ end
 local function ShowTab(tab)
   ui.tab, ui.page, ui.follow, ui.auto, ui.rest = tab, 1, true, false, 0  -- you're looking: stay here
   w.menu:Hide()
+  if tab == "held" and not (sell.state or buy.state) then My.Track() end
   if tab == "sell" and ahOpen and not sell.scanned and not sell.state and Data() then ScanBags() end
   Refresh()
 end
 
+-- A click on an Unsold line: that one in the Sell list, as the next one up.
+function ui.FindHeld(line)
+  if sell.state or sell.tidy then return end
+  for _, row in ipairs(sell.rows) do
+    if row.key == line.key and row.state ~= "posted" and row.state ~= "gone" then
+      if not InView(row) then settings.bag = nil end
+      ShowTab("sell")
+      if sell.chosen ~= row then Choose(row) end
+      ui.follow = true
+      return Refresh()
+    end
+  end
+  Say(RowName({ link = line.link, itemID = line.itemID }) .. ": " .. Where(line.held) .. "."
+    .. ((line.held.bag or 0) > 0 and " Open the auction house to sell it." or ""), true)
+end
+
 -- The big button, and Skip: what they do on the tab shown. A key bound to them does the same (ItemdexNext).
 function Act()
-  if (ui.rest or 0) > GetTime() then return end
+  if (ui.rest or 0) > GetTime() or sell.tidy then return end
+  if ui.tab == "held" then  -- to the Sell tab first, and a moment to read what's next there
+    ShowTab("sell")
+    ui.auto, ui.rest = true, GetTime() + FAST.pause
+    C_Timer.After(FAST.pause + 0.05, function() Refresh() end)
+    return Refresh()
+  end
   ui.auto, ui.pressed = true, GetTime()
   if ui.tab == "buy" then BuyClick() else PostClick() end
 end
 
 function Skip()
+  if ui.tab == "held" or sell.tidy then return end
   ui.auto = true
   if ui.tab == "buy" then SkipBuy() else SkipSell() end
 end
@@ -2775,7 +3240,6 @@ end
 -- anew every hour, and puts them all in the file.
 local function PickList(key)
   local d = Data()
-  w.menu:Hide()
   if not d or buy.state then return end
   settings.basket, settings.basketFrom = key, type(d.pick) == "string" and d.pick or "none"
   buy.token = NewToken(buy.token)  -- the last list's searches no longer count
@@ -2795,34 +3259,77 @@ local function PickList(key)
   Refresh()
 end
 
-local function ListMenu()
-  local d = Data()
-  local lists = Lists(d)
-  local picked = d and Picked(d)
-  for i, l in ipairs(lists) do
+-- The menu a button opens (List, Sort): one entry a line, the one in use lit.
+function ui.OpenMenu(owner, above, entries)
+  w.menu:ClearAllPoints()
+  if above then
+    w.menu:SetPoint("BOTTOMRIGHT", owner, "TOPRIGHT", 0, 2)
+  else
+    w.menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", -12, -2)  -- (it's wider than the button: inside the window)
+  end
+  for i, e in ipairs(entries) do
     local b = w.menuItems[i]
     if not b then
       b = Button(w.menu, "", 236, 22)
       b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 24)
-      b:SetScript("OnClick", Safely(function(self) PickList(self.key) end))
+      b:SetScript("OnClick", Safely(function(self)
+        w.menu:Hide()
+        self.entry.click()
+      end))
       b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(self.name, 1, 1, 1)
-        if self.about then GameTooltip:AddLine(self.about, 1, 0.82, 0, true) end
+        GameTooltip:SetText(self.entry.name, 1, 1, 1)
+        if self.entry.about then GameTooltip:AddLine(self.entry.about, 1, 0.82, 0, true) end
         GameTooltip:Show()
       end)
       b:SetScript("OnLeave", function() GameTooltip:Hide() end)
       w.menuItems[i] = b
     end
-    local n = #l.shopping
-    b.key, b.name, b.about = l.key, l.name, type(l.text) == "string" and l.text or nil
-    b:SetText(l == NOTHING and "Nothing: only sell" or ("%s: %d to buy"):format(l.name, n))
-    if l == picked then b:LockHighlight() else b:UnlockHighlight() end
+    b.entry = e
+    b:SetText(e.text or e.name)
+    if e.on then b:LockHighlight() else b:UnlockHighlight() end
     b:Show()
   end
-  for i = #lists + 1, #w.menuItems do w.menuItems[i]:Hide() end
-  w.menu:SetHeight(12 + #lists * 24)
+  for i = #entries + 1, #w.menuItems do w.menuItems[i]:Hide() end
+  w.menu:SetHeight(12 + #entries * 24)
+  w.menu.owner = owner
   w.menu:Show()
+end
+
+local function ListMenu()
+  local d = Data()
+  local picked, entries = d and Picked(d), {}
+  for _, l in ipairs(Lists(d)) do
+    entries[#entries + 1] = { name = l.name, about = type(l.text) == "string" and l.text or nil, on = l == picked,
+                              text = l == NOTHING and "Nothing: only sell" or ("%s: %d to buy"):format(l.name, #l.shopping),
+                              click = function() PickList(l.key) end }
+  end
+  ui.OpenMenu(w.list, false, entries)
+end
+
+-- Another order for the Sell list: you want to see its top, wherever the next one to go up is.
+function ui.SortBy(by)
+  settings.sort = by
+  if sell.state then return end
+  SortSell()
+  ui.page, ui.follow = 1, false
+end
+
+function ui.SortMenu()
+  local yes, no = "|T" .. MARK_YES .. ":12|t", "|T" .. MARK_NO .. ":12|t"
+  local entries = {}
+  for _, e in ipairs({
+    { "ready", yes .. " on top, " .. no .. " below", "Check marks first", "What Itemdex sells now on top, then what waits." },
+    { "waits", no .. " on top, " .. yes .. " below", "X's first", "What waits for a better price on top." },
+    { "old", "Oldest on top", "Oldest first", "What you've had the longest on top: that's what fills your bags." },
+    { "bag", "As in my bags", "As in your bags", "In the order your bags hold them." },
+  }) do
+    entries[#entries + 1] = { text = e[2], name = e[3], about = e[4], on = settings.sort == e[1], click = function()
+      ui.SortBy(e[1])
+      Refresh()
+    end }
+  end
+  ui.OpenMenu(w.sort, true, entries)
 end
 
 local function ListTooltip(owner)
@@ -2833,7 +3340,7 @@ local function ListTooltip(owner)
   GameTooltip:SetText("Buying from: " .. picked.name, 1, 1, 1)
   if type(picked.text) == "string" then GameTooltip:AddLine(picked.text, 1, 0.82, 0, true) end
   GameTooltip:AddLine("Click to pick another list. Itemdex Sync makes the ready-made ones anew every hour "
-    .. "(its window picks one too).", 1, 0.82, 0, true)
+    .. "(the website's Addon page picks one too).", 1, 0.82, 0, true)
   GameTooltip:Show()
 end
 
@@ -2853,14 +3360,17 @@ local function MakeRow(r)
   row.icon = row:CreateTexture(nil, "ARTWORK")
   row.icon:SetSize(22, 22)
   row.icon:SetPoint("LEFT", 24, 0)
+  row.side = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")  -- item level, how long you've had it
+  row.side:SetPoint("TOPRIGHT", -4, -2)
+  row.side:SetJustifyH("RIGHT")
   row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   row.name:SetPoint("TOPLEFT", 52, -2)
-  row.name:SetPoint("RIGHT", -2, 0)
+  row.name:SetPoint("TOPRIGHT", row.side, "TOPLEFT", -6, 0)
   row.name:SetJustifyH("LEFT")
   row.name:SetWordWrap(false)
   row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   row.detail:SetPoint("BOTTOMLEFT", 52, 2)
-  row.detail:SetPoint("RIGHT", -2, 0)
+  row.detail:SetPoint("BOTTOMRIGHT", -4, 2)
   row.detail:SetJustifyH("LEFT")
   row.detail:SetWordWrap(false)
   row.mark = row:CreateTexture(nil, "ARTWORK")  -- check mark: posts; X: held back
@@ -2876,16 +3386,19 @@ local function MakeRow(r)
     row.cols[c] = col
   end
   row:SetScript("OnClick", Safely(function(self)
-    if ui.tab ~= "sell" or not self.data then return end
+    if ui.tab == "held" and self.held and not (IsModifiedClick and IsModifiedClick()) then return ui.FindHeld(self.held) end
+    if not (ui.tab == "sell" and self.data or ui.tab == "held" and self.held) then return end
     if IsModifiedClick and IsModifiedClick() and HandleModifiedItemClick and HandleModifiedItemClick(self.link) then
       return  -- shift-click links the item in chat, as anywhere in the game
     end
-    Choose(self.data)
+    if self.data then Choose(self.data) end
   end))
   row:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     if self.link then GameTooltip:SetHyperlink(self.link) elseif self.itemID then GameTooltip:SetItemByID(self.itemID) end
     if self.data and ui.tab == "sell" then pcall(CompareTooltip, self.data) end  -- a slip here mustn't lose the tooltip
+    if self.held and ui.tab == "held" then pcall(ui.HeldTooltip, self.held) end
+    if self.offer and ui.tab == "buy" then pcall(ui.BuyTooltip, self.offer) end
     GameTooltip:Show()
   end)
   row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2925,7 +3438,7 @@ function MakeWindow()
   frame:SetScript("OnHide", function() if w.menu then w.menu:Hide() end end)
   frame:SetScript("OnUpdate", QuoteTick)
   frame:SetScript("OnMouseWheel", function(_, delta)  -- the mouse wheel turns the list's pages
-    ui.page = ui.page - (delta > 0 and 1 or -1)
+    ui.page, ui.turned = ui.page - (delta > 0 and 1 or -1), true
     Refresh()
   end)
   frame:Hide()
@@ -2948,9 +3461,16 @@ function MakeWindow()
   w.tabs.buy = Button(frame, "Buy", 62)
   w.tabs.buy:SetPoint("LEFT", w.tabs.sell, "RIGHT", 4, 0)
   w.tabs.buy:SetScript("OnClick", Safely(function() ShowTab("buy") end))
+  w.tabs.held = Button(frame, "Unsold", 62)
+  w.tabs.held:SetPoint("LEFT", w.tabs.buy, "RIGHT", 4, 0)
+  w.tabs.held:SetScript("OnClick", Safely(function() ShowTab("held") end))
+  Tooltip(w.tabs.sell, "What's in your bags: what goes up and for how much, and what waits for a better price (X).")
+  Tooltip(w.tabs.buy, "What's worth buying to sell on, the most profit first.")
+  Tooltip(w.tabs.held, "Everything you have that hasn't sold: in your bags, up for sale or in your mailbox. What you've had "
+    .. "the longest comes first.")
 
   w.duration = Button(frame, DurationLabel(DEFAULTS.duration), 84)
-  w.duration:SetPoint("LEFT", w.tabs.buy, "RIGHT", 12, 0)
+  w.duration:SetPoint("LEFT", w.tabs.held, "RIGHT", 12, 0)
   w.duration:SetScript("OnClick", Safely(function()
     settings.duration = settings.duration % 3 + 1
     Say("New auctions last " .. DurationLabel(settings.duration) .. ".", true)
@@ -2960,8 +3480,8 @@ function MakeWindow()
     .. "for a bigger deposit (you get that back when they do). Click to change.")
 
   -- on the Buy tab, in the same place: the list Buy buys from, and its menu
-  w.list = Button(frame, "", 124)
-  w.list:SetPoint("LEFT", w.tabs.buy, "RIGHT", 12, 0)
+  w.list = Button(frame, "", 106)
+  w.list:SetPoint("LEFT", w.tabs.held, "RIGHT", 10, 0)
   w.list:SetScript("OnClick", Safely(function()
     if w.menu:IsShown() then w.menu:Hide() else ListMenu() end
   end))
@@ -2971,8 +3491,7 @@ function MakeWindow()
   arrow:SetSize(12, 12)
   arrow:SetPoint("RIGHT", -5, -1)
   arrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
-  w.menu = CreateFrame("Frame", nil, frame)
-  w.menu:SetPoint("TOPLEFT", w.list, "BOTTOMLEFT", 0, -2)
+  w.menu = CreateFrame("Frame", nil, frame)  -- the menu under it, and over the Sort button (OpenMenu)
   w.menu:SetSize(248, 36)
   w.menu:SetFrameStrata("DIALOG")
   w.menu:EnableMouse(true)
@@ -3020,12 +3539,23 @@ function MakeWindow()
   local key = legend:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   key:SetPoint("LEFT", 2, 0)
   key:SetText("|T" .. MARK_YES .. ":12|t posts  |T" .. MARK_NO .. ":12|t waits")
-  for c, label in ipairs({ "List today", "Lowest now", "Usual" }) do
+  for c, label in ipairs({ "List today", "Lowest now", "Average" }) do
     local name = w.header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     name:SetPoint("RIGHT", -4 - (3 - c) * 100, 0)
     name:SetJustifyH("RIGHT")
     name:SetText(label)
   end
+  -- the Unsold list's column names, in the same place
+  w.heldHeader = CreateFrame("Frame", nil, frame)
+  w.heldHeader:SetHeight(14)
+  w.heldHeader:SetPoint("TOPLEFT", 14, ROW_TOP + 15)
+  w.heldHeader:SetPoint("TOPRIGHT", -14, ROW_TOP + 15)
+  for _, x in ipairs({ { "LEFT", 52, "Where it is" }, { "RIGHT", -4, "You've had it" } }) do
+    local name = w.heldHeader:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    name:SetPoint(x[1], x[2], 0)
+    name:SetText(x[3])
+  end
+  w.heldHeader:Hide()
 
   w.rows = {}
   Layout()
@@ -3034,7 +3564,7 @@ function MakeWindow()
   w.prev = Button(frame, "<", 24, 20)
   w.prev:SetPoint("BOTTOMLEFT", 12, BOTTOM - 22)
   w.prev:SetScript("OnClick", function()
-    ui.page = ui.page - 1
+    ui.page, ui.turned = ui.page - 1, true
     Refresh()
   end)
   w.pageText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -3043,7 +3573,7 @@ function MakeWindow()
   w.nextPage = Button(frame, ">", 24, 20)
   w.nextPage:SetPoint("LEFT", w.pageText, "RIGHT", 2, 0)
   w.nextPage:SetScript("OnClick", function()
-    ui.page = ui.page + 1
+    ui.page, ui.turned = ui.page + 1, true
     Refresh()
   end)
   w.allBags = Button(frame, "All", 34, 20)
@@ -3088,15 +3618,18 @@ function MakeWindow()
     .. "auctions up, what's ticked in your bags and what's in your mailbox. Click for more, right-click for less, or "
     .. "type /itemdex limit 25.")
   w.limit:SetPoint("LEFT", w.keep, "RIGHT", 6, 0)
-  w.sort = Button(frame, SORTS.ready, 88, 20)
-  w.sort:SetPoint("BOTTOMRIGHT", -12, BOTTOM - 22)
+  w.tidy = Button(frame, "Tidy bags", 88, 20)
+  w.tidy:SetPoint("BOTTOMRIGHT", -12, BOTTOM - 22)
+  w.tidy:SetScript("OnClick", Safely(function() My.Tidy() end))
+  Tooltip(w.tidy, "Puts what's ticked together inside your bags, and in this list: what's ready to sell (check marks) first, then what "
+    .. "waits (X), then what's for a vendor. Everything else in your bags stays where it is.")
+  w.sort = Button(frame, "Sort", 62, 20)
+  w.sort:SetPoint("RIGHT", w.tidy, "LEFT", -4, 0)
   w.sort:SetScript("OnClick", Safely(function()
-    settings.sort = settings.sort == "bag" and "ready" or "bag"
-    if not sell.state then SortSell() end
-    Refresh()
+    if w.menu:IsShown() then w.menu:Hide() else ui.SortMenu() end
   end))
-  Tooltip(w.sort, "How the Sell list is ordered: ready to post first (check marks, then X's), or the way your "
-    .. "bags hold them. Click to switch.")
+  Tooltip(w.sort, "The order of this list: check marks on top, X's on top, what you've had the longest on top, or as your bags "
+    .. "hold it.")
 
   w.preview = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   w.preview:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 14, BOTTOM - 26)
@@ -3122,6 +3655,14 @@ function MakeWindow()
   w.action = Button(frame, "Buy", 210, 30, "ItemdexActionButton")
   w.action:SetPoint("BOTTOMLEFT", 12, 36)
   w.action:SetScript("OnClick", Safely(Act))
+  w.action:SetScript("OnEnter", function()  -- under the window: it mustn't cover the line that says what's next
+    GameTooltip:SetOwner(frame, "ANCHOR_NONE")
+    GameTooltip:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -2)
+    GameTooltip:SetText("Each press does the one thing the line above it says, then goes on to the next. Give it a key: Options, "
+      .. "Keybindings, AddOns, Itemdex.", 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  w.action:SetScript("OnLeave", function() GameTooltip:Hide() end)
   w.skip = Button(frame, "Skip", 80, 30)
   w.skip:SetPoint("LEFT", w.action, "RIGHT", 6, 0)
   w.skip:SetScript("OnClick", Safely(Skip))
@@ -3217,10 +3758,12 @@ handlers.ADDON_LOADED = function(name)
     settings[k] = Clamp(math.floor(tonumber(settings[k]) or DEFAULTS[k]), r[1], r[2])
   end
   local rules = tonumber(settings.rules) or 0
-  if rules < 4 then  -- from an older Itemdex: 24-hour auctions from now on (8 hours were what 3.0 used), and what's new
-    settings.duration, settings.news = DEFAULTS.duration, rules < 3 and 3 or 4
+  if rules < 5 then  -- from an older Itemdex: what's new. 24-hour auctions (8 hours were what 3.0 used), and your own touches
+    -- (+10%, -10%) start over: they were on top of prices set another way
+    if rules < 4 then settings.duration = DEFAULTS.duration end
+    settings.news, settings.mine = rules < 3 and 3 or 5, {}
   end
-  settings.rules = 4
+  settings.rules = 5
   if settings.duration ~= 1 and settings.duration ~= 2 and settings.duration ~= 3 then settings.duration = DEFAULTS.duration end
   if not SORTS[settings.sort] then settings.sort = DEFAULTS.sort end
   if type(settings.bag) ~= "number" or settings.bag < 0 or settings.bag > BAGS then settings.bag = nil end
@@ -3252,11 +3795,11 @@ handlers.AUCTION_HOUSE_SHOW = function()
   ui.tab, ui.page, ui.auto, ui.rest, My.auctions = "sell", 1, true, 0, nil  -- sell first: that makes room, and gold
   PlaceWindow()
   frame:Show()
-  if settings.news == 4 then  -- once, after 3.1 came
+  if settings.news == 5 then  -- once, after 3.2 came
     settings.news = nil
-    Print("New prices: a bit under what the cheapest are usually listed at, or half more for what sells fast with few up. "
-      .. "Auctions last 24 hours now, so coming by twice a day is enough. What's better sold to a vendor says so, there too. "
-      .. "And it notes down every auction: the website's Your bags page shows how our experiment is going.")
+    Print("New: your price rule. 1 copper under the cheapest, and an X when that's under the average. Nobody else sells one? Then it "
+      .. "asks more. Start at any line and press on: the next one is the one below, and the page stays. Each line shows the item level "
+      .. "and how long you've had it, the Unsold tab lists what you've had the longest, and Tidy bags puts what's ready together.")
   elseif settings.news then  -- once, after 3.0 came
     settings.news = nil
     Print(("Now one button does it all, one thing per press: it sells what's ticked in your bags, then buys what sells fast. "
@@ -3304,7 +3847,8 @@ handlers.AUCTION_HOUSE_CLOSED = function()
   buy.total, buy.done, buy.scanned = 0, 0, false
   wipe(sell.rows)  -- bag contents change while you're away: scan again next time
   wipe(sell.bagList)
-  sell.scanned, sell.chosen = false, nil
+  sell.scanned, sell.chosen, sell.last, sell.waits, sell.tidy = false, nil, nil, nil, nil
+  My.TrackSoon()
   frame:Hide()
   if visit.bought > 0 or visit.posted > 0 then
     Print(("This visit: bought %d for %s, posted %d. Type /reload to save Itemdex's record of it now "
@@ -3498,7 +4042,10 @@ local function SaveBags()
 end
 
 -- Your auctions: the mailbox says what sold and what came back (ReadMail).
-handlers.MAIL_INBOX_UPDATE = function() ReadMail() end
+handlers.MAIL_INBOX_UPDATE = function()
+  ReadMail()
+  My.TrackSoon()
+end
 
 -- After the Refresh button: what it brought, or that nothing newer was there.
 local function Reloaded()
@@ -3518,11 +4065,13 @@ handlers.PLAYER_ENTERING_WORLD = function()
   SaveBags()
   My.SaveGold()
   Reloaded()
+  My.TrackSoon()
 end
-handlers.PLAYER_LOGOUT = function() SaveBags() My.SaveGold() end  -- also on /reload: the last word before the file is written
+handlers.PLAYER_LOGOUT = function() SaveBags() My.SaveGold() My.Track() end  -- also on /reload: the last word before the file is written
 
 handlers.BAG_UPDATE_DELAYED = function()
   SaveBags()
+  My.TrackSoon()
   if not ahOpen then return end
   Revalidate()
   Refresh()
@@ -3571,11 +4120,13 @@ Help = function()
     tostring(DurationHours(settings.duration) or settings.duration), table.concat(hours, ", "), hours[DEFAULTS.duration] or "?"))
   Print(("  /itemdex autoscan %s - scan by itself when the auction house opens [on]"):format(settings.autoscan and "on" or "off"))
   Print(("  /itemdex gear %s - tick weapons and armor to sell, like trade goods [off]"):format(settings.gear and "on" or "off"))
-  Print(("  /itemdex sort %s - order the Sell list: ready (check marks first, then X's) or bag (as your bags hold them) "
-    .. "[ready] (the button under the list)"):format(settings.sort))
+  Print(("  /itemdex sort %s - order the Sell list: ready (check marks first, then X's), waits (X's first), old (what you've had "
+    .. "the longest first) or bag (as your bags hold them) [ready] (the Sort button)"):format(settings.sort))
+  Print("  /itemdex tidy - put what's ready to sell together in your bags, then the X's (the Tidy bags button)")
+  Print("  /itemdex unsold - what hasn't sold yet and how long you've had it (the Unsold tab; works anywhere)")
   Print("  On the Sell tab: |T" .. MARK_YES .. ":0|t Itemdex posts it at List today; |T" .. MARK_NO
-    .. ":0|t it holds it back (hover the line to see why). Click any line, then Post, to post it now: an X line goes "
-    .. "up at its grey List today price. The box over the list ticks every line; the bag buttons under it show one bag.")
+    .. ":0|t it waits (hover the line to see why). Click any line, then press on: the next one is the ticked line below. An X line "
+    .. "goes up at its grey List today price. The box over the list ticks every line; the bag buttons under it show one bag.")
   Print("  A key for Buy/Post: Options, Keybindings, AddOns, Itemdex. Each press buys or posts one, like a click: the "
     .. "game allows no more. Drag the window's corner for more lines a page.")
   Print("  /itemdex reset - forget what you bought from the current list (its spending and counts)")
@@ -3631,7 +4182,7 @@ SlashCmdList.ITEMDEX = function(msg)
   elseif cmd == "patient" and (value == "on" or value == "off") then
     settings.patient = value == "on"
     Print(settings.patient and "Patient: holds out for more than the average, and holds back what others sell near it. Bags fill up faster."
-      or "Prices that sell: the usual price, or just under the cheapest.")
+      or "Your price rule: 1 copper under the cheapest, an X when that's under the average, and more when nobody else sells one.")
     if ahOpen and not sell.state then ScanBags() end
   elseif cmd == "high" then
     Setting("high", value, "Nobody else selling: post at %s%% of the average.")
@@ -3655,9 +4206,14 @@ SlashCmdList.ITEMDEX = function(msg)
     settings.autoscan = value == "on"
     Print("Scanning by itself when the auction house opens: " .. value .. ".")
   elseif cmd == "sort" and SORTS[value] then
-    settings.sort = value
-    if not sell.state then SortSell() end
-    Print(value == "bag" and "The Sell list follows your bags." or "The Sell list shows what's ready to post first.")
+    ui.SortBy(value)
+    Print(({ bag = "The Sell list follows your bags.", ready = "The Sell list shows what's ready to post first.",
+             waits = "The Sell list shows the X's first.", old = "The Sell list shows what you've had the longest first." })[value])
+  elseif cmd == "tidy" then
+    if ahOpen then My.Tidy() else Print("Open the auction house first: Itemdex needs the prices to know what's ready.") end
+  elseif cmd == "unsold" then
+    if not frame:IsShown() then Toggle() end
+    Safely(function() w.tabs.held:GetScript("OnClick")() end)()
   elseif cmd == "gear" and (value == "on" or value == "off") then
     settings.gear = value == "on"
     Print("Weapons and armor ticked to sell: " .. value .. ". It counts from the next bag scan; what you tick or "

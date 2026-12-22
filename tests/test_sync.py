@@ -32,14 +32,43 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(addon.addon_version(), re.search(
             r"(?m)^## Version: (\S+)", (addon.ADDON_DIR / "Itemdex.toc").read_text(encoding="utf-8")).group(1))
 
-    def test_it_never_runs_what_it_downloads(self):
+    def test_the_only_download_it_runs_is_its_own_next_version(self):
         text = self.script.decode("ascii")
         for word in ("Invoke-Expression", "iex ", "DownloadString", "ScriptBlock]::Create", "Start-Job", "Add-Type -TypeDefinition"):
             self.assertNotIn(word, text)
-        # what it starts: your browser, on the website, and nothing else
-        self.assertEqual(sorted(set(re.findall(r"Start-Process (\S+)", text))), ['"$($Shared.site)/#/addon"', '"$($Shared.site)/#/bags"'])
+        # what it starts: your browser, on the website, and itself
+        self.assertEqual(sorted(set(re.findall(r"Start-Process (\S+)", text))),
+                         ['"$($Shared.site)/#/addon"', '"$($Shared.site)/#/bags"', "$Shared.shell"])
+        self.assertIn("$Shell = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'", text)
+        update = text[text.index("function Update-Self("):text.index("# The newest file the game saved")]
+        self.assertEqual(text.count("Start-Process $Shared.shell"), update.count("Start-Process $Shared.shell"))
+        # in this order: you haven't turned it off, a safe connection, only its three files, no mistakes in it, the version
+        # the website named, it works on this PC; only then its files are replaced and the new one starts
+        steps = [update.index(step) for step in (
+            "if (-not $Shared.set.update)", "'^(https://|http://(127\\.0\\.0\\.1|localhost)(:\\d+)?$)'",
+            "'^Itemdex Sync/(ItemdexSync\\.ps1|Itemdex Sync\\.cmd|README\\.txt)$'", "if ($files.Count -ne 3)", "Parser]::ParseInput(",
+            "$wrong.Count -or $text -notmatch", '-File `"$trial`" -Check"', "if ($run.ExitCode -ne 0)", "Set-WholeFile (Join-Path $here $name)",
+            "-Next $($Shared.version)")]
+        self.assertEqual(steps, sorted(steps))
         self.assertIn("[Net.IPAddress]::Loopback", text)  # reached from this PC only
         self.assertIn("if ($origin -ne $Shared.site)", text)  # and only from the website's pages
+
+    @unittest.skipUnless(POWERSHELL, "runs on Windows only")
+    def test_its_window_can_be_built(self):
+        # every page of the window in every state, laid out but not shown: what a new version must pass on your PC, too
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(addon.SYNC_DIR / "ItemdexSync.ps1"),
+                                   "-Check", "-SettingsFile", str(Path(tmp) / "none.json")], capture_output=True, timeout=90)
+            self.assertEqual((done.returncode, list(Path(tmp).iterdir())), (0, []), done.stderr.decode("utf-8", "replace"))
+            self.assertIn(f"Itemdex Sync {addon.sync_version()} works here.", done.stdout.decode("utf-8", "replace"))
+
+    def test_nothing_to_choose_in_its_window(self):
+        text = self.script.decode("ascii")
+        self.assertNotIn("ComboBox", text)  # no drop-downs
+        named = set(re.findall(r'<(?:Button|CheckBox|RadioButton|ContentControl) x:Name="(\w+)"', text[text.index("</Window.Resources>"):]))
+        self.assertGreater(len(named), 15)
+        tipped = set(re.findall(r"Set-(?:Tip|Step) \$w\.(\w+) ", text))
+        self.assertEqual(named - tipped, set())  # whatever you point at says what it is
 
 
 @unittest.skipUnless(POWERSHELL, "runs on Windows only")

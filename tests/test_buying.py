@@ -203,6 +203,23 @@ class BuyingTests(unittest.TestCase):
         tunic = next(r for r in quick["rows"] if r["name"] == "Gypsy Tunic of the Eagle")
         self.assertEqual((tunic["deposit"], rows["Gypsy Tunic of the Eagle"]["deposit"]), (300, 300))
 
+    def test_the_automatic_list_skips_what_the_addon_would_hold_back(self):
+        # the tunic is up at 70s, usually listed at 2g: its average is about 1.5g. The next cheapest one decides
+        try:
+            self.conn.execute("UPDATE ladder SET price = 7000 WHERE variant_id = ?", (self.v["tunic eagle"],))
+            self.conn.execute("UPDATE current SET min_price = 7000 WHERE variant_id = ?", (self.v["tunic eagle"],))
+            for next_up, listed in ((None, True), (15_001, True), (15_000, False)):
+                self.conn.execute("DELETE FROM ladder WHERE variant_id = ? AND price > 7000", (self.v["tunic eagle"],))
+                if next_up:
+                    self.conn.execute("INSERT INTO ladder VALUES (?, ?, ?, 1, 1)", (self.source, self.v["tunic eagle"], next_up))
+                    self.conn.execute("UPDATE current SET quantity = 2, auctions = 2 WHERE variant_id = ?", (self.v["tunic eagle"],))
+                names = [r["name"] for r in buying.quick(self.conn, self.source)["rows"]]
+                self.assertEqual("Gypsy Tunic of the Eagle" in names, listed, next_up)
+                # the page's own lists still show it: buying it at half its price is a bargain, it just takes longer to sell
+                self.assertEqual(self.rows()["Gypsy Tunic of the Eagle"]["verdict"], "buy")
+        finally:
+            self.conn.rollback()
+
     def test_what_the_addon_sells_to_a_vendor_is_worth_what_one_pays(self):
         # from 30% of the usual price on for gear that hardly sells, from 80% for what stacks
         try:

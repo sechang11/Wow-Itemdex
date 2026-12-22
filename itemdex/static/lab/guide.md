@@ -17,7 +17,7 @@ The AI does the thinking: what to buy, at what price, and where to sell it. You 
      - for E1, the [Gap flips](#/lab?tab=flips) page: pick items, set the budget, and click **Send this plan to the game**. The plan says at what price to post each item, too.
    - The page needs to be connected to Itemdex Sync once, on the [Addon page](#/addon). Without the program, the same pages have a download instead: save it in the Itemdex addon folder, named exactly `Data.lua` and replacing the old one.
 2. **In game:** open the auction house and press the big button, or [your key for it](#/addon), one press per thing.
-   - **It sells first.** What's ticked goes up, at a price that sells. The box over the list ticks every line, a bag's button under it shows that bag only, and clicking a line makes it the next one.
+   - **It sells first.** What's ticked goes up, 1 copper under the cheapest; what would go for less than its average waits (an X). The box over the list ticks every line, a bag's button under it shows that bag only, and clicking a line starts there.
    - **Then it buys** down the list. The line over the button says what the next press does, like "Next: buy 1 x Gypsy Tunic of the Eagle at 1g 5s". A stack takes one press too, unless its final price is higher than the button said: then the button asks again, with the new price. **Skip** leaves one out.
    - **It keeps 3g back** for deposits, and stops buying once you have 40 things to sell. Both are buttons on the Buy tab.
    - No addon can do a whole list in one press: the game takes one buy or post per click or key press.
@@ -30,27 +30,29 @@ Snapshots are up to an hour old, so the site's prices are a guide. The addon che
 
 Your bags are the cheapest test of all: nothing is bought, so the only gold at risk is deposits. To see them priced first, on your faction's house with Blackwater beside it, open [Your bags](#/bags) after a `/reload`.
 
-**The strategy: list everything, each at the price that brings in the most.** Until 22 December the addon held out for 150% of the average, and bags filled up. Version 3.0 then asked what the middle one had sold for, which was too little: you noticed. Bargains sell first, so that price sits low. Since 3.1:
-- **Nobody asks less:** 5% under the usual price, which is what the cheapest ones are normally listed at.
-- **It sells fast and few are up** (at least 2 buyers a day for each one listed, yours included): half more than the usual price.
-- **Someone asks less:** 1c under the cheapest.
-- **Someone asks far less,** under 80% of the usual price: that one goes first. It's a bargain, and gets bought anyway.
-- **Yours came back unsold:** the same price again. Mostly someone went under it, and the rest is luck (you guessed both). From the third time on, a quarter less each time, so it stops filling your bags.
-- **It stacks** (cloth, ore, potions): 1c under the cheapest, 10% over the usual price at most.
-- **Someone asks less than you paid:** that one goes first; yours goes just under the next one up. After coming back unsold three times, what you paid no longer counts: gold now beats a full bag.
+**The strategy: 1 copper under the cheapest, but never for less than it's worth.** That's your rule, and the addon's since 3.2 (22 December):
+- **Someone else sells one:** 1c under the cheapest of them.
+- **That's less than it sells for on average?** Then it waits: an X. The average is what the middle one of last week's sales went for. Too few sold to say? Then it's 75% of what a green with a suffix is usually listed at, and 90% for anything else, with a ~ in front.
+- **Nobody else sells one:** it's scarce, so it goes up for half more than it's usually listed at. That's the most it ever asks.
+- **Nobody else does, but yours came back unsold:** what it's usually listed at.
+- **It stacks** (cloth, ore, potions): the same, but it only waits under 90% of the average. Their cheapest sits a hair under the average most of the time, and still sells.
+- **Less than you paid:** it waits 3 days at most, or until yours came back three times. Then gold now beats a full bag.
 - **You know better?** **+10%** and **-10%** beside the big button change the next one's price (right-click: 50%), and Itemdex remembers it for that item. Don't leave a thing in your bags because its price looks low: raise it, and list it.
 - `/itemdex patient on` brings the old way back, if you'd rather wait for more.
 - **Similar gear** adds exactly the same stats and is wearable by everyone who can wear the item: the same suffix stats (not just the same name: "of the Eagle" comes in six sizes), the same item level (a level up can add a point more, and that point can be the upgrade a buyer wants), slot, armor or weapon type (cloth never counting for leather) and quality, and a required level the same or up to 3 lower, never higher (your call, 2.6: shoppers search for what they can wear). Its price stands in when an item has none of its own. The rest of this point is how `patient on` uses similar gear. Its cheapest listing counts only when it's more than 10% above the average: then post 1c under it, still above average. Cheaper similar gear doesn't hold an item back or pull its price down (your call, 2.5.1): it's a different item, and it sells first anyway. An exact match is rare (usually there's one item per suffix, slot, type and item level), so gear with no average of its own and nothing exact is held back; **Post anyway** then offers a rough guess, marked ?: 150% of the average of gear with the same suffix asking for its level or up to 3 lower, which adds the same stats or a point less (your call, 2.6.1). Itemdex never posts by the guess on its own.
-- **To a vendor:** what they pay 60% of the usual price for (30% when under one sells a day, 80% when it stacks). After fees, waiting and tries that fail, the auction house leaves you less. The line says *to a vendor*, and when you open one, the addon names them in chat.
+- **To a vendor:** what they pay 60% of its usual listing price for (30% when under one sells a day, 80% when it stacks). After fees, waiting and tries that fail, the auction house leaves you less. The line says *to a vendor*, and when you open one, the addon names them in chat.
 - **Auctions last 24 hours,** so coming by about twice a day is enough.
 
 **Steps**
-1. Have Itemdex Sync running, with your auction house picked in its window. (By hand: on the [Addon page](#/addon), open *Rather do it by hand*, click **Download Data.lua for selling** just before you play, and save it as `Data.lua` in the Itemdex folder.)
+1. Have Itemdex Sync running. It knows your auction house by your characters' side. (By hand: on the [Addon page](#/addon), open *Rather do it by hand*, click **Download Data.lua for selling** just before you play, and save it as `Data.lua` in the Itemdex folder.)
 2. In game, click **Refresh** in the Itemdex window if it shows (or type `/reload`). Your own gear starts unticked: tick what you want to sell, or type `/itemdex gear on` once.
-3. Open the auction house. On the Sell tab each line has a check mark (it goes up) or an X (it stays), and three prices: **List today** (what it goes up at), **Lowest now** (the cheapest anyone else asks) and **Usual**. **Hover a line** to see why.
-4. Press the button once per line. **Skip** what you'd rather keep. **Click any line**, X or not, to make it the next one. Between posts the button waits 2 seconds, because the auction house refuses posts that come too fast.
+3. Open the auction house. On the Sell tab each line has a check mark (it goes up) or an X (it waits), and three prices: **List today** (what it goes up at), **Lowest now** (the cheapest anyone else asks) and **Average** (what it sells for). At its end: the item level, and how long you've had it. **Hover a line** to see why.
+4. Press the button once per line. **Click any line**, X or not, to start there: after it comes the next ticked line below, and the page stays with you. **Skip** what you'd rather keep. Between posts the button waits 2 seconds, because the auction house refuses posts that come too fast.
+   - **Sort** puts the check marks on top, or the X's, or what you've had the longest.
+   - **Tidy bags** does it in your bags too: what's ready to sell sits together, then the X's, then what's for a vendor.
+   - The **Unsold** tab lists everything that hasn't sold, wherever it is, the oldest first.
 5. Click **Save** when you're done.
-6. Next time, open your mailbox first: the addon notes what sold, for how much after the cut, and what came back without its deposit. Click **Refresh** (or type `/reload`), then open [Your bags](#/bags), which reads the addon's file by itself once it's connected to Itemdex Sync: **Our experiment** on top says how it goes, and **Your auctions** lists every post with its outcome. Then post what came back again: the same click loaded fresh prices.
+6. Next time, open your mailbox first: the addon notes what sold, for how much after the cut, and what came back without its deposit. Click **Refresh** (or type `/reload`), then open [Your bags](#/bags), which reads the addon's file by itself once it's connected to Itemdex Sync: **Our experiment** on top says how it goes, **What hasn't sold yet?** shows what's been sitting and for how long, and **Your auctions** lists every post with its outcome. Then post what came back again: the same click loaded fresh prices.
 
 **Send back:** click **Copy results** on [Your bags](#/bags) and paste them in our chat, around 26 and 29 December.
 
@@ -70,11 +72,11 @@ Your bags are the cheapest test of all: nothing is bought, so the only gold at r
 3. **Best first.** With a budget and bag space, the list goes by expected profit for the share of each it uses, so the gold and the slots go where they make the most. **Tick the best** ticks in that order, whole lots only, until either runs out. Each lot is at most a quarter of what sells in a week: you're one seller among many.
 4. **Or take a basket.** Four ready-made picks from the list, fitted to your budget and bags: **Most profit** (the order above), **Surest sellers** (a good record of their own: 5 or more sold this week, and 60% or more of their auctions), **Fewest clicks** (the biggest profit per lot) and **First try** (up to five of the surest, for 1 gold at most).
 
-**Every hour, by itself.** Under *More options* in Itemdex Sync's window, a basket can take the automatic list's place. It's made anew from each snapshot. Its budget is a day's, not a list's, and the addon won't buy more of something while what it bought in the last two weeks is still unsold: a quarter of a week's sales at most for goods, one of a piece of gear. So an hourly list can't fill your bags with one item.
+**Every hour, by itself.** Click **In the game, every hour** under a basket on the [Addon page](#/addon), and it takes the automatic list's place (Options in Itemdex Sync's window has the way back). It's made anew from each snapshot. Its budget is a day's, not a list's, and the addon won't buy more of something while what it bought in the last two weeks is still unsold: a quarter of a week's sales at most for goods, one of a piece of gear. So an hourly list can't fill your bags with one item.
 
 What you set: the **auction length** you'll post for (longer ones risk bigger deposits), your **budget**, and your free **bag space**. **Show everything** lists the cheap lots that fail, each with its reason.
 
-**Three markets.** Alliance, Horde and Blackwater are separate auction houses with their own buyers, prices and demand, and Alliance and Horde never trade. So the list compares your house with itself: an Alliance buy is judged by Alliance sales. **Blackwater is for arbitrage only:** pick it under **Sell on** to see what's worth buying on your house to sell there, after its 15% cut and its much bigger deposits (or pick Blackwater as the house and your own under Sell on, for the way back). Before you post at Blackwater, pick it as the auction house in Itemdex Sync's window (or download **Data.lua for selling** with it picked), so the addon prices by that market.
+**Three markets.** Alliance, Horde and Blackwater are separate auction houses with their own buyers, prices and demand, and Alliance and Horde never trade. So the list compares your house with itself: an Alliance buy is judged by Alliance sales. **Blackwater is for arbitrage only:** pick it under **Sell on** to see what's worth buying on your house to sell there, after its 15% cut and its much bigger deposits (or pick Blackwater as the house and your own under Sell on, for the way back). Before you post at Blackwater, pick it under Options in Itemdex Sync's window (or download **Data.lua for selling** with it picked), so the addon prices by that market.
 
 **Deposits are an estimate.** The site uses Classic's rates: 5%, 20% or 60% of the vendor price for 2, 8 or 24 hours, and 75%, 150% or 300% at Blackwater. The addon shows the real deposit before every post: tell us if it differs.
 

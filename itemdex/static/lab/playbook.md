@@ -106,7 +106,22 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 
 ### 7. Price by sell-through
 - **How:** for each item, pick the price with the best (chance of selling × net price). 1c under the cheapest isn't always best.
-- **Studied on 2026-12-22, and in the addon since 3.1.** We replayed pricing rules on the hourly prices of 629 greens with a suffix on Alliance (115 snapshots, 17 to 22 December). A listing could only sell in an hour when nobody was cheaper, at the rate buyers really paid that price: sales at a price level, divided by the hours the cheapest was at that level. You came by twice a day, 8 and 16 hours apart, and only then had the gold, or the thing back to list again. Each rule knew only the prices from before the listing, as in the game. The cut, the deposits (by each item's real vendor price) and 12% off for every 8 hours of waiting are counted.
+- **The rule since addon 3.2 is the player's own:** 1 copper under the cheapest. Would that be less than the thing sells for on average? Then it waits (an X). Nobody else sells one? Then it's scarce, and goes up for half more than usual; if it comes back, for its usual price. We replayed it before building it in, on the hourly prices of 629 greens with a suffix on Alliance (115 snapshots, 17 to 22 December), two visits a day, 24-hour auctions:
+
+  | Rule | X at first | Sold, of each listing | Gold per item (3.1 = 100) |
+  |---|---|---|---|
+  | 3.1: its own price, over a bargain if need be | none | 66% | 100 |
+  | **The player's, with an X under the average sale** | 25% | 60% | 94 to 97 |
+  | The same, with the average guessed at 75% of the asking price | 21% | 60% | 97 to 99 |
+  | The same, with an X under what it's usually *listed* at | 58% | 49% | 82 to 88 |
+
+  - **The lower number counts a wait of 8 hours as 12% lost, the higher one as 5%.** So the price of the rule is mostly time. In return no gear goes for less than it usually brings.
+  - **Where the line for an X sits decides it.** What things sell for is well under what they're listed at: 73% of it for the middle green with a suffix, 90% for rares and consumables, 95% for trade goods, because the cheap ones sell first. Against the *listed* price more than half of everything would wait, and after two and a half days four in ten things would still be yours. So the average is what the middle one of the week's sales went for, and an estimate (75% of the listed price for greens with a suffix, 90% for the rest) where fewer than five sold.
+  - **An X doesn't last.** Half of them can go up again within a day. After two and a half days 86% of everything is sold (94% with 3.1's rule). Giving up on an X after a day or two brings about 1% more at best, so it waits.
+  - **Nobody else sells one: half more.** 45% of those sell within a day all the same. How much more hardly matters for your gold: everything we tried, from the usual price to double, came out within 3% of each other, and half more is the middle. After it came back, the usual price earns a little more than trying that again.
+  - **Things that stack get 10% leeway.** Their cheapest sits a hair under the average most of the time: with no leeway 57% would be an X, with it 19%.
+  - **The buy list knows the rule:** it leaves out what would be an X the moment you own it.
+- **The study behind 3.1 (2026-12-22),** which the rule took over from. We replayed pricing rules on the same prices. A listing could only sell in an hour when nobody was cheaper, at the rate buyers really paid that price: sales at a price level, divided by the hours the cheapest was at that level. You came by twice a day, 8 and 16 hours apart, and only then had the gold, or the thing back to list again. Each rule knew only the prices from before the listing, as in the game. The cut, the deposits (by each item's real vendor price) and 12% off for every 8 hours of waiting are counted.
 
   | Rule | Gold per item (3.1 = 100) | Sold, of each listing |
   |---|---|---|
@@ -162,7 +177,7 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 ### The daily routine: fast money (added 2026-12-22)
 What the addon does with one button, since the bags of its only player filled up. Gold only grows while it moves, so the routine is built for speed, not for the highest price.
 
-1. **List everything, each at its price** (strategy 7 has the rule). A press that lists nothing earns nothing, and a thing in the bag never sells. The share of armor auctions on Alliance that sold, by asking price against the usual price (1.36 million ended auctions, 17 to 22 December):
+1. **List everything that has a check mark** (strategy 7 has the rule), and let the X's wait. A thing in the bag never sells. The share of armor auctions on Alliance that sold, by asking price against the usual price (1.36 million ended auctions, 17 to 22 December):
 
    | Asked | Sold | Gold per listing, usual price = 1 |
    |---|---|---|
@@ -173,11 +188,11 @@ What the addon does with one button, since the bags of its only player filled up
    | 1.5 to 2× | 8% | 0.14 |
 
    Asking more brings in less per listing, before counting the deposit lost each time. Trade goods show the same shape (64% to 16%); for consumables the price matters less. But dear auctions often sit behind cheaper ones. With nobody cheaper, and at least 2 buyers a day for each one listed, 1.5× does better.
-2. **24-hour auctions** (8 hours before 3.1). They cost three times the deposit, 8.6% of the resale price of the gear on the buy list against 2.9%, but they stay up while you're away: 2 in 3 sell instead of 2 in 5. Coming by twice a day is enough. At Blackwater, where deposits are five times as big, pick 8.
+2. **24-hour auctions** (8 hours before 3.1). They cost three times the deposit, 8.6% of the resale price of the gear on the buy list against 2.9%, but they stay up while you're away: 6 in 10 sell instead of 4 in 10. Coming by twice a day is enough. At Blackwater, where deposits are five times as big, pick 8.
 3. **Buy small and quick.** Sell chance 40% or more, one of a piece of gear, and at most half a day's sales or 4 bag slots of anything that stacks. That keeps 42 of the 49 lots on the list, and most of the profit.
 4. **Stop at 40 things to sell.** With more than that, clicks go into relisting. In a simple simulation a higher limit made more gold, so raise it if you have the patience.
 5. **Keep 3g** for deposits: about 10 pieces of gear for 24 hours. It sells before it buys, so most deposits are paid from all your gold. If that still isn't enough, the addon lists for 8 or 2 hours instead.
-6. **To a vendor** goes what they pay 60% of the usual price for (30% when under one sells a day, 80% when it stacks). The addon marks it, and names it in chat when you open a vendor. Nothing goes there just because it came back.
+6. **To a vendor** goes what they pay 60% of the usual listing price for (30% when under one sells a day, 80% when it stacks). The addon marks it, and names it in chat when you open a vendor. Nothing goes there just because it came back.
 
 **How sure is this?** The shares are measured; the rest is a model run on one morning's list. It says which way each rule pushes, not how much gold you'll make. The real test is E5 below, on [Your bags](#/bags).
 
@@ -235,27 +250,28 @@ Run E1 to E3 on **one bank character that holds only experiment gold.** Start it
 - **Go live if** the evenings to the 28th average +10% or more, Tuesday and Wednesday included: the first two after a weekly reset we'll see. Then one of each to start (about 210g for the seven).
 - **Also watch:** Alliance to Blackwater. A Supreme Power bought at 17g 44s nets 20g 20s there after the 15% cut (+16%), and about 40 sell there a day. It takes the trip, and a 24-hour deposit of about 1g 50s is lost when one doesn't sell.
 
-### E5. Fast money with addon 3.1 (live, 22 to 29 December)
-- **Question:** do the addon's prices sell in the game the way they do on paper, and does your gold grow?
-- **Your part, about twice a day, at any time:** empty the mailbox, press the button until it says *All done*, and sell what it marks *to a vendor* to one. Leave **+10%** and **-10%** and the settings alone this week if you can. Prices you set yourself are counted apart, and so are auctions of 8 or 2 hours.
-- **It keeps its own notes.** The addon writes down every auction: its price, the usual price, how many others were up and at what, how fast it sells, how often it came back, what it cost you, and what became of it. And your gold at every visit. [Your bags](#/bags) sets it against what we expect, and **Copy results** copies it for our chat.
-- **What we expect,** written down on 22 December, before the first auction:
+### E5. Fast money with addon 3.2 (live, 22 to 29 December)
+- **Question:** does the player's price rule sell in the game the way it does on paper, and does your gold grow?
+- **Your part, about twice a day, at any time:** empty the mailbox, press the button until it says *All done*, and sell what it marks *to a vendor* to one. Let the X's wait. Leave **+10%** and **-10%** and the settings alone this week if you can. Prices you set yourself, and X's you post anyway, are counted apart, and so are auctions of 8 or 2 hours.
+- **It keeps its own notes.** The addon writes down every auction: its price, the usual price and the average, how many others were up and at what, how fast it sells, how often it came back, since when you had it, what it cost you, and what became of it. And your gold at every visit. [Your bags](#/bags) sets it against what we expect, and **Copy results** copies it for our chat.
+- **It started over with 3.2.** What went up with 3.1's prices counts as *before*. What we expect was written down on 22 December, before the first auction with the new rule:
 
   | Price | Sold, of the auctions that ended | What sold went at (usual price = 100%) |
   |---|---|---|
-  | A bit under the usual price | 66% | 95% |
-  | Half more: many buyers, few up | 56% | 150% |
-  | Just under someone cheaper | 72% | 83% |
-  | Things that stack | 90% | 100% |
-  | All gear together | 66% | 99% |
+  | 1 copper under the cheapest | 65% | 96% |
+  | Half more: the others want even more | 61% | 150% |
+  | Half more: nobody else sells one | 45% | 150% |
+  | Usual price: nobody else, but it came back | 63% | 100% |
+  | Things that stack | 83% | 100% |
+  | All gear together | 60% | 110% |
 
-  What sells is gone after 7.7 hours on average, 68% of the gear is sold after a day and 88% after two, and lost deposits eat 8% of the price. What Itemdex bought makes at least 30% on what it cost. (Its list promised 58% on the 22nd, 28g on 48g. We expect less, because what looks like the best bargain is partly a mistake in our own estimates.)
+  What sells is gone after 7 hours on average. Of the gear, 1 in 4 is an X at first; 52% is sold after a day, 76% after two. What Itemdex bought makes at least 30% on what it cost.
 - **How we'll judge it,** on the 29th:
   - **As we thought:** the share sold is as close to the forecast as luck allows, about 10 points either way with 100 auctions and 7 with 200. The paper test holds, and the prices stay.
-  - **More sold than that:** we ask too little. Next week 10% more.
-  - **Less sold than that:** we ask too much. Next week 10% less, and we look at which kind of price missed.
+  - **More sold than that:** we could ask more. Next week a higher line for an X.
+  - **Less sold than that:** we look at which kind of price missed, and lower that one.
   - **Your gold** has the last word. If it doesn't grow while the auctions sell as expected, the buying is wrong, not the selling.
-- **Stop early** if under half of the first 50 have sold: then we lower the prices at once.
+- **Stop early** if 22 or fewer of the first 50 have sold: luck alone rarely does that. Then we look at once, not on the 29th.
 - **What it can't tell:** small steps. Asking 5% more or less changes the gold per item by about 1%, and no week of one player's auctions can show that. So everything follows one rule, instead of half of it trying another.
 - **Look in** around the 26th, then on the 29th.
 
@@ -271,7 +287,7 @@ One row per lot: experiment, item, house, buy time, units, total cost, post time
 ## 4. What the tools must do
 
 ### The addon
-Since 3.0 (22 December) most of this list is done: one button and one key run the whole routine, the addon knows what each thing cost, checks live prices, sells from every bag, logs by itself and says how old its data is. Still open: number 6. The list, as it was first written:
+Since 3.0 (22 December) most of this list is done: one button and one key run the whole routine, the addon knows what each thing cost, checks live prices, sells from every bag, logs by itself and says how old its data is. Since 3.2 its *Unsold* tab says where everything unsold is and since when. Still open: the rest of number 6, marking the auctions somebody went under. The list, as it was first written:
 
 1. **Post targets from the plan.** Each `Data.lua` entry carries `exp` ("E1"), `price` (post target), `floor` (never post below) and `note`. The addon posts at min(`price`, cheapest other − 1c), and not under `floor`.
 2. **Know our cost.** Remember what each unit cost. Default `floor` = cost ÷ (1 − cut).

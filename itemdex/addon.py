@@ -41,9 +41,13 @@ and for addon 3.0 on:
             gold and the room to sell go, both of which only the game knows, so it has no budget
   gain, sells  (in a shopping entry) what the whole lot should make, and what one should sell for
 and for addon 3.1 on, in every file:
-  worth     a thing's usual price (worth), where that's not the price in `prices`: that one is what the
-            middle one sold for, and bargains sell first
-  pace      how many sell a day, from 1: with how many are up, that says how scarce a thing is
+  worth     what a thing is usually listed at (worth), for everything whose price in `prices` is what the
+            middle one of the week's sales went for: bargains sell first, so that one sits lower
+  pace      how many sell a day, from 1
+and for addon 3.2 on, in every file:
+  sales     true: `worth` has everything whose price in `prices` is a sales average (before, only where the two
+            were 3% apart). The rest of `prices` is what things are usually listed at, so the addon's average,
+            under which it holds a thing back, is a share of that (ASK)
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
 Version 2 added targets and cut; the addon still reads version 1 files. Addon 2.1 added similar and
 listed, still version 2: older addons skip them. Addon 2.2 groups similar gear by suffix stats
@@ -94,9 +98,9 @@ def price_key(item_id: int, bonus_key: str | None) -> str:
     return f"{item_id}:{sid}" if sid else str(item_id)
 
 
-def price_table(conn, source_id: int) -> dict[str, int]:
+def price_table(conn, source_id: int, by_sales: set | None = None) -> dict[str, int]:
     """Average price per item key on one house: what it sold for over the week when enough sold,
-    else the regular price, else the long-term average."""
+    else the regular price, else the long-term average. `by_sales`, if given, gets the keys of the first kind."""
     out: dict[str, int] = {}
     for item_id, bonus_key, normal, longterm, sale_price, sold in conn.execute("""
             SELECT v.item_id, v.bonus_key, COALESCE(c.normal, s.normal), l.price, s.sale_price, s.sold7
@@ -106,10 +110,13 @@ def price_table(conn, source_id: int) -> dict[str, int]:
             LEFT JOIN longterm l ON l.source_id = :source AND l.variant_id = v.id
             WHERE v.pet_species = 0 AND (c.normal IS NOT NULL OR l.price IS NOT NULL OR s.variant_id IS NOT NULL)
             ORDER BY COALESCE(c.normal, s.normal) IS NULL""", {"source": source_id}):
-        average = sale_price if sale_price and (sold or 0) >= sales.MIN_SALES else (normal or longterm)
+        from_sales = sale_price and (sold or 0) >= sales.MIN_SALES
+        average = sale_price if from_sales else (normal or longterm)
         key = price_key(item_id, bonus_key)
         if average and key not in out:  # several variants can share a key (non-suffix bonus IDs): the first wins
             out[key] = int(average)
+            if from_sales and by_sales is not None:
+                by_sales.add(key)
     return out
 
 
@@ -134,6 +141,22 @@ def to_vendor(vendor: int | None, usual: int | None, sold_day: float | None, sta
     """Would the addon rather sell it to a vendor?"""
     share = VENDOR_SHARE["stack" if stacks else "gear" if (sold_day or 0) >= 1 else "slow"]
     return bool(vendor and usual and vendor >= usual * share)
+
+
+# What the addon asks (FAST in Itemdex.lua, ASK in app.js): 1c under the cheapest other seller, and that's an X, held
+# back, when it's under the average: what the middle one of the week's sales went for. With too few sold to say, that's
+# about this share of what the thing is usually listed at: `gear` with a random suffix, `plain` for the rest. (Measured on
+# the live Alliance house, 22 December 2026: the middle one of 779 such greens sold at 73%, of 646 without a suffix at
+# 91%.) What stacks only waits when it would bring under `stacks` of its average. Nobody else sells one: `scarce`
+# times what it's usually listed at.
+ASK = {"gear": 0.75, "plain": 0.9, "stacks": 0.9, "scarce": 1.5}
+
+
+def would_wait(price: float, average: float, from_sales: bool, suffix: bool, stacks: bool) -> bool:
+    """Would the addon hold a thing back that it could post at `price`? `average`: what it sold for over the week when
+    `from_sales`, else what it's usually listed at."""
+    share = 1.0 if from_sales else ASK["gear"] if suffix else ASK["plain"]
+    return price < average * share * (ASK["stacks"] if stacks else 1.0)
 
 
 def market_table(conn, source_id: int) -> dict[str, tuple[int | None, float]]:
@@ -391,7 +414,9 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     now = int(now or time.time())
     shopping = shopping_list(conn, items)
     plan = target_table(conn, targets)
-    prices, market = price_table(conn, source_id), market_table(conn, source_id)
+    by_sales: set[str] = set()
+    prices, market = price_table(conn, source_id, by_sales), market_table(conn, source_id)
+    prices.update({key: w for key, (w, _) in market.items() if w and key not in by_sales})  # (the best seller's, of variants that share a key)
     similar = similar_table(conn, source_id, {**prices, **{key: w for key, (w, _) in market.items() if w}})
     made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
     lines = [
@@ -437,8 +462,8 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     lines += [" },", " prices = {"]
     lines += [f"  [{lua_string(key)}] = {price}," for key, price in prices.items()]
     lines += [" },", " worth = {"]
-    lines += [f"  [{lua_string(key)}] = {w}," for key, (w, _) in market.items() if w and abs(w - prices.get(key, 0)) >= 0.03 * w]
-    lines += [" },", " pace = {"]
+    lines += [f"  [{lua_string(key)}] = {w}," for key, (w, _) in market.items() if w and key in by_sales]
+    lines += [" },", " sales = true,", " pace = {"]
     lines += [f"  [{lua_string(key)}] = {day:.4g}," for key, (_, day) in market.items() if day >= 1]
     lines += [" },", f" listed = {int(src['last_taken_at'] or 0)},", " same_stats = {"]
     lines += [f"  [{bonus}] = {group}," for bonus, group in sorted(suffixes.twins().items())]

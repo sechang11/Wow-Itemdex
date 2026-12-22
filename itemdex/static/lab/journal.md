@@ -14,11 +14,11 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **Two more changes came out of the same test.** Auctions last **24 hours** now: 2 in 3 sell instead of 2 in 5, and coming by twice a day is enough. And some things are better sold **to a vendor**: the addon marks them, and names them in chat when you open one. All in all, that's about a quarter more gold for each item than version 3.0, on paper. The numbers are in the [playbook](#/lab?tab=playbook), strategy 7.
 
-**Our experiment starts: E5.** On paper isn't in the game. So from the first auction with addon 3.1, the addon notes what every price was based on and what became of it, and [Your bags](#/bags) sets that against what we expect. We wrote that down first, in the [playbook](#/lab?tab=playbook&at=E5): 2 in 3 of the gear auctions sell, at about the usual price. It runs to 29 December.
+**Our experiment starts: E5.** On paper isn't in the game. So from the first auction with addon 3.1, the addon notes what every price was based on and what became of it, and [Your bags](#/bags) sets that against what we expect. We wrote that down first: 2 in 3 of the gear auctions sell, at about the usual price. It runs to 29 December. (That same evening it started over with your price rule: see below.)
 
 **A trap in our own test.** The first run said a third more, not a fifth: it let the rule use prices from later in the week. In the game nobody has those. Now each rule knows only what came before.
 
-**Nothing left to choose in Itemdex Sync.** The automatic list, **Fast money**, is what the game gets: things that sell often, a little of each. (One list had offered 3,053 cookies: 153 bag slots.) The other lists are under *More options*.
+**Nothing left to choose in Itemdex Sync.** The automatic list, **Fast money**, is what the game gets: things that sell often, a little of each. (One list had offered 3,053 cookies: 153 bag slots.) The other lists are on the [Addon page](#/addon).
 
 **Your gold, over time.** The addon notes it at every visit, and [Your bags](#/bags) draws it. That's how we'll know whether this works.
 
@@ -28,7 +28,17 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **A bug fixed on the way:** the last column on Your bags showed code instead of a price.
 
-**Next:** twice a day, at any time: empty the mailbox, press until it says *All done*, and sell what's marked *to a vendor* to one. List what you held back too. Around the 26th, click **Copy results** on [Your bags](#/bags) and paste them in our chat.
+**Your price rule (addon 3.2).** You used 3.1, saw it ask more than the cheapest, and called that a mistake. Your rule: 1 copper under the lowest. Below average? Then it's an X. Nobody has one up? Then it's scarce, so ask more than usual. The addon goes by that now. We tried it on paper first: 1% to 6% less gold for each green than 3.1, mostly from waiting, and no gear goes for less than it usually brings. **What counts as average decided it.** Against what things are *listed* at, more than half would be an X. Against what they *sell* for, it's 1 in 4, and half of those can go up within a day. So the average is what the middle one of last week's sales went for. How much more to ask for a scarce thing hardly matters: from the usual price to double came out within 3% of each other. It asks half more, the middle. The numbers are in the [playbook](#/lab?tab=playbook), strategy 7.
+
+**Press, press, press.** A post from page 3 threw you back to page 1. Now the page stays, and the button goes on from the line you clicked: the next ticked one below it, then the next. **Sort** puts the check marks or the X's on top, **Tidy bags** does the same in your bags, and each line shows the item level.
+
+**How long have you had it?** There was too much to keep track of without a system, so the addon keeps one. Each line on the Sell tab says since when you've had it. The new **Unsold** tab lists everything that hasn't sold, in your bags, up for sale or in the mailbox, the oldest first. [Your bags](#/bags) shows it too.
+
+**Itemdex Sync looks like the game now, and keeps itself up to date.** You asked whether the program updates itself. It didn't, only the addon did. Now it gets a new version from this website by itself, checks that it works on your PC, and goes on as the new one. Its drop-downs are gone: a card says what to do, green checks show what's in place, a bar runs to the next prices, and whatever you point at explains itself.
+
+**The experiment started over.** New rule, new forecast, written down before the first auction with it: 6 in 10 gear auctions sell, at about 10% over the usual price. The [playbook](#/lab?tab=playbook&at=E5) has it for each kind of price.
+
+**Next:** twice a day, at any time: empty the mailbox, press until it says *All done*, and sell what's marked *to a vendor* to one. Let the X's wait. Around the 26th, click **Copy results** on [Your bags](#/bags) and paste them in our chat.
 
 ## Day 4: Monday 2026-12-21
 

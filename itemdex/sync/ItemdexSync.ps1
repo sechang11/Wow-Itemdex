@@ -7,6 +7,8 @@
 #
 # It only reads and writes files. It never touches the game: no clicks, no keys, nothing in its memory.
 #   writes  <game>\Interface\AddOns\Itemdex\               the addon and its Data.lua
+#           its own three files, when the website has a newer version of it (Update-Self says how, and
+#           "update": false in the settings turns it off)
 #   reads   <game>\WTF\Account\*\SavedVariables\Itemdex.lua   your bags and auctions, for your browser
 #   asks    the website in site.txt for the files. It tells it which auction house, list, budget and bag
 #           space you picked: never your bags, your auctions, your characters or your name.
@@ -17,13 +19,16 @@ param(
   [string]$Game,           # the game's folder, when it isn't found by itself
   [int]$Port = 47815,      # where the website's pages find this program, on this PC only
   [switch]$Tray,           # start without the window (what "Start with Windows" does)
-  [switch]$Once            # no window: get the files once, say what happened, and stop
+  [switch]$Once,           # no window: get the files once, say what happened, and stop
+  [switch]$Check,          # build everything, show nothing, and stop: a new version must pass this before it's used
+  [string]$Next            # the version before this one, which has just updated itself and is on its way out
 )
 
-$Version = '1.1.0'
+$Version = '1.2.0'
 $ErrorActionPreference = 'Stop'
 $Script = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Script
+$Shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'  # what runs it
 
 if (-not $Site) {
   $file = Join-Path $Here 'site.txt'
@@ -32,18 +37,28 @@ if (-not $Site) {
 if (-not $Site) { $Site = 'https://masters-itemdex.up.railway.app' }
 if (-not $SettingsFile) { $SettingsFile = Join-Path $env:APPDATA 'Itemdex Sync\settings.json' }
 
+# How to start this program again as it was started now, for "Start with Windows" and after an update
+$Start = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$Script`""
+foreach ($p in 'Site', 'SettingsFile', 'Game', 'Port') {
+  if ($PSBoundParameters.ContainsKey($p)) { $Start += " -$p `"$($PSBoundParameters[$p])`"" }
+}
+
 # What the window, the worker and the website's connection share. Each runs on its own.
 $Shared = [hashtable]::Synchronized(@{
-  version = $Version; site = $Site.TrimEnd('/'); file = $SettingsFile; port = $Port
-  log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); logged = 0
-  set = $null           # your choices: game, house, basket, budget (gold a day), slots, tell; back and gain, the
-                        # least a unit (%) and a lot (silver) must make, and list, your own: from the website
+  version = $Version; site = $Site.TrimEnd('/'); file = $SettingsFile; port = $Port; script = $Script; shell = $Shell; start = $Start
+  log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); logged = 0; lock = (New-Object Object)
+  set = $null           # your choices: game, house, tell, update; and from the website basket (which list), budget (gold
+                        # a day), slots, back and gain, the least a unit (%) and a lot (silver) must make, and list, your own
   info = $null          # what the website last said: the houses and their snapshots, the lists to pick from
   got = $null           # what's in the Data.lua last written, and when (written)
   have = ''             # what it was made for: another one is fetched when that changes
   state = 'start'; problem = ''; busy = $false; skew = 0
   saved = $null; stamp = ''; nearly = ''; gold = $null
-  kick = ''; show = $false; tell = ''; quit = $false; bridge = ''
+  playing = $false; since = 0  # is the game on, and since when
+  addon = ''            # the version of the addon in it
+  newcomer = $false     # the addon came while the game was on: it finds a new addon only when it starts
+  kick = ''; show = $false; open = $false; tell = ''; quit = $false; bridge = ''
+  tried = ''            # the newer version of this program that was tried already
 })
 
 # The parts all three use ------------------------------------------------------------------------
@@ -60,6 +75,7 @@ $Lib = {
   }
 
   function Get-Unix { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+  function Get-FileTime([string]$Path) { [DateTimeOffset]::new([IO.File]::GetLastWriteTimeUtc($Path)).ToUnixTimeSeconds() }
   function Format-Clock($Unix) { [DateTimeOffset]::FromUnixTimeSeconds([long]$Unix).LocalDateTime.ToString('t') }
 
   function Format-Gold($Copper) {
@@ -76,7 +92,7 @@ $Lib = {
   # Your choices --------------------------------------------------------------------------------
   function Read-Choices {
     $c = @{ game = ''; house = 0; basket = 'auto'; budget = 10; slots = 20; back = $null; gain = $null; tell = $true; list = $null
-      made = 0 }
+      made = 0; update = $true; left = $null; top = $null; have = ''; got = $null; written = 0 }
     if (Test-Path -LiteralPath $Shared.file) {
       try {
         $saved = [IO.File]::ReadAllText($Shared.file, $Utf8) | ConvertFrom-Json
@@ -94,9 +110,22 @@ $Lib = {
 
   function Save-Choices {
     $c = [ordered]@{}
-    foreach ($k in 'game', 'house', 'basket', 'budget', 'slots', 'back', 'gain', 'tell', 'list', 'made') { $c[$k] = $Shared.set[$k] }
+    foreach ($k in 'game', 'house', 'basket', 'budget', 'slots', 'back', 'gain', 'tell', 'update', 'list', 'made', 'left', 'top',
+      'have', 'got', 'written') { $c[$k] = $Shared.set[$k] }
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Shared.file))
-    [IO.File]::WriteAllText($Shared.file, ($c | ConvertTo-Json -Depth 6), $Utf8)
+    [Threading.Monitor]::Enter($Shared.lock)  # the window and the worker both save
+    try { [IO.File]::WriteAllText($Shared.file, ($c | ConvertTo-Json -Depth 6), $Utf8) } finally { [Threading.Monitor]::Exit($Shared.lock) }
+  }
+
+  # What it put in the game's folder last time, when that's still there: started again, it doesn't fetch the same twice,
+  # and doesn't ask you to load in the game what you have loaded.
+  function Restore-Got {
+    $set = $Shared.set
+    if (-not $set.game -or -not $set.have -or -not $set.got) { return }
+    $path = Join-Path (Get-AddonDir) 'Data.lua'
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    if ([Math]::Abs((Get-FileTime $path) - [long]$set.written) -gt 5) { return }  # another one since
+    $Shared.have, $Shared.got, $Shared.written = [string]$set.have, $set.got, [long]$set.written
   }
 
   # The game's folder ---------------------------------------------------------------------------
@@ -220,29 +249,78 @@ $Lib = {
 
   function Test-Newer([string]$A, [string]$B) { try { [version]$A -gt [version]$B } catch { $A -ne $B } }
 
-  # The addon itself, when the website has a newer one. Only its own files, only into its own folder;
-  # your Data.lua stays, as the zip's is empty.
-  function Update-Addon($Info) {
-    $have = Get-AddonVersion
-    if ($have -and -not (Test-Newer $Info.addon $have)) { return }
+  # The files of one of the website's zips: their names, by a pattern that says which ones it may have, and what's in them.
+  function Read-Zip([string]$Path, [string]$Pattern) {
     Add-Type -AssemblyName System.IO.Compression
-    $memory = New-Object IO.MemoryStream (, (Invoke-Site '/downloads/Itemdex.zip').bytes)
+    $memory = New-Object IO.MemoryStream (, (Invoke-Site $Path).bytes)
     $zip = New-Object IO.Compression.ZipArchive ($memory, [IO.Compression.ZipArchiveMode]::Read)
+    $files = [ordered]@{}
     try {
       foreach ($entry in $zip.Entries) {
-        if ($entry.FullName -notmatch '^Itemdex/([A-Za-z0-9_-]+\.(?:lua|toc|txt|xml))$') { continue }
-        $path = Join-Path (Get-AddonDir) $Matches[1]
-        if ($Matches[1] -eq 'Data.lua' -and (Test-Path -LiteralPath $path)) { continue }
+        if ($entry.FullName -cnotmatch $Pattern) { continue }
+        $name = $Matches[1]
         $stream = $entry.Open()
         try {
           $file = New-Object IO.MemoryStream
           $stream.CopyTo($file)
         } finally { $stream.Close() }
-        Set-WholeFile $path $file.ToArray()
+        $files[$name] = $file.ToArray()
       }
     } finally { $zip.Dispose() }
+    $files
+  }
+
+  # The addon itself, when the website has a newer one. Only its own files, only into its own folder;
+  # your Data.lua stays, as the zip's is empty.
+  function Update-Addon($Info) {
+    $have = Get-AddonVersion
+    if ($have -and -not (Test-Newer $Info.addon $have)) { return }
+    $files = Read-Zip '/downloads/Itemdex.zip' '^Itemdex/([A-Za-z0-9_-]+\.(?:lua|toc|txt|xml))$'
+    foreach ($name in $files.Keys) {
+      $path = Join-Path (Get-AddonDir) $name
+      if ($name -eq 'Data.lua' -and (Test-Path -LiteralPath $path)) { continue }
+      Set-WholeFile $path $files[$name]
+    }
     if ($have) { Say "Updated the addon to $($Info.addon) (it was $have)." }
-    else { Say "Installed the addon, $($Info.addon). If the game is running, restart it once: /reload doesn't find a new addon." }
+    else {
+      Say "Installed the addon, $($Info.addon). If the game is running, restart it once: /reload doesn't find a new addon."
+      $Shared.newcomer = Test-GameRunning
+    }
+  }
+
+  # This program itself, when the website has a newer one. It's the only thing from the internet it ever runs, so: only its
+  # own three files, only from your website, over a connection nobody can change on the way (https), and only the version
+  # the website named. The new one has to work on this PC (-Check) before it takes this one's place. One try for each.
+  function Update-Self($Info) {
+    $new = [string]$Info.sync
+    if ($new -notmatch '^\d+\.\d+\.\d+$' -or -not (Test-Newer $new $Shared.version) -or $Shared.tried -eq $new) { return }
+    $Shared.tried = $new
+    $by = "Get it from the website's Addon page: put its files over these."
+    if (-not $Shared.set.update) { Say "There's a newer Itemdex Sync, $new. $by"; return }
+    $here = Split-Path -Parent $Shared.script
+    $trial = Join-Path $here 'ItemdexSync.new.ps1'
+    try {
+      if ($Shared.site -notmatch '^(https://|http://(127\.0\.0\.1|localhost)(:\d+)?$)') { throw "the website's connection isn't safe (no https)" }
+      $files = Read-Zip '/downloads/ItemdexSync.zip' '^Itemdex Sync/(ItemdexSync\.ps1|Itemdex Sync\.cmd|README\.txt)$'
+      if ($files.Count -ne 3) { throw 'the download has other files than it should' }
+      $text = [Text.Encoding]::ASCII.GetString($files['ItemdexSync.ps1'])
+      $wrong = $null
+      [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$wrong)
+      if ($wrong.Count -or $text -notmatch ('(?m)^\$Version = ''' + [regex]::Escape($new) + '''\r?$')) { throw "the download isn't version $new" }
+      [IO.File]::WriteAllBytes($trial, $files['ItemdexSync.ps1'])
+      $run = Start-Process $Shared.shell -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$trial`" -Check"
+      $null = $run.Handle  # (or its exit code gets lost)
+      if (-not $run.WaitForExit(90000)) { $run.Kill(); throw "the new version didn't start on this PC" }
+      if ($run.ExitCode -ne 0) { throw "the new version doesn't work on this PC" }
+      foreach ($name in $files.Keys) { Set-WholeFile (Join-Path $here $name) $files[$name] }
+      Say "Updating to Itemdex Sync $new..."
+      Start-Process $Shared.shell -WindowStyle Hidden -ArgumentList "$($Shared.start) -Next $($Shared.version)$(if (-not $Shared.open) { ' -Tray' })"
+      $Shared.quit = $true
+    } catch {
+      Say "There's a newer Itemdex Sync, $new, but it couldn't update itself: $($_.Exception.Message). $by"
+    } finally {
+      Remove-Item -LiteralPath $trial -ErrorAction SilentlyContinue
+    }
   }
 
   # The newest file the game saved for the addon, over all accounts on this PC.
@@ -288,10 +366,27 @@ $Lib = {
     } catch { '' }
   }
 
-  function Get-GameProcess {  # (wowreg32 is a part of Windows)
-    Get-Process -Name 'Wow*', 'World of Warcraft*' -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne 'wowreg32' }
+  function Get-GameProcess {  # (wowreg32 is a part of Windows, WowUp an addon manager, and the others are the game's helpers)
+    Get-Process -Name 'Wow*', 'World of Warcraft*' -ErrorAction SilentlyContinue |
+      Where-Object { $_.ProcessName -notmatch '^(wowreg32|WowUp|WowVoice|WowError|World of Warcraft Launcher)' }
   }
   function Test-GameRunning { [bool]@(Get-GameProcess).Count }
+
+  # Is the game on, and since when? Started after the addon came, it has found it.
+  function Watch-Game {
+    $games = @(Get-GameProcess)
+    $since = 0
+    foreach ($g in $games) { try { $since = [Math]::Max($since, [DateTimeOffset]::new($g.StartTime).ToUnixTimeSeconds()) } catch { } }
+    $Shared.playing, $Shared.since = [bool]$games.Count, $since
+    if (-not $games.Count) { $Shared.newcomer = $false }
+  }
+
+  # Has the game loaded the newest prices? It reads the addon's files when you log in and on /reload, and saves the addon's
+  # own file on the way.
+  function Test-Loaded {
+    $at = [long]$Shared.written
+    $at -and (($Shared.saved -and $Shared.saved.at -ge $at) -or $Shared.since -ge $at)
+  }
 
   # One round: a newer addon, then a new Data.lua when there's a new snapshot or you changed your mind.
   function Invoke-Round([bool]$Force) {
@@ -308,7 +403,7 @@ $Lib = {
       $house = $mine[0]
       $set.house = $house.id
       Save-Choices
-      Say "Your auction house is $($house.name), by your characters' faction."
+      Say "Your auction house is $($house.name): your characters are on that side."
     }
     Update-Addon $info
     if (-not $house.taken) { $Shared.state = 'empty'; return }  # the website has no snapshot of it yet
@@ -339,18 +434,20 @@ $Lib = {
     $got = $answer.synced | ConvertFrom-Json
     $new = $Shared.got -and [long]$got.taken -gt [long]$Shared.got.taken
     $Shared.got = $got
-    $Shared.written = Get-Unix
+    $Shared.written = Get-FileTime $path
     $Shared.have = $want
     $Shared.state = 'ok'
-    $list = if (-not $got.basket) { 'prices for selling' }
-      elseif (-not $got.lots) { "prices, and nothing worth buying right now ($($got.basket))" }
-      elseif ($set.basket -eq 'auto') { "prices and $($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' }) worth buying" }
-      else { "prices and $($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' }) to buy ($($got.basket)" +
-        $(if ($null -ne $got.cost) { ", $(Format-Gold $got.cost), should make $(Format-Gold $got.profit)" }) + ')' }
-    Say "$(Format-Clock $got.taken) snapshot of $($got.house): $list."
+    $set.have, $set.got, $set.written = $want, $got, $Shared.written
+    Save-Choices
+    $things = "$($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' })"
+    $list = if (-not $got.basket) { 'for selling only' }
+      elseif (-not $got.lots) { 'nothing worth buying right now' }
+      elseif ($set.basket -eq 'auto') { "$things worth buying" }
+      else { "$things to buy ($($got.basket)" + $(if ($null -ne $got.cost) { ", $(Format-Gold $got.cost), should make $(Format-Gold $got.profit)" }) + ')' }
+    Say "New prices went in your game: $($got.house) at $(Format-Clock $got.taken), $list."
     if ($new -and $set.tell -and (Test-GameRunning)) {
-      $Shared.tell = "The $(Format-Clock $got.taken) prices are in the addon's folder" +
-        $(if ($got.lots) { ", with $($got.lots) to buy" }) + '. In game, click Refresh in the Itemdex window, or type /reload.'
+      $Shared.tell = $(if ($got.lots) { "And $($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' }) worth buying. " }) +
+        'In the game, click Refresh in the Itemdex window.'
     }
   }
 
@@ -363,17 +460,23 @@ $Lib = {
     if ($stamp -ne $Shared.nearly) { $Shared.nearly = $stamp; return }
     $first = -not $Shared.stamp
     $Shared.stamp = $stamp
-    $Shared.saved = @{ at = [DateTimeOffset]::new($file.LastWriteTimeUtc).ToUnixTimeSeconds(); size = $file.Length }
+    $Shared.saved = @{ at = Get-FileTime $file.FullName; size = $file.Length }
     try { $Shared.gold = Read-Gold } catch { $Shared.gold = $null }
-    if (-not $first) { Say 'The game saved your bags and auctions. The website shows them on Your bags.' }
+    if (-not $first) { Say 'The game saved: your bags, your auctions and your gold are up to date here and on the website.' }
   }
 }
 
 # The worker: a round when a snapshot is due, when you ask, or when you change a choice.
 $Worker = {
   $next = 0
+  $look = 0
   $wait = 60
+  try { Restore-Got } catch { }
   while (-not $Shared.quit) {
+    if ((Get-Unix) -ge $look) {
+      $look = (Get-Unix) + 6
+      try { Watch-Game; $Shared.addon = $(if ($Shared.set.game) { Get-AddonVersion } else { '' }) } catch { }
+    }
     $kick = $Shared.kick
     if ($kick -or (Get-Unix) -ge $next) {
       $Shared.kick = ''
@@ -395,9 +498,10 @@ $Worker = {
         $wait = [Math]::Min($wait * 2, 600)
       }
       $Shared.busy = $false
+      if ($Shared.info -and -not $Shared.problem) { Update-Self $Shared.info }
     }
     try { Watch-Saved } catch { }
-    Start-Sleep -Milliseconds 700
+    for ($n = 0; $n -lt 5 -and -not $Shared.kick -and -not $Shared.quit; $n++) { Start-Sleep -Milliseconds 300 }
   }
 }
 
@@ -460,6 +564,10 @@ $Bridge = {
       $Shared.show = $true
       return New-JsonAnswer 200 @{ shown = $true }
     }
+    if ($Request.head['x-itemdex-sync'] -eq 'quit' -and -not $origin) {  # a newer version was started: this one goes
+      $Shared.quit = $true
+      return New-JsonAnswer 200 @{ quit = $true }
+    }
     if ($origin -ne $Shared.site) { return New-JsonAnswer 403 @{ error = "only $($Shared.site) can ask" } }
     $cors = "Access-Control-Allow-Origin: $($Shared.site)`r`nVary: Origin`r`nAccess-Control-Expose-Headers: X-Saved-At`r`n"
     if ($Request.method -eq 'OPTIONS') {
@@ -502,7 +610,9 @@ $Bridge = {
         if (-not $items.Count -or $items.Count -gt 2000 -or $targets.Count -gt 2000 -or [int]$in.house -notin @($Shared.info.houses.id)) {
           return New-JsonAnswer 400 @{ error = 'send a house and what to buy' } $cors
         }
-        $set.list = @{ id = (Get-Unix) + $Shared.skew; budget = [Math]::Max(0, [long]$in.budget); items = $items; targets = $targets }
+        $id = (Get-Unix) + $Shared.skew  # when it was sent; two in one second are still two lists
+        if ($set.list -and [long]$set.list.id -ge $id) { $id = [long]$set.list.id + 1 }
+        $set.list = @{ id = $id; budget = [Math]::Max(0, [long]$in.budget); items = $items; targets = $targets }
         $set.house, $set.basket = [int]$in.house, 'own'
         Save-Choices
         $Shared.kick = 'changed'
@@ -521,6 +631,7 @@ $Bridge = {
   $buffer = New-Object byte[] 65536
   $open = New-Object Collections.ArrayList
   while (-not $Shared.quit) {
+    if (-not $open.Count) { [void]$listener.Server.Poll(500000, 'SelectRead') }  # asleep until a page asks (or half a second)
     while ($listener.Pending()) {
       [void]$open.Add(@{ client = $listener.AcceptTcpClient(); got = (New-Object IO.MemoryStream); since = [DateTime]::UtcNow })
     }
@@ -549,12 +660,47 @@ $Bridge = {
         $open.Remove($o)
       }
     }
-    Start-Sleep -Milliseconds 25
+    if ($open.Count) { Start-Sleep -Milliseconds 20 }
   }
   $listener.Stop()
 }
 
 . $Lib
+
+# One of these at a time. Started twice, the first one shows its window. But when that's an older version, it goes, and
+# this one takes its place: a newer download only has to be started.
+$mutex = New-Object Threading.Mutex ($false, "Local\ItemdexSync-$Port")
+function Wait-Turn([int]$Ms) { try { $mutex.WaitOne($Ms) } catch [Threading.AbandonedMutexException] { $true } }
+
+function Ask-First([string]$Path, [hashtable]$Head) {  # what the one that runs already says; nothing, when it doesn't
+  try {
+    $ask = [Net.WebRequest]::Create("http://127.0.0.1:$Port$Path")
+    foreach ($name in $Head.Keys) { $ask.Headers[$name] = $Head[$name] }
+    $ask.Timeout = 3000
+    $answer = $ask.GetResponse()
+    try { (New-Object IO.StreamReader $answer.GetResponseStream()).ReadToEnd() | ConvertFrom-Json } finally { $answer.Close() }
+  } catch { }
+}
+
+if (-not $Once -and -not $Check -and -not (Wait-Turn $(if ($Next) { 60000 } else { 0 }))) {
+  $mine = $false
+  $first = Ask-First '/status' @{ Origin = $Shared.site }
+  if ($first -and $first.app -eq 'Itemdex Sync' -and (Test-Newer $Version $first.version)) {
+    [void](Ask-First '/quit' @{ 'X-Itemdex-Sync' = 'quit' })
+    $mine = Wait-Turn 8000
+    if (-not $mine) {  # 1.1 and older can't be asked: it's the program that answered on this port
+      $at = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+      $old = if ($at) { Get-Process -Id $at.OwningProcess -ErrorAction SilentlyContinue }
+      if ($old -and $old.ProcessName -eq 'powershell') { $old | Stop-Process -Force }
+      $mine = Wait-Turn 8000
+    }
+  }
+  if (-not $mine) {
+    [void](Ask-First '/show' @{ 'X-Itemdex-Sync' = 'show' })
+    exit
+  }
+}
+
 $Shared.set = Read-Choices
 if ($Game) { $Shared.set.game = [string](Resolve-Game $Game) }
 if (-not $Shared.set.game -or -not (Test-Path -LiteralPath $Shared.set.game)) { $Shared.set.game = Find-Game }
@@ -566,33 +712,417 @@ if ($Once) {
   $Shared.log
   switch ($Shared.state) {
     'game' { "The game's folder wasn't found: say where it is with -Game." ; $ok = $false }
-    'house' { 'Pick your auction house first: open Itemdex Sync without -Once.' ; $ok = $false }
+    'house' { 'Pick your side first: open Itemdex Sync without -Once.' ; $ok = $false }
     'empty' { 'The website has no snapshot of that auction house yet.' ; $ok = $false }
   }
   exit $(if ($ok) { 0 } else { 1 })
 }
 
-# One of these at a time: a second one shows the first one's window and stops.
-$mutex = New-Object Threading.Mutex ($false, "Local\ItemdexSync-$Port")
-$mine = try { $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $true }
-if (-not $mine) {
-  try {
-    $ask = [Net.WebRequest]::Create("http://127.0.0.1:$Port/show")
-    $ask.Headers['X-Itemdex-Sync'] = 'show'
-    $ask.Timeout = 3000
-    $ask.GetResponse().Close()
-  } catch { }
-  exit
-}
-
 # The window -------------------------------------------------------------------------------------
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Drawn like one of the game's own: what to do now on top, a check for everything that's in place, a bar to the next
+# prices, and your gold. $Look is how it looks, Show-State what it says. Point at anything: it says what it is.
+Add-Type -AssemblyName PresentationFramework, System.Windows.Forms, System.Drawing
+[Windows.Media.RenderOptions]::ProcessRenderMode = 'SoftwareOnly'  # the graphics card is the game's
 [Windows.Forms.Application]::EnableVisualStyles()
-$font = New-Object Drawing.Font ('Segoe UI', 9)
-$bold = New-Object Drawing.Font ('Segoe UI', 11, [Drawing.FontStyle]::Bold)
-$grey = [Drawing.Color]::FromArgb(96, 96, 96)
 
-# The icon: the website's gold coin
+$Look = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Itemdex Sync" Width="500" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+    ResizeMode="CanMinimize" UseLayoutRounding="True" FontFamily="Segoe UI" FontSize="13.5" Foreground="#EADFC8">
+  <Window.Resources>
+    <FontFamily x:Key="Title">Palatino Linotype, Book Antiqua, Georgia</FontFamily>
+    <SolidColorBrush x:Key="Yellow" Color="#FFD100"/>
+    <SolidColorBrush x:Key="Dim" Color="#A89A7E"/>
+    <SolidColorBrush x:Key="Ink" Color="#3B2413"/>
+    <LinearGradientBrush x:Key="Rim" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Offset="0" Color="#F4DE9E"/><GradientStop Offset="0.22" Color="#A67C35"/><GradientStop Offset="0.5" Color="#E6C375"/>
+      <GradientStop Offset="0.78" Color="#7C5A23"/><GradientStop Offset="1" Color="#CFA455"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Stone" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#2D2620"/><GradientStop Offset="0.55" Color="#1F1A16"/><GradientStop Offset="1" Color="#15120F"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Paper" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#F1E2BB"/><GradientStop Offset="0.6" Color="#E6D0A0"/><GradientStop Offset="1" Color="#D6B980"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Red" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#A3261A"/><GradientStop Offset="0.48" Color="#7B130C"/><GradientStop Offset="0.52" Color="#660D08"/>
+      <GradientStop Offset="1" Color="#410604"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="RedLit" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#C93A28"/><GradientStop Offset="0.48" Color="#9A1C12"/><GradientStop Offset="0.52" Color="#83140C"/>
+      <GradientStop Offset="1" Color="#560A06"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Xp" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#C98BF0"/><GradientStop Offset="0.45" Color="#8A35C4"/><GradientStop Offset="0.55" Color="#7426AC"/>
+      <GradientStop Offset="1" Color="#4A1370"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Side_alliance" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#3D72D0"/><GradientStop Offset="1" Color="#12296B"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Side_horde" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#C5331F"/><GradientStop Offset="1" Color="#5A0A06"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Side_other" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#4E8A6A"/><GradientStop Offset="1" Color="#173D2C"/>
+    </LinearGradientBrush>
+    <RadialGradientBrush x:Key="CoinGold" GradientOrigin="0.35,0.3" Center="0.45,0.4" RadiusX="0.65" RadiusY="0.65">
+      <GradientStop Offset="0" Color="#FFF3B8"/><GradientStop Offset="0.45" Color="#F0C552"/><GradientStop Offset="1" Color="#9A6B12"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="CoinSilver" GradientOrigin="0.35,0.3" Center="0.45,0.4" RadiusX="0.65" RadiusY="0.65">
+      <GradientStop Offset="0" Color="#FFFFFF"/><GradientStop Offset="0.45" Color="#C3C9D0"/><GradientStop Offset="1" Color="#666E78"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="CoinCopper" GradientOrigin="0.35,0.3" Center="0.45,0.4" RadiusX="0.65" RadiusY="0.65">
+      <GradientStop Offset="0" Color="#FFD9B8"/><GradientStop Offset="0.45" Color="#CB7C48"/><GradientStop Offset="1" Color="#6E3514"/>
+    </RadialGradientBrush>
+
+    <Style x:Key="Focus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+      <Rectangle Margin="-2" RadiusX="6" RadiusY="6" Stroke="#FFD100" StrokeThickness="1.5" StrokeDashArray="2 2"/>
+    </ControlTemplate></Setter.Value></Setter></Style>
+
+    <Style x:Key="Tip" TargetType="ToolTip">
+      <Setter Property="Foreground" Value="#F2EBDD"/><Setter Property="FontSize" Value="13"/><Setter Property="FontFamily" Value="Segoe UI"/>
+      <Setter Property="HasDropShadow" Value="False"/><Setter Property="Placement" Value="Mouse"/>
+      <Setter Property="VerticalOffset" Value="6"/><Setter Property="HorizontalOffset" Value="10"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip">
+        <Border CornerRadius="5" Background="#F20B0D1A" BorderBrush="#8D8F9C" BorderThickness="1.5" Padding="11,8,11,9"><ContentPresenter/></Border>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="RedButton" TargetType="Button">
+      <Setter Property="FontFamily" Value="{StaticResource Title}"/><Setter Property="FontSize" Value="17"/><Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{StaticResource Yellow}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="16,7,16,8"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border CornerRadius="6" Background="{StaticResource Rim}" Padding="1.5">
+          <Border CornerRadius="5" Background="#160302" Padding="1.5">
+            <Border x:Name="Face" CornerRadius="4" Background="{StaticResource Red}" BorderBrush="#40FFB08A" BorderThickness="0,1,0,0">
+              <ContentPresenter x:Name="Word" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+            </Border>
+          </Border>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{StaticResource RedLit}"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Background" Value="#4B0805"/>
+            <Setter TargetName="Word" Property="RenderTransform"><Setter.Value><TranslateTransform X="1" Y="1.5"/></Setter.Value></Setter></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Background" Value="#3A3530"/>
+            <Setter Property="Foreground" Value="#8E8674"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="SmallRed" TargetType="Button" BasedOn="{StaticResource RedButton}">
+      <Setter Property="FontSize" Value="14"/><Setter Property="Padding" Value="12,4,12,5"/>
+    </Style>
+
+    <Style x:Key="Corner" TargetType="Button">
+      <Setter Property="Width" Value="24"/><Setter Property="Height" Value="24"/><Setter Property="Margin" Value="4,0,0,0"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border CornerRadius="5" Background="{StaticResource Rim}" Padding="1.5">
+          <Border x:Name="Face" CornerRadius="4" Background="{StaticResource Red}">
+            <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="#FFD100" StrokeThickness="2.4" StrokeStartLineCap="Round"
+              StrokeEndLineCap="Round" Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{StaticResource RedLit}"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="Tab" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#C9A94B"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontFamily" Value="{StaticResource Title}"/>
+      <Setter Property="FontSize" Value="14"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Margin" Value="0,0,3,0"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+        <Border CornerRadius="0,0,7,7" Background="{StaticResource Rim}" Padding="1.5,0,1.5,1.5">
+          <Border x:Name="Face" CornerRadius="0,0,6,6" Background="#14100D" Padding="16,5,16,7"><ContentPresenter/></Border>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#FFFFFF"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="Face" Property="Background" Value="#3A3028"/><Setter Property="Foreground" Value="#FFD100"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="Tick" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="#EADFC8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,5,0,5"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+        <StackPanel Orientation="Horizontal" Background="Transparent">
+          <Border Width="22" Height="22" CornerRadius="4" Background="{StaticResource Rim}" Padding="1.5">
+            <Border x:Name="Hole" CornerRadius="3" Background="#0F0C0A">
+              <Path x:Name="Mark" Data="M1,7 L5.5,12 L14,0.5" Stroke="#FFD100" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden"/>
+            </Border>
+          </Border>
+          <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="Mark" Property="Visibility" Value="Visible"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hole" Property="Background" Value="#2C241C"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="Step" TargetType="ContentControl">
+      <Setter Property="Focusable" Value="False"/><Setter Property="Foreground" Value="{StaticResource Ink}"/><Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContentControl">
+        <Border x:Name="Row" CornerRadius="4" Background="#00FFFFFF" Padding="6,3,6,4">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="25"/><ColumnDefinition Width="104"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Path x:Name="Yes" Data="M1,7 L5.2,11.5 L13.5,0.8" Stroke="#2F7D22" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+              HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            <Ellipse x:Name="No" Width="11" Height="11" Stroke="#A4814C" StrokeThickness="2" HorizontalAlignment="Left" Margin="2,0,0,0" VerticalAlignment="Center" Visibility="Hidden"/>
+            <TextBlock Grid.Column="1" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Foreground="#7A5B34"/>
+            <TextBlock Grid.Column="2" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Foreground="{TemplateBinding Foreground}" FontWeight="SemiBold"
+              TextTrimming="CharacterEllipsis"/>
+          </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Yes" Property="Visibility" Value="Hidden"/>
+            <Setter TargetName="No" Property="Visibility" Value="Visible"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#30FFFFFF"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <ControlTemplate x:Key="Pennant" TargetType="ContentControl">
+      <Grid Width="40" Height="52">
+        <Path Stretch="Fill" Fill="{TemplateBinding Background}" Stroke="{StaticResource Rim}" StrokeThickness="2" StrokeLineJoin="Round" Data="M0,0 L40,0 L40,52 L20,42 L0,52 Z"/>
+        <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource Title}" FontWeight="Bold" FontSize="25" Foreground="#FFE9A8" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+      </Grid>
+    </ControlTemplate>
+    <Style x:Key="SideButton" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Width" Value="126"/><Setter Property="Margin" Value="4,0,4,0"/><Setter Property="Foreground" Value="{StaticResource Ink}"/>
+      <Setter Property="FontFamily" Value="{StaticResource Title}"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="FontSize" Value="14"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Edge" CornerRadius="6" BorderBrush="#A4814C" BorderThickness="1.5" Background="#38FFFFFF" Padding="6,10,6,8">
+          <StackPanel>
+            <ContentControl Template="{StaticResource Pennant}" Background="{TemplateBinding Background}" Content="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+              Focusable="False" HorizontalAlignment="Center"/>
+            <TextBlock Text="{TemplateBinding Content}" HorizontalAlignment="Center" Margin="0,7,0,0"/>
+          </StackPanel>
+        </Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="Background" Value="#90FFFFFF"/>
+          <Setter TargetName="Edge" Property="BorderBrush" Value="#6B3D10"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="SidePick" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Width" Value="126"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Foreground" Value="#B9AA8C"/>
+      <Setter Property="GroupName" Value="Houses"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+        <Border x:Name="Edge" CornerRadius="6" BorderBrush="#4D3D26" BorderThickness="1.5" Background="#30000000" Padding="4,7,4,6">
+          <StackPanel>
+            <ContentControl x:Name="Flag" Template="{StaticResource Pennant}" Background="{TemplateBinding Background}" Content="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+              Focusable="False" HorizontalAlignment="Center" Opacity="0.5"/>
+            <TextBlock Text="{TemplateBinding Content}" HorizontalAlignment="Center" Margin="0,5,0,0" FontSize="12.5"/>
+          </StackPanel>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="#A67C35"/><Setter TargetName="Flag" Property="Opacity" Value="0.85"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="#FFD100"/><Setter TargetName="Edge" Property="Background" Value="#28FFD100"/>
+            <Setter TargetName="Flag" Property="Opacity" Value="1"/><Setter Property="Foreground" Value="#FFFFFF"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="11"/><Setter Property="MinWidth" Value="11"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+        <Border Background="#50000000" CornerRadius="5">
+          <Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+            <Border CornerRadius="4" Margin="1.5" Background="#A67C35"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
+        </Border>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="Heading" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource Title}"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="FontSize" Value="16"/>
+      <Setter Property="Foreground" Value="{StaticResource Yellow}"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid Margin="22,24,22,16">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border CornerRadius="10" Background="#000000"><Border.Effect><DropShadowEffect BlurRadius="20" ShadowDepth="3" Opacity="0.75"/></Border.Effect></Border>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="24,-2,0,0">
+      <RadioButton x:Name="TabHome" Style="{StaticResource Tab}" GroupName="Tabs" Content="Home" IsChecked="True"/>
+      <RadioButton x:Name="TabOptions" Style="{StaticResource Tab}" GroupName="Tabs" Content="Options"/>
+      <RadioButton x:Name="TabDiary" Style="{StaticResource Tab}" GroupName="Tabs" Content="Diary"/>
+    </StackPanel>
+    <Border x:Name="Frame" CornerRadius="10" Background="{StaticResource Rim}" Padding="2.5">
+      <Border CornerRadius="8" Background="{StaticResource Stone}">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="486"/></Grid.RowDefinitions>
+          <Rectangle x:Name="Grain" Grid.RowSpan="2" RadiusX="8" RadiusY="8" IsHitTestVisible="False"/>
+
+          <Border x:Name="Bar" CornerRadius="8,8,0,0" BorderBrush="#8C6A2B" BorderThickness="0,0,0,1.5">
+            <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Offset="0" Color="#4A3B28"/><GradientStop Offset="1" Color="#241C13"/></LinearGradientBrush></Border.Background>
+            <Grid>
+              <TextBlock Text="Itemdex Sync" FontFamily="{StaticResource Title}" FontWeight="Bold" FontSize="18" Foreground="#000000" Opacity="0.8" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="2,2,0,0"/>
+              <TextBlock Text="Itemdex Sync" FontFamily="{StaticResource Title}" FontWeight="Bold" FontSize="18" Foreground="{StaticResource Yellow}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0">
+                <Button x:Name="Down" Style="{StaticResource Corner}" Tag="M0,9 L11,9"/>
+                <Button x:Name="Close" Style="{StaticResource Corner}" Tag="M1,1 L10,10 M10,1 L1,10"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <Grid x:Name="Home" Grid.Row="1" Margin="18,16,18,14">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Border CornerRadius="6" Background="#2A1B0C" Padding="1.5">
+              <Grid>
+                <Border CornerRadius="5" Background="{StaticResource Paper}"/>
+                <Rectangle x:Name="PaperGrain" RadiusX="5" RadiusY="5"/>
+                <Rectangle RadiusX="5" RadiusY="5"><Rectangle.Fill><RadialGradientBrush RadiusX="0.75" RadiusY="0.85"><GradientStop Offset="0.55" Color="#00704010"/><GradientStop Offset="1" Color="#58704010"/></RadialGradientBrush></Rectangle.Fill></Rectangle>
+                <StackPanel Margin="14,14,14,12">
+                  <Grid x:Name="Plaque" Background="Transparent" MinHeight="70">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="54"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Canvas x:Name="MarkGo" Width="30" Height="58" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden">
+                      <Path Data="M5,4 Q15,-3 25,4 L20.5,36 Q15,40 9.5,36 Z" Stroke="#4A2C00" StrokeThickness="2.5" StrokeLineJoin="Round">
+                        <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Offset="0" Color="#FFF6B0"/><GradientStop Offset="0.45" Color="#FFCB1F"/><GradientStop Offset="1" Color="#D98500"/></LinearGradientBrush></Path.Fill></Path>
+                      <Ellipse Canvas.Left="8" Canvas.Top="42" Width="14" Height="14" Stroke="#4A2C00" StrokeThickness="2.5">
+                        <Ellipse.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Offset="0" Color="#FFF6B0"/><GradientStop Offset="0.5" Color="#FFCB1F"/><GradientStop Offset="1" Color="#D98500"/></LinearGradientBrush></Ellipse.Fill></Ellipse>
+                    </Canvas>
+                    <Canvas x:Name="MarkOk" Width="46" Height="40" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden">
+                      <Path Data="M7,22 L18,33 L39,7" Stroke="#143A0C" StrokeThickness="13" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                      <Path Data="M7,22 L18,33 L39,7" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round">
+                        <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Offset="0" Color="#9BEB6A"/><GradientStop Offset="1" Color="#2F9420"/></LinearGradientBrush></Path.Stroke></Path>
+                    </Canvas>
+                    <Canvas x:Name="MarkWait" Width="34" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center">
+                      <Path Data="M5,5 L29,5 Q29,16 19,23 Q29,30 29,41 L5,41 Q5,30 15,23 Q5,16 5,5 Z" Fill="#90FFFFFF" Stroke="#6B4A1E" StrokeThickness="2"/>
+                      <Path Data="M9.5,12 L24.5,12 Q22,18 17,21.5 Q12,18 9.5,12 Z M8,39 Q10,32 17,29 Q24,32 26,39 Z" Fill="#D9A02B"/>
+                      <Path Data="M2,4 L32,4 M2,42 L32,42" Stroke="#6B4A1E" StrokeThickness="4.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Canvas>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
+                      <TextBlock x:Name="Head" FontFamily="{StaticResource Title}" FontWeight="Bold" FontSize="22" Foreground="#5A1A0A" TextWrapping="Wrap" Text="One moment..."/>
+                      <TextBlock x:Name="Words" Foreground="{StaticResource Ink}" FontSize="14" LineHeight="19.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                  </Grid>
+                  <Rectangle Height="1.5" Margin="0,11,0,7"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Offset="0" Color="#008C6A2B"/><GradientStop Offset="0.5" Color="#A08C5A1E"/><GradientStop Offset="1" Color="#008C6A2B"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
+                  <Grid MinHeight="112">
+                    <StackPanel x:Name="Steps" VerticalAlignment="Center">
+                      <ContentControl x:Name="StepGame" Style="{StaticResource Step}" Tag="Game" IsEnabled="False"/>
+                      <ContentControl x:Name="StepAddon" Style="{StaticResource Step}" Tag="Addon" IsEnabled="False"/>
+                      <ContentControl x:Name="StepHouse" Style="{StaticResource Step}" Tag="Auction house" IsEnabled="False"/>
+                      <ContentControl x:Name="StepPrices" Style="{StaticResource Step}" Tag="Prices" IsEnabled="False"/>
+                    </StackPanel>
+                    <StackPanel x:Name="Sides" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <Button x:Name="Find" Style="{StaticResource RedButton}" Content="Show me the folder" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                  </Grid>
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <Grid x:Name="Xp" Grid.Row="1" Margin="0,16,0,0" Background="Transparent">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Border CornerRadius="5" Background="{StaticResource Rim}" Padding="1.5" Height="26">
+                <Border x:Name="Track" CornerRadius="4" Background="#0C0811" ClipToBounds="True">
+                  <Grid>
+                    <Border x:Name="Fill" CornerRadius="3" HorizontalAlignment="Left" Width="0" Background="{StaticResource Xp}"/>
+                    <Rectangle><Rectangle.Fill><DrawingBrush TileMode="Tile" Viewport="0,0,0.05,1" ViewportUnits="RelativeToBoundingBox" Viewbox="0,0,20,20" ViewboxUnits="Absolute" Stretch="Fill">
+                      <DrawingBrush.Drawing><GeometryDrawing Brush="#70000000" Geometry="M19,0 L20,0 L20,20 L19,20 Z"/></DrawingBrush.Drawing></DrawingBrush></Rectangle.Fill></Rectangle>
+                    <TextBlock x:Name="NextShade" Foreground="#000000" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="1.5,1.5,0,0"/>
+                    <TextBlock x:Name="NextWords" Foreground="#FFFFFF" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Grid>
+                </Border>
+              </Border>
+              <Button x:Name="Now" Grid.Column="1" Style="{StaticResource Corner}" Width="26" Height="26" Margin="7,0,0,0" Tag="M9.5,3 A4.6,4.6 0 1 0 10,7 M10,0 L10,3.6 L6.4,3.6"/>
+            </Grid>
+
+            <Grid x:Name="Purse" Grid.Row="2" Margin="2,13,2,0" MinHeight="46" Background="Transparent">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <TextBlock Text="Your gold" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <StackPanel x:Name="Coins" Orientation="Horizontal" HorizontalAlignment="Right">
+                  <TextBlock x:Name="Gold" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                  <Ellipse x:Name="GoldCoin" Width="17" Height="17" Margin="5,4,10,0" Fill="{StaticResource CoinGold}" Stroke="#5E4008"/>
+                  <TextBlock x:Name="Silver" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                  <Ellipse x:Name="SilverCoin" Width="17" Height="17" Margin="5,4,10,0" Fill="{StaticResource CoinSilver}" Stroke="#3F454C"/>
+                  <TextBlock x:Name="Copper" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                  <Ellipse x:Name="CopperCoin" Width="17" Height="17" Margin="5,4,0,0" Fill="{StaticResource CoinCopper}" Stroke="#4A2410"/>
+                </StackPanel>
+                <TextBlock x:Name="GoldWhen" Foreground="{StaticResource Dim}" FontSize="12" HorizontalAlignment="Right"/>
+              </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="3" Margin="0,14,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Button x:Name="Bags" Style="{StaticResource RedButton}" Content="My bags and gold"/>
+              <Button x:Name="How" Grid.Column="2" Style="{StaticResource RedButton}" Content="How to play it"/>
+            </Grid>
+
+            <TextBlock x:Name="Hint" Grid.Row="4" Foreground="{StaticResource Dim}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" Margin="6,8,6,0" Cursor="Hand"/>
+          </Grid>
+
+          <StackPanel x:Name="Options" Grid.Row="1" Margin="22,20,22,14" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Heading}" Text="Your auction house"/>
+            <StackPanel x:Name="Houses" Orientation="Horizontal" Margin="0,8,0,0"/>
+            <TextBlock Style="{StaticResource Heading}" Text="Your game" Margin="0,18,0,0"/>
+            <Grid Margin="0,6,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="Folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" Background="Transparent"/>
+              <Button x:Name="Change" Grid.Column="1" Style="{StaticResource SmallRed}" Content="Change"/>
+            </Grid>
+            <TextBlock Style="{StaticResource Heading}" Text="This program" Margin="0,18,0,4"/>
+            <CheckBox x:Name="Tell" Style="{StaticResource Tick}" Content="Tell me when new prices are in, while I play"/>
+            <CheckBox x:Name="Boot" Style="{StaticResource Tick}" Content="Start with Windows"/>
+            <CheckBox x:Name="Self" Style="{StaticResource Tick}" Content="Keep itself up to date"/>
+            <Grid x:Name="Listed" Margin="0,14,0,0" Visibility="Collapsed">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="ListName" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+              <Button x:Name="ListAuto" Grid.Column="1" Style="{StaticResource SmallRed}" Content="Automatic again"/>
+            </Grid>
+            <TextBlock x:Name="About" Foreground="{StaticResource Dim}" FontSize="12.5" TextWrapping="Wrap" Margin="0,14,0,0"/>
+          </StackPanel>
+
+          <Grid x:Name="Diary" Grid.Row="1" Margin="18,16,18,16" Visibility="Collapsed">
+            <Border CornerRadius="6" Background="#70000000" BorderBrush="#4D3D26" BorderThickness="1.5" Padding="2">
+              <TextBox x:Name="Lines" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="Transparent" Foreground="#E7D9B8" BorderThickness="0"
+                Padding="8,6" FontSize="12.5" CaretBrush="#E7D9B8" SelectionBrush="#8A35C4"/>
+            </Border>
+          </Grid>
+        </Grid>
+      </Border>
+    </Border>
+
+    <Grid x:Name="Coin" Width="66" Height="66" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-14,-16,0,0">
+      <Ellipse Fill="#000000" Margin="1"/>
+      <Ellipse Fill="{StaticResource Rim}" Margin="1.5"/>
+      <Ellipse Fill="#1A120A" Margin="5.5"/>
+      <Ellipse Fill="{StaticResource CoinGold}" Margin="8" Stroke="#5E4008" StrokeThickness="1"/>
+      <Ellipse Margin="13" Stroke="#A87B12" StrokeThickness="1.5"/>
+      <TextBlock Text="i" FontFamily="{StaticResource Title}" FontWeight="Bold" FontSize="33" Foreground="#7A5208" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,5"/>
+      <Ellipse Width="13" Height="9" Fill="#90FFFFFF" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="17,15,0,0"><Ellipse.RenderTransform><RotateTransform Angle="-35"/></Ellipse.RenderTransform></Ellipse>
+    </Grid>
+  </Grid>
+</Window>
+'@
+$window = [Windows.Markup.XamlReader]::Parse($Look)
+$w = @{}  # its named parts
+foreach ($m in [regex]::Matches($Look, ' x:Name="(\w+)"')) {
+  $part = $window.FindName($m.Groups[1].Value)
+  if ($part) { $w[$m.Groups[1].Value] = $part }
+}
+$ui = @{ houses = ''; options = ''; logged = -1; hinted = $false; hint = -1; wrong = ''; turns = -1; marks = @($w.MarkGo, $w.MarkOk, $w.MarkWait) }
+
+# A little grain, so that stone looks like stone and paper like paper
+function New-Grain([int]$Most) {
+  $size = 128
+  $random = New-Object Random 7
+  $dots = New-Object byte[] ($size * $size * 4)
+  for ($i = 0; $i -lt $dots.Length; $i += 4) {
+    $light = if ($random.Next(2)) { 255 } else { 0 }
+    $dots[$i], $dots[$i + 1], $dots[$i + 2], $dots[$i + 3] = $light, $light, $light, $random.Next($Most)
+  }
+  $tile = New-Object Windows.Media.ImageBrush ([Windows.Media.Imaging.BitmapSource]::Create($size, $size, 96, 96, [Windows.Media.PixelFormats]::Bgra32, $null, $dots, $size * 4))
+  $tile.TileMode, $tile.ViewportUnits, $tile.Viewport = 'Tile', 'Absolute', (New-Object Windows.Rect 0, 0, $size, $size)
+  $tile
+}
+$w.Grain.Fill = New-Grain 11
+$w.PaperGrain.Fill = New-Grain 17
+
+# The coin by the clock
 $bitmap = New-Object Drawing.Bitmap 32, 32
 $draw = [Drawing.Graphics]::FromImage($bitmap)
 $draw.SmoothingMode = 'AntiAlias'
@@ -600,100 +1130,89 @@ $draw.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(168,
 $draw.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(240, 197, 82))), 3, 3, 26, 26)
 $draw.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 233, 166))), 8, 6, 9, 9)
 $draw.Dispose()
-$coin = [Drawing.Icon]::FromHandle($bitmap.GetHicon())
+$handle = $bitmap.GetHicon()
+$coin = [Drawing.Icon]::FromHandle($handle)
+$window.Icon = [Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon($handle, [Windows.Int32Rect]::Empty, [Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
 
-$form = New-Object Windows.Forms.Form
-$form.Text = 'Itemdex Sync'
-$form.Icon = $coin
-$form.Font = $font
-$form.BackColor = [Drawing.Color]::White
-$form.ClientSize = New-Object Drawing.Size 560, 520
-$form.MinimumSize = New-Object Drawing.Size 520, 500
-$form.StartPosition = 'CenterScreen'
-
-function New-Part([string]$Type, [int]$X, [int]$Y, [int]$W, [int]$H, [string]$Text = '', [string]$Anchor = 'Top, Left') {
-  $part = New-Object "Windows.Forms.$Type"
-  $part.SetBounds($X, $Y, $W, $H)
-  $part.Text = $Text
-  $part.Anchor = $Anchor
-  $form.Controls.Add($part)
-  $part
+function Set-Text($Part, [string]$Text) { if ($Part.Text -cne $Text) { $Part.Text = $Text } }
+function Set-Seen($Part, [bool]$On) {
+  $to = if ($On) { 'Visible' } else { 'Collapsed' }
+  if ("$($Part.Visibility)" -ne $to) { $Part.Visibility = $to }
 }
 
-$now = New-Part Label 16 14 528 24 'Starting...' 'Top, Left, Right'
-$now.Font = $bold
-$then = New-Part Label 16 40 528 36 '' 'Top, Left, Right'
-$then.ForeColor = $grey
-
-[void](New-Part Label 16 82 528 50 ("There's nothing to choose. Every hour this puts the newest prices, and what's worth buying, in the game. " +
-  "At the auction house, one button then does it all: it sells what's in your bags, and buys with the gold you have.") 'Top, Left, Right')
-
-[void](New-Part Label 16 145 130 20 'Game folder')
-$folder = New-Part TextBox 150 142 290 24 '' 'Top, Left, Right'
-$folder.ReadOnly = $true
-$folder.BackColor = [Drawing.Color]::White
-$change = New-Part Button 450 141 94 26 'Change...' 'Top, Right'
-
-[void](New-Part Label 16 179 130 20 'Your auction house')
-$houses = New-Part ComboBox 150 176 394 24 '' 'Top, Left, Right'
-$houses.DropDownStyle = 'DropDownList'
-
-# Under "More options": buying from another list than the automatic one
-$listsText = New-Part Label 16 311 130 20 'What to buy'
-$lists = New-Part ComboBox 150 308 394 24 '' 'Top, Left, Right'
-$lists.DropDownStyle = 'DropDownList'
-$about = New-Part Label 150 335 394 34 '' 'Top, Left, Right'
-$about.ForeColor = $grey
-$tips = New-Object Windows.Forms.ToolTip
-$tips.SetToolTip($lists, 'The list the addon buys from. Every list goes to the game too: switch there with the button at the top of the Buy tab.')
-
-$spendText = New-Part Label 16 378 130 20 'Spend at most'
-$budget = New-Part NumericUpDown 150 375 80 24
-$budget.Maximum = 100000
-$budget.Minimum = 1
-$budgetText = New-Part Label 236 378 90 20 'gold a day'
-$slotsText = New-Part Label 340 378 110 20 'Free bag slots'
-$slots = New-Part NumericUpDown 450 375 94 24
-$slots.Maximum = 1000
-$slots.Minimum = 1
-
-$tell = New-Part CheckBox 150 208 394 22 'Tell me when newer prices are in (while the game runs)'
-$start = New-Part CheckBox 150 232 394 22 'Start with Windows'
-
-$refresh = New-Part Button 16 264 120 30 'Refresh now'
-$bags = New-Part Button 144 264 130 30 'Your bags online'
-$addon = New-Part Button 282 264 120 30 'Addon page'
-$more = New-Part Button 410 264 134 30 'More options'
-
-$log = New-Part TextBox 16 308 528 198 '' 'Top, Bottom, Left, Right'
-$log.Multiline = $true
-$log.ReadOnly = $true
-$log.ScrollBars = 'Vertical'
-$log.BackColor = [Drawing.Color]::FromArgb(248, 248, 248)
-$folder.TabStop = $false
-$log.TabStop = $false
-$form.ActiveControl = $refresh
-
-$icon = New-Object Windows.Forms.NotifyIcon
-$icon.Icon = $coin
-$icon.Text = 'Itemdex Sync'
-$icon.Visible = $true
-
-$ui = @{ filling = $true; logged = -1; info = ''; hinted = $false; more = $null }
-
-function Show-More([bool]$On) {  # the options sit between the buttons and the log, which makes room
-  if ($ui.more -eq $On) { return }
-  $ui.more = $On
-  foreach ($part in $listsText, $lists, $about, $spendText, $budget, $budgetText, $slotsText, $slots) { $part.Visible = $On }
-  $more.Text = if ($On) { 'Fewer options' } else { 'More options' }
-  $top = if ($On) { 412 } else { 308 }
-  $log.SetBounds($log.Left, $top, $log.Width, [Math]::Max(60, $form.ClientSize.Height - $top - 14))
+# What a part is, when you point at it: a title and a few words, in a box like the game's
+function Set-Tip($Part, [string]$Title, [string]$Text) {
+  if (-not $Part.ToolTip) {
+    $box = New-Object Windows.Controls.StackPanel
+    $box.MaxWidth = 300
+    $first, $rest = (New-Object Windows.Controls.TextBlock), (New-Object Windows.Controls.TextBlock)
+    $first.Foreground, $first.FontWeight, $first.TextWrapping = $window.FindResource('Yellow'), 'SemiBold', 'Wrap'
+    $rest.TextWrapping, $rest.Margin = 'Wrap', '0,3,0,0'
+    [void]$box.Children.Add($first)
+    [void]$box.Children.Add($rest)
+    $tip = New-Object Windows.Controls.ToolTip
+    $tip.Style, $tip.Content = $window.FindResource('Tip'), $box
+    $Part.ToolTip = $tip
+    [Windows.Controls.ToolTipService]::SetInitialShowDelay($Part, 250)
+    [Windows.Controls.ToolTipService]::SetShowDuration($Part, 60000)
+  }
+  $lines = $Part.ToolTip.Content.Children
+  Set-Text $lines[0] $Title
+  Set-Text $lines[1] $Text
 }
 
-function Show-Window {
-  $form.Show()
-  if ($form.WindowState -eq 'Minimized') { $form.WindowState = 'Normal' }
-  $form.Activate()
+Set-Tip $w.Coin 'Itemdex Sync' 'Keeps Itemdex in your game fresh. It only moves files: it never touches the game itself.'
+Set-Tip $w.Close 'Close' 'Only this window. The program goes on, as a gold coin by the clock: double-click it to come back, right-click it to quit.'
+Set-Tip $w.Down 'Minimize' 'Puts this window on the taskbar.'
+Set-Tip $w.Xp 'The next prices' 'The auction house can be looked at once an hour. When the bar is full, the newest prices go in your game by themselves.'
+Set-Tip $w.Now 'Look right now' 'Checks for new prices and puts them in your game again. It does that by itself, too: you never have to.'
+Set-Tip $w.Bags 'My bags and gold' "Opens the website: what you have and what it's worth, what sold, and what's been sitting for days."
+Set-Tip $w.How 'How to play it' 'Opens the website: what to do in the game, step by step. It takes a minute to read.'
+Set-Tip $w.Hint 'Good to know' 'Click for the next one.'
+Set-Tip $w.Sides 'Your side' 'The side of the character you play. You can change it under Options.'
+Set-Tip $w.Find 'Your game folder' 'It is called World of Warcraft. Pick that one, or the _forever_ folder in it.'
+Set-Tip $w.TabHome 'Home' "How things are, and what's next."
+Set-Tip $w.TabOptions 'Options' "A few switches. You don't need them: it works as it is."
+Set-Tip $w.TabDiary 'Diary' 'What it did, the newest on top.'
+Set-Tip $w.Change 'Another folder' "Only when it found the wrong one: pick your World of Warcraft folder."
+Set-Tip $w.Tell 'New prices' 'A small message by the clock, once an hour at most, and only while the game is on.'
+Set-Tip $w.Boot 'Start with Windows' "It starts with your PC, as a coin by the clock. Then you never have to think of it."
+Set-Tip $w.Self 'Keep itself up to date' "When the website has a newer version of this program, it gets it, checks that it works, and goes on with that one. The addon in your game is always kept up to date."
+Set-Tip $w.ListAuto 'Automatic again' 'Back to the list made anew every hour: things that sell fast, a little of each.'
+
+$Hints = @(
+  "Click any line on the Sell tab to start there. Then just press on: the page stays with you.",
+  "An X waits for a better price. Half of them can go up again within a day.",
+  "Empty your mailbox before you sell: your gold is in it, and what came back.",
+  "Nobody else sells one? Then it's scarce, and goes up for half more than usual.",
+  "Give the big button a key: Options, Keybindings, AddOns, Itemdex.",
+  "You think it's worth more? Press +10% next to the big button. Right-click makes it 50%.",
+  "Tidy bags puts what's ready to sell together in your bags, then the X's.",
+  "Lost track of what you have? The Unsold tab shows it all, the oldest first.",
+  "Going past a vendor? Open them: Itemdex says in chat what to sell there.",
+  "Potions, elixirs, flasks and food bring more in the evening. The rest sells at any time.",
+  "Twice a day is enough: auctions stay up for 24 hours.",
+  "One press sells one thing. The game allows no more, so never let anything press for you."
+)
+
+function Show-Page([string]$Page) {
+  foreach ($p in 'Home', 'Options', 'Diary') { Set-Seen $w[$p] ($p -eq $Page) }
+}
+
+function Show-Window([bool]$Front = $true) {
+  $window.ShowActivated = $Front
+  $window.Show()
+  if ($window.WindowState -eq 'Minimized') { $window.WindowState = 'Normal' }
+  if ($Front) { [void]$window.Activate() }
+}
+
+function Hide-Window {
+  $set = $Shared.set
+  if ($window.IsVisible -and $window.WindowState -eq 'Normal' -and ($set.left -ne $window.Left -or $set.top -ne $window.Top)) {
+    $set.left, $set.top = $window.Left, $window.Top  # it comes back where you left it
+    Save-Choices
+  }
+  $window.Hide()
 }
 
 # "Start with Windows" is a shortcut in your Startup folder.
@@ -704,99 +1223,188 @@ function Set-Startup([bool]$On) {
     return
   }
   $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-  $link.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $link.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$Script`" -Tray"
+  $link.TargetPath = $Shell
+  $link.Arguments = "$Start -Tray"
   $link.WorkingDirectory = $Here
   $link.WindowStyle = 7
   $link.Description = 'Keeps the Itemdex addon up to date'
   $link.Save()
 }
 
-# Your choices, into the window (after the website said what there is to choose from)
-function Set-Fields {
-  $ui.filling = $true
-  $set = $Shared.set
-  $folder.Text = $set.game
-  $houses.Items.Clear()
-  $lists.Items.Clear()
-  $ui.houses = @($Shared.info.houses)
-  foreach ($h in $ui.houses) { [void]$houses.Items.Add($h.name) }
-  for ($n = 0; $n -lt $ui.houses.Count; $n++) { if ($ui.houses[$n].id -eq $set.house) { $houses.SelectedIndex = $n } }
-  $auto = $Shared.info.baskets | Where-Object { $_.key -eq 'auto' } | Select-Object -First 1
-  $ui.lists = @(@{ key = 'auto'; name = 'Automatic: what sells fast'; text = $(if ($auto) { $auto.text } else { '' }) })
-  $ui.lists += @(@{ key = ''; name = 'Nothing: only sell'; text = 'Itemdex sells what is in your bags, and buys nothing.' })
-  $ui.lists += @($Shared.info.baskets | Where-Object { $_.key -ne 'auto' } | ForEach-Object { @{ key = $_.key; name = "$($_.name), made anew every hour"; text = $_.text } })
-  if ($set.list) { $ui.lists += @{ key = 'own'; name = "Your own list, sent from the website ($(@($set.list.items).Count) items)"
-      text = 'What you ticked on the website, once. Only its prices are kept fresh.' } }
-  foreach ($l in $ui.lists) { [void]$lists.Items.Add($l.name) }
-  for ($n = 0; $n -lt $ui.lists.Count; $n++) { if ($ui.lists[$n].key -eq $set.basket) { $lists.SelectedIndex = $n } }
-  $budget.Value = [Math]::Max(1, [Math]::Min(100000, [decimal]$set.budget))
-  $slots.Value = [Math]::Max(1, [Math]::Min(1000, [int]$set.slots))
-  $tell.Checked = [bool]$set.tell
-  $start.Checked = Test-Path -LiteralPath $shortcut
-  $ui.filling = $false
-  Set-Dimmed
-  if ($set.basket -ne 'auto') { Show-More $true }  # you picked another list: that shows
-}
-
-function Set-Dimmed {  # the budget and bag space are the hourly lists'
-  $at = $lists.SelectedIndex
-  $key = if ($at -ge 0) { $ui.lists[$at].key } else { '' }
-  $about.Text = if ($at -ge 0) { $ui.lists[$at].text } else { '' }
-  $set = $Shared.set
-  if ($key -notin 'auto', '', 'own' -and ($null -ne $set.back -or $null -ne $set.gain)) {  # cut-offs you set on the website
-    $about.Text = 'Only what should make ' + ((@(if ($null -ne $set.back) { "$($set.back)%" }) + @(if ($null -ne $set.gain) { Format-Gold ($set.gain * 100) })) -join ' and ') +
-      ' a lot or more, as you set on the website.'
+# The auction houses, as banners: to pick yours the first time, and under Options
+function Set-Houses {
+  $w.Sides.Children.Clear()
+  $w.Houses.Children.Clear()
+  foreach ($h in @($Shared.info.houses)) {
+    $colors = $window.TryFindResource("Side_$($h.faction)")
+    if (-not $colors) { $colors = $window.FindResource('Side_other') }
+    $short = ("$($h.name)" -split [char]0xB7)[-1].Trim()  # "PvP . Alliance": the side says it
+    foreach ($kind in 'Button', 'RadioButton') {
+      $part = New-Object "Windows.Controls.$kind"
+      $part.Style = $window.FindResource($(if ($kind -eq 'Button') { 'SideButton' } else { 'SidePick' }))
+      $part.Background, $part.Content, $part.Tag, $part.Uid = $colors, $short, $short.Substring(0, 1), "$($h.id)"
+      $part.Add_Click({ Set-House ([int]$this.Uid) })
+      $why = if ($h.faction -eq 'blackwater') { 'The neutral one, in Booty Bay, Gadgetzan and Everlook. Pick it only while you sell there: it takes a bigger cut.' }
+        else { "$($h.name). Pick the side your character is on: Alliance and Horde never share an auction house." }
+      Set-Tip $part $short $why
+      if ($kind -eq 'Button') { if ($h.faction -ne 'blackwater') { [void]$w.Sides.Children.Add($part) } }
+      else { [void]$w.Houses.Children.Add($part) }
+    }
   }
-  foreach ($part in $budget, $slots, $budgetText, $slotsText) { $part.Enabled = $key -notin 'auto', '', 'own' }
 }
 
-function Save-Fields {
-  if ($ui.filling) { return }
-  $set = $Shared.set
-  if ($houses.SelectedIndex -ge 0) { $set.house = $ui.houses[$houses.SelectedIndex].id }
-  if ($lists.SelectedIndex -ge 0) { $set.basket = $ui.lists[$lists.SelectedIndex].key }
-  $set.budget = [double]$budget.Value
-  $set.slots = [int]$slots.Value
-  $set.tell = $tell.Checked
-  Set-Dimmed
+function Set-House([int]$Id) {
+  if ($Shared.set.house -eq $Id) { return }
+  $Shared.set.house = $Id
   Save-Choices
-  $ui.changed = [DateTime]::UtcNow  # fetched once you've stopped changing things (the timer)
+  $Shared.kick = 'changed'
 }
 
-foreach ($part in $houses, $lists) { $part.Add_SelectedIndexChanged({ Save-Fields }) }
-foreach ($part in $budget, $slots) { $part.Add_ValueChanged({ Save-Fields }) }
-$tell.Add_CheckedChanged({ if (-not $ui.filling) { $Shared.set.tell = $tell.Checked; Save-Choices } })
-$start.Add_CheckedChanged({
-  if ($ui.filling) { return }
-  try { Set-Startup $start.Checked } catch { Say "Couldn't change what starts with Windows: $($_.Exception.Message)" }
-})
-$change.Add_Click({
+function Set-Options {
+  $set = $Shared.set
+  foreach ($part in $w.Houses.Children) { $part.IsChecked = $part.Uid -eq "$($set.house)" }
+  Set-Text $w.Folder $(if ($set.game) { $set.game } else { 'Not found yet' })
+  Set-Tip $w.Folder 'Your game folder' $(if ($set.game) { $set.game } else { 'Click Change to show me where it is.' })
+  $w.Tell.IsChecked, $w.Self.IsChecked, $w.Boot.IsChecked = [bool]$set.tell, [bool]$set.update, (Test-Path -LiteralPath $shortcut)
+  # another list than the automatic one, picked on the website: that shows, with the way back
+  Set-Seen $w.Listed ($set.basket -ne 'auto')
+  $list = @($Shared.info.baskets | Where-Object { $_.key -eq $set.basket })
+  Set-Text $w.ListName $(if (-not $set.basket) { 'It only sells: you turned buying off.' }
+    elseif ($set.basket -eq 'own') { "It buys from your own list, sent from the website: $(@($set.list.items).Count) things." }
+    elseif ($list.Count) { "It buys from the list you picked on the website: $($list[0].name)." } else { 'It buys from a list you picked on the website.' })
+  Set-Text $w.About "Itemdex Sync $Version. It puts files in your game's folder and reads the one the addon saves. It never presses anything for you."
+}
+
+function Set-Step($Part, [bool]$Done, [string]$Text, [string]$Tip) {
+  if ($Part.IsEnabled -ne $Done) { $Part.IsEnabled = $Done }
+  if ("$($Part.Content)" -cne $Text) { $Part.Content = $Text }
+  Set-Tip $Part $Part.Tag $Tip
+}
+
+function Format-Day($Unix) {  # a time today, or a day and a time
+  $at = [DateTimeOffset]::FromUnixTimeSeconds([long]$Unix).LocalDateTime
+  if ($at.Date -eq (Get-Date).Date) { $at.ToString('t') } else { "$($at.ToString('m')), $($at.ToString('t'))" }
+}
+
+# How things are, in words: called twice a second, it changes only what's different
+function Show-State {
+  $set, $got, $info, $time = $Shared.set, $Shared.got, $Shared.info, (Get-Unix)
+  $house = if ($info) { $info.houses | Where-Object { $_.id -eq $set.house } | Select-Object -First 1 }
+  $mark, $head, $words, $ask = 'MarkWait', 'One moment...', 'Getting the newest prices.', ''
+  switch ($Shared.state) {
+    'game' {
+      $mark, $ask, $head = 'MarkGo', 'game', "Where's your game?"
+      $words = 'Show me your World of Warcraft folder, once. In the Battle.net app: the gear next to Play, then Show in Explorer.'
+    }
+    'house' { $mark, $ask, $head, $words = 'MarkGo', 'house', 'Which side are you on?', 'Each side has its own auction house, with its own prices.' }
+    'empty' { $head, $words = 'No prices yet', "The website hasn't seen your auction house so far. This asks again by itself." }
+    'problem' {
+      $head = 'Trying again soon'
+      $words = if ($Shared.problem -like "couldn't reach the website*") { "It couldn't reach the website." } else { "It didn't work: $($Shared.problem)." }
+      if ($got) { $words += ' The prices you have still work.' }
+    }
+    'ok' {
+      if ($Shared.newcomer) { $mark, $head, $words = 'MarkGo', 'Restart the game once', 'It only finds a new addon when it starts. You never have to do this again.' }
+      elseif (-not $Shared.playing) { $mark, $head, $words = 'MarkOk', "You're ready to play", 'Start the game and open the auction house. The newest prices load by themselves.' }
+      elseif (Test-Loaded) { $mark, $head, $words = 'MarkOk', "You're all set", 'At the auction house, press the big button, again and again.' }
+      else { $mark, $head, $words = 'MarkGo', 'New prices are in!', 'In the game, click Refresh in the Itemdex window.' }
+    }
+  }
+  foreach ($m in $ui.marks) { $to = if ($m.Name -eq $mark) { 'Visible' } else { 'Hidden' }; if ("$($m.Visibility)" -ne $to) { $m.Visibility = $to } }
+  Set-Text $w.Head $head
+  Set-Text $w.Words $words
+  Set-Tip $w.Plaque $(if ($mark -eq 'MarkGo') { 'Something for you to do' } elseif ($mark -eq 'MarkOk') { 'All good' } else { 'It works on it' }) $(
+    if ($Shared.problem) { "What went wrong: $($Shared.problem). It keeps trying." } elseif ($mark -eq 'MarkGo') { "Like in the game: a golden ! is for you." }
+    elseif ($mark -eq 'MarkOk') { 'Nothing to do here. A golden ! shows when there is.' } else { 'Nothing to do for you.' })
+  Set-Seen $w.Steps (-not $ask)
+  Set-Seen $w.Find ($ask -eq 'game')
+  Set-Seen $w.Sides ($ask -eq 'house')
+
+  Set-Step $w.StepGame ([bool]$set.game) $(if ($set.game) { 'Found' } else { 'Not found yet' }) $(if ($set.game) { $set.game } else { "It hasn't found your game's folder." })
+  $have = [string]$Shared.addon
+  Set-Step $w.StepAddon ([bool]$have) $(if ($have) { "In your game, version $have" } else { 'Comes with the prices' }) 'The part of Itemdex in your game. New versions go in by themselves: type /reload in the game, and you have them.'
+  Set-Step $w.StepHouse ([bool]$house) $(if ($house) { $house.name } else { 'Not known yet' }) "The one your character sells at. It follows your characters' side. You can change it under Options."
+  $count = if ($got) { [int]$got.lots } else { 0 }
+  $things = if (-not $got -or -not $got.basket) { '' } elseif ($count) { ", $count $(if ($count -eq 1) { 'thing' } else { 'things' }) to buy" } else { ', nothing to buy' }
+  Set-Step $w.StepPrices ([bool]$got) $(if ($got) { "From $(Format-Day $got.taken)$things" } else { 'On their way' }) 'What everything sells for, and what is cheap enough to buy and sell again. Made anew every hour.'
+
+  # the bar to the next prices
+  $due = if ($info -and $info.due) { [long]$info.due - $Shared.skew + 180 } else { 0 }
+  $left = $due - $time
+  $next = if ($Shared.busy) { 'Looking for new prices...' } elseif (-not $due) { '' } elseif ($left -gt 90) { "New prices in $([Math]::Ceiling($left / 60)) min" }
+    elseif ($left -gt 0) { 'New prices in a minute' } else { 'New prices any minute now' }
+  Set-Text $w.NextWords $next
+  Set-Text $w.NextShade $next
+  $wide = [Math]::Round($w.Track.ActualWidth * $(if ($due) { [Math]::Min(1.0, [Math]::Max(0.02, 1.0 - $left / 3780.0)) } else { 0 }))
+  if ([Math]::Abs($w.Fill.Width - $wide) -ge 1) { $w.Fill.Width = $wide }
+
+  # your gold
+  $gold = $Shared.gold
+  Set-Seen $w.Coins ([bool]$gold)
+  if ($gold) {
+    $c = [long]$gold.copper
+    $g, $s = [long][Math]::Floor($c / 10000), [long][Math]::Floor(($c % 10000) / 100)
+    Set-Text $w.Gold $g.ToString('N0')
+    Set-Text $w.Silver "$s"
+    Set-Text $w.Copper "$($c % 100)"
+    Set-Seen $w.Gold ($g -gt 0)
+    Set-Seen $w.GoldCoin ($g -gt 0)
+    Set-Text $w.GoldWhen "when the game last saved, $(Format-Day $gold.at)"
+  } else { Set-Text $w.GoldWhen 'shows after your first Refresh in the game' }
+  Set-Tip $w.Purse 'Your gold' "What your character had when the game last saved: that's on Refresh, on /reload and when you log out. My bags and gold draws it over time."
+
+  $hint = [int][Math]::Floor($time / 1800)
+  if ($ui.hint -lt 0) { $ui.hint = $hint % $Hints.Count; $ui.turn = $hint }
+  elseif ($ui.turn -ne $hint) { $ui.turn = $hint; $ui.hint = ($ui.hint + 1) % $Hints.Count }
+  Set-Text $w.Hint $Hints[$ui.hint]
+  $say = "Itemdex Sync: $head"
+  if ($icon.Text -ne $say) { $icon.Text = $say.Substring(0, [Math]::Min(63, $say.Length)) }
+}
+
+function Find-Folder {
   $pick = New-Object Windows.Forms.FolderBrowserDialog
-  $pick.Description = "Pick the World of Warcraft folder (or its _forever_ folder). In the Battle.net app: the gear next to Play, Show in Explorer."
+  $pick.Description = 'Pick the World of Warcraft folder (or its _forever_ folder). In the Battle.net app: the gear next to Play, Show in Explorer.'
   $pick.ShowNewFolderButton = $false
   if ($Shared.set.game) { $pick.SelectedPath = $Shared.set.game }
-  if ($pick.ShowDialog($form) -ne 'OK') { return }
+  $over = New-Object Windows.Forms.Form -Property @{ TopMost = $true }  # so that it opens in front
+  try { if ($pick.ShowDialog($over) -ne 'OK') { return } } finally { $over.Dispose() }
   $game = Resolve-Game $pick.SelectedPath
   if (-not $game) {
-    [void][Windows.Forms.MessageBox]::Show($form, "That folder has no _forever_ folder in it. Pick the World of Warcraft folder: in the Battle.net app, the gear next to Play, Show in Explorer.", 'Itemdex Sync', 'OK', 'Information')
+    [void][Windows.MessageBox]::Show($window, 'That folder has no _forever_ folder in it. Pick the World of Warcraft folder: in the Battle.net app, the gear next to Play, Show in Explorer.', 'Itemdex Sync')
     return
   }
   $Shared.set.game = $game
   Save-Choices
-  $folder.Text = $game
   $Shared.kick = 'force'
+}
+
+$icon = New-Object Windows.Forms.NotifyIcon
+$icon.Icon = $coin
+$icon.Text = 'Itemdex Sync'
+
+$w.Bar.Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })
+$w.Close.Add_Click({ $window.Close() })
+$w.Down.Add_Click({ $window.WindowState = 'Minimized' })
+$w.TabHome.Add_Checked({ Show-Page 'Home' })
+$w.TabOptions.Add_Checked({ Show-Page 'Options' })
+$w.TabDiary.Add_Checked({ Show-Page 'Diary' })
+$w.Now.Add_Click({ $Shared.kick = 'force' })
+$w.Bags.Add_Click({ Start-Process "$($Shared.site)/#/bags" })
+$w.How.Add_Click({ Start-Process "$($Shared.site)/#/addon" })
+$w.Hint.Add_MouseLeftButtonUp({ $ui.hint = ($ui.hint + 1) % $Hints.Count; Set-Text $w.Hint $Hints[$ui.hint] })
+$w.Find.Add_Click({ Find-Folder })
+$w.Change.Add_Click({ Find-Folder })
+$w.Tell.Add_Click({ $Shared.set.tell = [bool]$w.Tell.IsChecked; Save-Choices })
+$w.Self.Add_Click({ $Shared.set.update = [bool]$w.Self.IsChecked; $Shared.tried = ''; Save-Choices })
+$w.Boot.Add_Click({
+  try { Set-Startup ([bool]$w.Boot.IsChecked) } catch { Say "Couldn't change what starts with Windows: $($_.Exception.Message)" }
 })
-$refresh.Add_Click({ $Shared.kick = 'force' })
-$more.Add_Click({ Show-More (-not $ui.more) })
-Show-More $false
-$bags.Add_Click({ Start-Process "$($Shared.site)/#/bags" })
-$addon.Add_Click({ Start-Process "$($Shared.site)/#/addon" })
-$form.Add_FormClosing({
-  param($sender, $e)
-  if ($e.CloseReason -ne 'UserClosing' -or $Shared.quit) { return }
-  $e.Cancel = $true  # closing the window keeps it running, by the clock
-  $form.Hide()
+$w.ListAuto.Add_Click({ $Shared.set.basket = 'auto'; Save-Choices; $Shared.kick = 'changed' })
+$window.Add_KeyDown({ if ($_.Key -eq 'Escape') { $window.Close() } })
+$window.Add_Closing({
+  if ($Shared.quit) { return }
+  $_.Cancel = $true  # closing the window keeps it running, by the clock
+  Hide-Window
   if (-not $ui.hinted) {
     $ui.hinted = $true
     $icon.ShowBalloonTip(6000, 'Itemdex Sync keeps running', 'It stays here by the clock. Right-click it to quit.', 'None')
@@ -804,63 +1412,73 @@ $form.Add_FormClosing({
 })
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
-foreach ($item in @(@('Open', { Show-Window }), @('Refresh now', { $Shared.kick = 'force' }),
-    @('Your bags online', { Start-Process "$($Shared.site)/#/bags" }), @('Quit', { $Shared.quit = $true; $form.Close() }))) {
+foreach ($item in @(@('Open', { Show-Window }), @('My bags and gold', { Start-Process "$($Shared.site)/#/bags" }), @('Quit', { $Shared.quit = $true }))) {
   [void]$menu.Items.Add($item[0], $null, $item[1])
 }
 $icon.ContextMenuStrip = $menu
 $icon.Add_DoubleClick({ Show-Window })
 $icon.Add_BalloonTipClicked({ Show-Window })
 
-function Get-Words {  # the two lines at the top: how things are, and what's next
-  $got = $Shared.got
-  $due = if ($Shared.info -and $Shared.info.due) { [long]$Shared.info.due - $Shared.skew + 180 } else { 0 }
-  $coming = if ($due -gt (Get-Unix)) { "The next ones come around $(Format-Clock $due)." } else { 'The next ones are due any minute.' }
-  switch ($Shared.state) {
-    'game' { "Where's the game?"; "Click Change... and pick your World of Warcraft folder. In the Battle.net app: the gear next to Play, Show in Explorer."; return }
-    'house' { 'Pick your auction house'; 'Your realm type and your faction: the auctioneers you stand at.'; return }
-    'empty' { 'No prices yet'; 'The website has no snapshot of that auction house yet. This keeps asking.'; return }
-    'problem' { 'Trying again soon'; $Shared.problem; return }
-    'ok' {
-      $list = if (-not $got.basket) { '' } elseif ($got.lots) { ", $($got.lots) worth buying" } else { ', nothing worth buying' }
-      $have = if ($Shared.gold) { " You had $(Format-Gold $Shared.gold.copper) when the game last saved." } else { '' }
-      "Up to date: the $(Format-Clock $got.taken) prices$list"
-      "In game, click Refresh in the Itemdex window to load them. $coming$have"
-      return
+# It comes back where it was, if that's still on a screen
+$left, $top = $Shared.set.left, $Shared.set.top
+if ($null -ne $left -and $null -ne $top -and $left -ge [Windows.SystemParameters]::VirtualScreenLeft - 20 -and $top -ge [Windows.SystemParameters]::VirtualScreenTop - 20 -and
+    $left -lt [Windows.SystemParameters]::VirtualScreenLeft + [Windows.SystemParameters]::VirtualScreenWidth - 200 -and
+    $top -lt [Windows.SystemParameters]::VirtualScreenTop + [Windows.SystemParameters]::VirtualScreenHeight - 200) {
+  $window.WindowStartupLocation, $window.Left, $window.Top = 'Manual', $left, $top
+} else { $window.WindowStartupLocation = 'CenterScreen' }
+
+if ($Check) {  # every page and every state, laid out but not shown: anything wrong stops it with an error
+  $Shared.info = '{"now":1,"due":1,"addon":"1.0","sync":"1.0","baskets":[],"houses":[{"id":1,"name":"Alliance","faction":"alliance","taken":1},{"id":2,"name":"Neutral","faction":"blackwater","taken":1}]}' | ConvertFrom-Json
+  $Shared.got = '{"house":"Alliance","taken":1,"basket":"Fast money","lots":2}' | ConvertFrom-Json
+  $Shared.gold = @{ at = 1; copper = 1234567 }
+  Set-Houses
+  Set-Options
+  foreach ($page in 'Home', 'Options', 'Diary') {
+    Show-Page $page
+    foreach ($state in 'start', 'game', 'house', 'empty', 'problem', 'ok') {
+      $Shared.state = $state
+      Show-State
+      $window.Content.Measure((New-Object Windows.Size 500, 700))
+      $window.Content.Arrange((New-Object Windows.Rect 0, 0, 500, 700))
+      $window.Content.UpdateLayout()
     }
   }
-  'Starting...'; ''
+  "Itemdex Sync $Version works here."
+  exit 0
 }
 
-$timer = New-Object Windows.Forms.Timer
-$timer.Interval = 400
+$timer = New-Object Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMilliseconds(500)
 $timer.Add_Tick({
-  if ($Shared.quit) { $timer.Stop(); $form.Close(); [Windows.Forms.Application]::Exit(); return }
+  if ($Shared.quit) { $timer.Stop(); Hide-Window; $window.Dispatcher.InvokeShutdown(); return }
   if ($Shared.show) { $Shared.show = $false; Show-Window }
-  if ($ui.changed -and ([DateTime]::UtcNow - $ui.changed).TotalMilliseconds -gt 900) { $ui.changed = $null; $Shared.kick = 'changed' }
+  $Shared.open = $window.IsVisible
+  $ui.turns++
+  if (-not $Shared.open -and $ui.turns % 8 -and -not $Shared.tell) { return }  # nobody sees it: every four seconds will do
   if ($Shared.tell) {
     $text, $Shared.tell = $Shared.tell, ''
-    $icon.ShowBalloonTip(8000, 'Newer prices are in', $text, 'None')
+    $icon.ShowBalloonTip(8000, 'New prices are in', $text, 'None')
   }
-  # what there is to choose from changed, or your choices did, on the website: fill the window again
+  if ($Shared.info) {
+    $sign = "$(@($Shared.info.houses | ForEach-Object { "$($_.id) $($_.name)" }) -join '|')"
+    if ($sign -ne $ui.houses) { $ui.houses = $sign; Set-Houses; $ui.options = '' }
+  }
   $set = $Shared.set
-  $sign = "$(@($Shared.info.houses).id -join ',')|$($set.house)|$($set.basket)|$($set.budget)|$($set.slots)|$($set.back)|$($set.gain)|$($set.game)|$(if ($set.list) { $set.list.id })"
-  if ($Shared.info -and $sign -ne $ui.info -and -not $ui.changed) { Set-Fields; $ui.info = $sign }
-  $words = @(Get-Words)
-  if ($Shared.busy -and $Shared.state -ne 'ok') { $words[0] = 'Getting the prices...' }
-  if ($now.Text -ne $words[0]) { $now.Text = $words[0]; $icon.Text = ("Itemdex Sync: " + $words[0]).Substring(0, [Math]::Min(63, 14 + $words[0].Length)) }
-  if ($then.Text -ne $words[1]) { $then.Text = $words[1] }
-  $refresh.Enabled = -not $Shared.busy
+  $sign = "$($set.house)|$($set.basket)|$($set.game)|$($set.tell)|$($set.update)|$(if ($set.list) { $set.list.id })"
+  if ($sign -ne $ui.options) { $ui.options = $sign; Set-Options }
+  Show-State
   if ($ui.logged -ne $Shared.logged) {
     $ui.logged = $Shared.logged
     $lines = @($Shared.log.ToArray())
-    [array]::Reverse($lines)  # the newest on top
-    $log.Text = $lines -join "`r`n"
+    [array]::Reverse($lines)
+    $w.Lines.Text = $lines -join "`r`n`r`n"
   }
-  if ($Shared.info -and (Test-Newer $Shared.info.sync $Shared.version) -and -not $ui.newer) {
-    $ui.newer = $true
-    Say "There's a newer Itemdex Sync ($($Shared.info.sync)): get it from the website's Addon page and replace these files."
-  }
+})
+# A slip in the window mustn't stop the program: it goes in the diary, once
+$window.Dispatcher.Add_UnhandledException({
+  $_.Handled = $true
+  $what = "$($_.Exception.Message)"
+  if ($ui.wrong -ne $what) { $ui.wrong = $what; Say "The window had a problem: $what" }
 })
 
 $jobs = foreach ($part in $Worker, $Bridge) {
@@ -874,9 +1492,12 @@ $jobs = foreach ($part in $Worker, $Bridge) {
 }
 
 if (-not $Shared.set.game) { $Shared.state = 'game' }
+if ($Next) { Say "Itemdex Sync updated itself to $Version (it was $Next)." }
+try { if (Test-Path -LiteralPath $shortcut) { Set-Startup $true } } catch { }  # it starts this copy, wherever the last one was
+$icon.Visible = $true
 $timer.Start()
-if (-not $Tray) { Show-Window }
-[Windows.Forms.Application]::Run()
+if (-not $Tray) { Show-Window (-not $Next) }
+[Windows.Threading.Dispatcher]::Run()
 
 # Quit: let the worker finish what it's writing, then go
 $icon.Visible = $false

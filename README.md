@@ -249,21 +249,29 @@ list instead, and the game reads it on `/reload`.
 
 ### Itemdex Sync
 
-Itemdex Sync (`itemdex/sync`, version 1.1, for Windows 10 and 11) does the file work, so nothing needs
-downloading, unzipping or uploading by hand. It's a PowerShell script with a small window and an icon by
-the clock, with nothing to install: the Addon page has it (`/downloads/ItemdexSync.zip`, with the site's
-address in `site.txt`), `Itemdex Sync.cmd` starts it, and `README.txt` in it is its manual.
+Itemdex Sync (`itemdex/sync`, version 1.2, for Windows 10 and 11) does the file work, so nothing needs
+downloading, unzipping or uploading by hand. It's a PowerShell script with a window drawn like one of the
+game's (WPF: a quest card that says what to do now, a check for everything that's in place, a bar to the next
+prices, your gold, and a tooltip on every part) and an icon by the clock, with nothing to install: the Addon page
+has it (`/downloads/ItemdexSync.zip`, with the site's address in `site.txt`), `Itemdex Sync.cmd` starts it, and
+`README.txt` in it is its manual.
 
 - **Every hour**, once the site has Blizzard's next snapshot (it asks `GET /api/addon/info`, every minute
   from when one is due), it puts a new `Data.lua` in `_forever_\Interface\AddOns\Itemdex`: that
   snapshot's prices, and the automatic list (`GET /api/addon/sync?v=2&source=&basket=auto`; without
-  `basket`, prices only). Its window has nothing to choose; under *More options* a ready-made basket can
-  take the automatic list's place (`basket=best`..., with `&budget=&slots=&back=&gain=`), or your
-  own list, sent from the Addon page, with fresh prices around it (`POST /api/addon/data` with its
-  `list` id, and `baskets` for the rest). The automatic list and your own always go in the file
-  (`baskets`, with `pick` the one picked in the program), and the ready-made ones too once you pick one,
-  so the game can switch between them. Version 1.0, left as it came, gets the automatic list as well. It installs and updates the addon the same way, from `/downloads/Itemdex.zip`. Files are
-  replaced whole or not at all.
+  `basket`, prices only). Its window has nothing to choose; on the Addon page (*In the game, every hour*) a
+  ready-made basket can take the automatic list's place (`basket=best`..., with `&budget=&slots=&back=&gain=`), or
+  your own list, with fresh prices around it (`POST /api/addon/data` with its `list` id, and `baskets` for the
+  rest). The automatic list and your own always go in the file (`baskets`, with `pick` the one picked), and the
+  ready-made ones too once you pick one, so the game can switch between them. Version 1.0, left as it came, gets
+  the automatic list as well. Files are replaced whole or not at all.
+- **It keeps the addon up to date,** from `/downloads/Itemdex.zip`, **and since 1.2 itself,** from
+  `/downloads/ItemdexSync.zip`, when `GET /api/addon/info` names a newer version (`sync`). That's the only download it
+  ever runs, so it's careful: only its own three files, only over https (or from this PC, for testing), only when the
+  script has no mistakes and is the version the site named, and only once the new one has built its window on that
+  PC without showing it (`-Check`). Then it replaces its files and starts the new one, which waits for the old one to
+  stop (`-Next`). *Keep itself up to date*, under Options, turns it off. Started while an older version runs, it takes that
+  one's place, so an update by hand is one double-click, too.
 - **In game** the Itemdex window says *newer ones are in* once the next snapshot's file should be there,
   and its **Save** button becomes **Refresh** (addon 2.8): a `/reload`, which loads the file and makes the
   game save the addon's own. Games read addon files only then, so this click can't be automated, and
@@ -279,9 +287,10 @@ address in `site.txt`), `Itemdex Sync.cmd` starts it, and `README.txt` in it is 
   must be this PC). The pages ask only after you click **Connect**, since browsers ask you whether a
   website may reach apps on your device (Chrome's *Local Network Access*), and from then on by themselves.
 - It finds the game by the running process, the registry, Battle.net's records and the usual folders, or
-  you pick it; your auction house by your characters' faction. Your choices are kept in
-  `%APPDATA%\Itemdex Sync\settings.json`. For testing: `-Once` does one round without a window, and
-  `-Site`, `-Game`, `-SettingsFile` and `-Port` point it elsewhere.
+  you pick it; your auction house by your characters' faction (before the game has saved them, its window asks: Alliance
+  or Horde). It knows whether the game has loaded the newest prices: the game saves the addon's file on the `/reload`
+  that loads them. Your choices are kept in `%APPDATA%\Itemdex Sync\settings.json`. For testing: `-Once` does one round
+  without a window, and `-Site`, `-Game`, `-SettingsFile` and `-Port` point it elsewhere.
 
 ### By hand
 
@@ -314,43 +323,48 @@ ticked; your own gear doesn't, unless you type `/itemdex gear on`. Each stackabl
 line, and all of it goes up in one post. Since 2.5 each line has a check mark (it posts) or an X
 (held back; hovering says why) and three prices: **List today** (what it goes up at; grey on an X
 line, the price if you post it anyway), **Lowest now** (the cheapest someone else asks) and
-**Average** (`~` in front: similar gear's; a grey `?`: the rough guess below). **Sell** posts the next ticked line, after checking it's
-still the same item in your bags; **clicking a line**, ticked or not, makes it the next one.
+**Average** (`~` in front: an estimate; a grey `?`: the rough guess below), and since 3.2 its item level and how long
+you've had it. **Sell** posts the next ticked line, after checking it's still the same item in your bags. **Clicking a
+line**, ticked or not, makes it the next one, and since 3.2 the button goes on down the list from there (`NextRow`):
+the next ticked line below, wrapping to the top at the end; after an X you posted yourself, the X's below come up too.
+The page follows only onwards, never back to the first one. **Sort** orders the list (check marks first, X's
+first, what you've had the longest, or by bag), and **Tidy bags** puts the things themselves together in the bags the same
+way, by swapping them among their own places (`PickupContainerItem`, which needs no click).
 After each post the button waits 2 seconds ("Wait 2 s"): the auction house turns posts down when
 they come too fast. When it does anyway ("You're doing that too fast" in the error text or system
 chat, or its *IsBusy* error), nothing was posted and the wait doubles, up to 30 seconds, for the
 rest of the visit. It never posts by itself when the wait is over.
 Auctions last 24 hours by default since 3.1 (2, 8 or 24; shorter by itself while the deposit is more than
 your gold). Hovering a line shows what it was compared with.
-Lines the rules hold back go up only when you click them (with `patient on`, ticked ones also come up
-after the rest), as **Post anyway**, priced 1 copper under
+Lines the rules hold back go up only when you click them, or press on down the X's after one you clicked (with
+`patient on`, ticked ones also come up after the rest), as **Post anyway**, priced 1 copper under
 the cheapest other seller of the item, or at its average when nobody sells one; **Skip** keeps the
 item (click a skipped line to bring it back). Gear with a random suffix that has no average and
 nothing that adds exactly the same stats gets a **rough guess** instead (since 2.6.1, marked `?`):
 150% of the average of gear with the same suffix stats, slot, type and quality asking for its
 required level or up to 3 lower, at any item level. That gear adds the same stats or a point less,
 so its average is a floor to ask above; the addon never posts by it on its own. With nothing to
-price it by, it can only be skipped. The list is sorted once every price is in, check marks first, or by bag
-(`/itemdex sort bag`, or the button under the list).
+price it by, it can only be skipped. The list is sorted once every price is in, check marks first
+(`/itemdex sort ready|waits|old|bag`, or the Sort button).
 
-| On the auction house now | The addon (since 3.1) |
+| On the auction house now | The addon (since 3.2: `FastPrice`) |
 |---|---|
-| Nobody asks less | posts at 5% under the item's usual price |
-| It sells at least 2 a day for each one listed, yours included | posts at 1.5 times the usual price |
-| Someone asks less | posts 1 copper under the cheapest |
-| Someone asks under 80% of the usual price | lets that one sell first, unless more of them are up than sell in a day |
-| Yours came back unsold | asks the same again; from the third return on, a quarter less each time |
-| It stacks | posts 1 copper under the cheapest, at most 10% over the usual price |
-| Someone asks less than you paid (after the cut) | posts just under the next one up; after three auctions that came back unsold, what you paid no longer counts |
+| Someone else sells one | posts 1 copper under the cheapest |
+| That's less than the average | holds it back: an X, until a better day |
+| Nobody else sells one, or the cheapest wants more than this | posts at 1.5 times the usual price: it's scarce |
+| Nobody else does, but yours came back unsold | posts at the usual price |
+| It stacks | the same, but holds it back only under 90% of the average |
+| It would be less than you paid (after the cut) | holds it back for 3 days at most, or until three auctions came back unsold |
 | A vendor pays 60% of the usual price or more (30% when under one sells a day, 80% when it stacks) | doesn't post: marks it *to a vendor*, and names it in chat when you open one |
 | No price yet | doesn't post (gear with a random suffix uses similar gear's price) |
 
 The **+10%** and **-10%** buttons beside the big one put your own touch on the next item's price
-(right-click: 50%), remembered per item in `ItemdexSettings.mine`; the steps down from the third return
-on still apply. The numbers come from a replay of rules on five days of real hourly prices of 629 greens (the
-playbook's strategy 7), each rule knowing only the prices from before a listing: with two visits a day this
-one got about a quarter more per item than 3.0's rules, and 30% more than 150% for everything. Whether it
-does in the game is experiment E5: see *Our experiment* below.
+(right-click: 50%), remembered per item in `ItemdexSettings.mine` (3.2 forgot the older ones once: they were made for
+other prices). The rule is the player's own; the numbers in it (1.5, 0.9 and the vendor's shares) and the line for an X
+come from a replay on five days of real hourly prices of 629 greens (the playbook's strategy 7), each rule knowing only
+the prices from before a listing. With two visits a day it gets 1% to 6% less gold per item than 3.1's, which put its
+own price over a cheap one and let that go first; in return no gear goes for less than it usually brings. How it does in the
+game is experiment E5: see *Our experiment* below.
 
 `/itemdex patient on` goes by the rules before 3.0, which held out for more than the average. The sell
 plan's row counts either way:
@@ -384,13 +398,20 @@ most a day.
 
 The **usual price** (since 3.1, the site's too) is the regular price: the median of the item's hourly market
 price (the average of the cheapest 15% listed) over the last 14 days. Without one, it's the average price.
-The **average price**, which `patient on` and the buy list go by, is what the item usually sold for (the
-median sale) on that auction house over the last 7 days, when at least 5 sold ([estimated](#estimated-sales)),
-else the regular price, or the long-term average when there's neither. Bargains sell first, so the
-average sits lower: 14% under the usual price for the middle green, and over a quarter under it for 37% of
-them. Buyers paid the usual price all the same. Each random suffix has its own. The addon never posts below what a vendor pays, or below
-what it paid for the item in the last 30 days (both after the auction house's cut), and your own
-auctions don't count as others.
+The **average price**, the line between a check mark and an X, is what the item usually sold for (the
+median sale) on that auction house over the last 7 days, when at least 5 sold ([estimated](#estimated-sales)).
+Bargains sell first, so it sits under the usual price: at 73% of it for the middle green with a suffix (three in ten sell
+enough to say), at 91% for one without, 90% for consumables and 95% for trade goods. Of what sells too little to say, the
+addon estimates it: 75% of the usual price for gear with a random suffix, 90% for the rest (`My.Avg`; `ASK` in `addon.py`
+and `app.js` has the same numbers). `patient on` and the buy list go by the regular price then, or by the long-term
+average when there's neither. Each random suffix has its own. The addon never posts below what a vendor pays, or, for
+3 days, below what it paid for the item (both after the auction house's cut), and your own auctions don't count as others.
+
+**What hasn't sold** (since 3.2): `ItemdexSettings.held["Name - Realm"].items[key] = {id, link, lots = {{t, n}}, n, bag, mail,
+up, over, ends, each, back, paid, sale}` keeps what's in the bags, up for sale or in the mailbox, and since when (`My.Track`).
+What came in last is the newest lot; when some are gone, the oldest are. What's gone without a sale in the mail drops off
+after 3 days. The **Unsold** tab lists what's for sale, the oldest first, each line on the Sell tab says how long, and Your
+bags on the website shows it too.
 
 Commands: `/itemdex` opens the window; `scan` searches again; `keep 3` and `limit 40` as above;
 `patient on|off`, `high 150`, `band 10`, `undercut 1` and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
@@ -399,8 +420,10 @@ current list; `help` lists them all, with the Sell tab's marks. The
 game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button
 (**Refresh** when Itemdex Sync has newer prices) does a `/reload`.
 
-`Data.lua` (version 2) carries each item's average price (`prices`), its usual price where that's another
-(`worth`), and how many sell a day, from 1 (`pace`): the last two since addon 3.1. It also carries the house's `cut` and an optional sell plan, `targets`: per
+`Data.lua` (version 2) carries each item's price (`prices`: what the middle one sold for this week when at least 5
+did, else the usual price), its usual price where the first is a sales average (`worth`; since 3.2 `sales = true` says it's
+there for exactly those), and how many sell a day, from 1 (`pace`): the last two since addon 3.1. It also carries the
+house's `cut` and an optional sell plan, `targets`: per
 item, the most to post at (`price`), optionally the least (`floor`) and a `note`. The site makes one
 from the Lab's experiment plans, through `POST /api/addon/data` with
 `targets: [{variant_id, price, floor, note}]` next to the shopping list's
@@ -421,7 +444,7 @@ by the game on `/reload` or logout. The page gets that file
 writes it, or you pick it. It reads it in the browser with a small Lua table reader,
 keeps what it read in the browser's local storage until **Forget my bags**, and sends only item IDs
 and the bonus IDs of their links to `POST /api/bags` (`{"items": [{"id", "bonus"}]}`), which answers
-with each item's usual price, cheapest listing, units listed and sales per day on every house. The
+with each item's usual price, average sale, cheapest listing, units listed and sales per day on every house. The
 page lists the items by bag on the character's own faction's house (Alliance and Horde are separate
 markets that never trade, so the other faction's house isn't offered; with a 2.4 file, any house),
 with their worth, how much more each would net at Blackwater after its 15% cut (an arbitrage
@@ -429,8 +452,8 @@ check), and what the addon's rules would do with them at their default numbers.
 
 **Your auctions** (since 2.7), on the same page under the bags: the addon records each post in the
 same file (`ItemdexSettings.auctions["Name - Realm"].list = {{t, id, link, name, qty, each, hours,
-deposit, house, anyway}}`, and since 3.1 what the price was based on: `{rules, how, mine, usual, up, low, pace,
-back, stack, paid}`) and, when the mailbox shows the inbox (`MAIL_INBOX_UPDATE`), reads the
+deposit, house, anyway}}`, and since 3.1 what the price was based on: `{rules, how, mine, usual, avg, up, low, pace,
+back, stack, paid, had}`) and, when the mailbox shows the inbox (`MAIL_INBOX_UPDATE`), reads the
 auction house's mail: a "seller" invoice from `GetInboxInvoiceInfo` ("Auction successful") gives
 the sale price, the cut and the count (`sold`, `soldAt`, `got`), and the subjects "Auction expired:
 %s" and "Auction canceled: %s" (the game's own strings) mark `expired` and `canceled`. A mail goes
@@ -442,8 +465,8 @@ than 30 days are dropped. The page sends those items' IDs with the bags' in the 
 call, for their usual price, and shows each auction's outcome, what came to you after the cut, and
 totals: how many sold and came back, the gold, and deposits lost.
 
-**Our experiment** (since 3.1, the playbook's E5), on top of the same page: of the auctions posted by 3.1's
-rules (`rules` 4 and up, on all your characters), how many sold and at what share of the usual price, for each
+**Our experiment** (since 3.1, the playbook's E5), on top of the same page: of the auctions posted by 3.2's
+rule (`rules` 5 and up, on all your characters), how many sold and at what share of the usual price, for each
 kind of price (`how`), against what the replay led us to expect (`TRIAL` in `app.js`, fixed on 22 December 2026,
 before the first one). An auction counts once its time is up and its mail is read, because what sells is known
 sooner than what doesn't. Prices you set yourself (`mine`, `anyway`) and auctions

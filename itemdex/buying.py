@@ -79,7 +79,9 @@ QUICK_DAYS = 0.5      # ...of a stackable good no more than sells in half a day.
 QUICK_STACKS = 4      # ...or fills this many bag slots (a list once offered 3,053 cookies: 153 slots)
 QUICK_LOTS = 40       # the most lots on it
 QUICK_HOURS = 24      # the auctions it counts on, as the addon posts them since 3.1: with a visit or two a day
-                      # two in three of these sell, of 8-hour ones two in five
+                      # six in ten of these sell, of 8-hour ones four in ten
+# ...and nothing the addon would hold back as soon as it's bought (addon.would_wait): with the next cheapest one listed
+# under its average, it would only fill the bags (3 of 29 lots on 22 December 2026).
 QUICK = {"key": "auto", "name": "Fast money",
          "text": "What sells often, a little of each, so your gold keeps coming back. Made anew every hour."}
 BASKET_BUDGET, BASKET_SLOTS = 100_000, 20  # what a basket is fitted to until you give your own: 10g, 20 slots
@@ -420,12 +422,16 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
                 break
             price, capped = lower, "rival"
         profit = round(net * units - cost)
+        waits = capped == "rival" and addon.would_wait(price, usual if basis == "sales" else there["normal"] or usual,
+                                                       basis == "sales", demand["kind"] == "suffix", stackable)
         if demand["p"] < MIN_SELL:
             verdict = "doesn't sell"
         elif unproven:
             verdict = "unproven price"
         elif units == 0:
             verdict = "margin too thin"
+        elif small and waits:
+            verdict = "would wait"
         elif profit < min_gain:
             verdict = "too small"
         else:
