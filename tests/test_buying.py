@@ -190,7 +190,7 @@ class BuyingTests(unittest.TestCase):
             self.assertEqual(r["verdict"], "buy")
             self.assertGreaterEqual(r["chance"], buying.QUICK_SELL)
         # goods: at most half a day's sales, and four stacks, so bags don't fill up with one thing
-        market = buying._market(self.conn, self.source, None, 8, buying.MIN_RETURN)
+        market = buying._market(self.conn, self.source, None, buying.QUICK_HOURS, buying.MIN_RETURN)
         goods = [r for r in buying._lots(market, buying.MIN_RETURN, 0, small=True) if not r["gear"]]
         self.assertIn("Silk Cloth", [r["name"] for r in goods])
         for r in goods:
@@ -199,9 +199,27 @@ class BuyingTests(unittest.TestCase):
             self.assertLess(r["cap"], rows[r["name"]]["cap"])
         self.assertEqual((quick["cost"], quick["profit"], quick["slots"]),
                          tuple(sum(r[k] for r in quick["rows"]) for k in ("cost", "profit", "slots")))
-        # 8-hour auctions: a third of the deposit of 24-hour ones
+        # it counts on 24-hour auctions, as the addon posts them since 3.1: 60% of the vendor price
         tunic = next(r for r in quick["rows"] if r["name"] == "Gypsy Tunic of the Eagle")
-        self.assertEqual((tunic["deposit"], rows["Gypsy Tunic of the Eagle"]["deposit"]), (100, 300))
+        self.assertEqual((tunic["deposit"], rows["Gypsy Tunic of the Eagle"]["deposit"]), (300, 300))
+
+    def test_what_the_addon_sells_to_a_vendor_is_worth_what_one_pays(self):
+        # from 30% of the usual price on for gear that hardly sells, from 80% for what stacks
+        try:
+            for tunic, silk, vendor in ((5_900, 159, False), (6_000, 160, True)):
+                self.conn.execute("UPDATE items SET sell_price = ? WHERE id = ?", (tunic, TUNIC))
+                self.conn.execute("UPDATE items SET sell_price = ? WHERE id = ?", (silk, SILK))
+                rows = self.rows()
+                for name, pays in (("Gypsy Tunic of the Eagle", tunic), ("Silk Cloth", silk)):
+                    r = rows[name]
+                    self.assertEqual(r["capped"] == "vendor", vendor, r)
+                    if vendor:
+                        self.assertEqual((r["resale"], r["net"]), (pays, pays))
+                        self.assertLess(r["max"], pays)  # bought only when that still pays
+                    else:
+                        self.assertNotEqual(r["net"], pays)  # what the auction house should bring, tries that fail and all
+        finally:
+            self.conn.rollback()
 
     def test_comparing_cut_offs_matches_asking_for_each(self):
         plan = buying.plan(self.conn, self.source, budget=20_000, slots=5, compare=True)

@@ -253,6 +253,7 @@ CREATE TABLE IF NOT EXISTS sold_week (
   sold7 INTEGER NOT NULL,     -- units sold over the last 7 days (estimated)
   sold_day REAL NOT NULL,     -- the same per day, over the hours actually watched
   sale_price INTEGER,         -- typical (median) price those sold at, per unit
+  normal INTEGER,             -- its regular price, listed now or not (current's, for what's listed)
   PRIMARY KEY (source_id, variant_id)
 ) WITHOUT ROWID;
 """
@@ -274,14 +275,14 @@ def connect(path: Path | str, *, init: bool = True) -> sqlite3.Connection:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that newer versions expect to databases made by older ones."""
     columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-               for table in ("sources", "variants", "items", "current", "snapshots", "auctions", "sales")}
+               for table in ("sources", "variants", "items", "current", "snapshots", "auctions", "sales", "sold_week")}
     added = [("sources", "ruleset TEXT"), ("sources", "faction TEXT"), ("sources", "active INTEGER NOT NULL DEFAULT 1"),
              ("variants", "suffix TEXT"),
              ("items", "tooltip TEXT"), ("current", "seen INTEGER NOT NULL DEFAULT 0"), ("current", "sold7 INTEGER"),
              ("current", "sold_day REAL"), ("current", "sale_price INTEGER"),
              ("current", "proven INTEGER NOT NULL DEFAULT 0"), ("current", "cut REAL"), ("current", "signal TEXT"),
              ("snapshots", "sales_gap INTEGER"), ("auctions", "first_seen INTEGER"), ("sales", "price INTEGER"),
-             ("auctions", "bought INTEGER NOT NULL DEFAULT 0")]
+             ("auctions", "bought INTEGER NOT NULL DEFAULT 0"), ("sold_week", "normal INTEGER")]
     with conn:
         for table, column in added:
             if column.split()[0] in columns[table]:

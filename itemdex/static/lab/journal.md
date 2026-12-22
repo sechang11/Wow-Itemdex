@@ -6,7 +6,17 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **Bags full, mailbox half full.** You kept buying, and it didn't sell fast enough. The cause was ours. The buy list expected each thing to sell at its usual price. The addon asked 150% of that when nobody else had one, and listed nothing at all while others sold near it. On Alliance, armor sells 41% of the time just under its usual price and 8% at 1.5 to 2 times it. So things came in and hardly went out. Bought gear didn't even start ticked.
 
-**One button now (addon 3.0).** Each press does the next thing: it lists what's in your bags at a price that sells, then buys with your gold. You asked for a way to keep some gold, and for a stop: it keeps 3g for deposits and stops buying at 40 things to sell. A stack takes one press too. Auctions run 8 hours, for a third of the deposit. The reasoning and the numbers are in the [playbook](#/lab?tab=playbook), under *The daily routine: fast money*.
+**One button now (addon 3.0).** Each press does the next thing: it lists what's in your bags at a price that sells, then buys with your gold. You asked for a way to keep some gold, and for a stop: it keeps 3g for deposits and stops buying at 40 things to sell. A stack takes one press too. The reasoning and the numbers are in the [playbook](#/lab?tab=playbook), under *The daily routine: fast money*.
+
+**Better prices (addon 3.1).** You left things with a check mark in your bags, because you'd seen them sell for more. You were right. Version 3.0 asked what the middle one had sold for, and bargains sell first, so that number runs low: over a quarter under the usual price for 37% of greens. We replayed the rules on five days of real prices of 629 greens. Starting a bit under the usual price, and letting bargain sellers go first instead of following them down, gets more gold for each item. 150% for everything gets a quarter less than that. **Is a scarce thing worth more?** Only when people want it: with 2 buyers a day or more for each one listed, asking half more paid 8% extra. **Rings and necks?** They're worth more, and their usual price says so already; no markup on top paid. And when you know better, **+10%** beside the big button raises the next one's price, and Itemdex remembers it.
+
+**Came back unsold: bad luck, or did someone undercut us?** You asked, and it's both. Of what didn't sell within 8 hours, 86% had someone go under it. The rest was luck: put up again at the same price, it sold about as well as a fresh one. So taking 15% off after each return, our plan until you asked, brought nothing. Now the addon asks the same again, and only from the third return on a quarter less, to free the bag slot.
+
+**Two more changes came out of the same test.** Auctions last **24 hours** now: 2 in 3 sell instead of 2 in 5, and coming by twice a day is enough. And some things are better sold **to a vendor**: the addon marks them, and names them in chat when you open one. All in all, that's about a quarter more gold for each item than version 3.0, on paper. The numbers are in the [playbook](#/lab?tab=playbook), strategy 7.
+
+**Our experiment starts: E5.** On paper isn't in the game. So from the first auction with addon 3.1, the addon notes what every price was based on and what became of it, and [Your bags](#/bags) sets that against what we expect. We wrote that down first, in the [playbook](#/lab?tab=playbook&at=E5): 2 in 3 of the gear auctions sell, at about the usual price. It runs to 29 December.
+
+**A trap in our own test.** The first run said a third more, not a fifth: it let the rule use prices from later in the week. In the game nobody has those. Now each rule knows only what came before.
 
 **Nothing left to choose in Itemdex Sync.** The automatic list, **Fast money**, is what the game gets: things that sell often, a little of each. (One list had offered 3,053 cookies: 153 bag slots.) The other lists are under *More options*.
 
@@ -18,7 +28,7 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **A bug fixed on the way:** the last column on Your bags showed code instead of a price.
 
-**Next:** empty the bags first: press until the Sell list is done, then empty the mailbox, and again. After two or three days, send the picture of your gold.
+**Next:** twice a day, at any time: empty the mailbox, press until it says *All done*, and sell what's marked *to a vendor* to one. List what you held back too. Around the 26th, click **Copy results** on [Your bags](#/bags) and paste them in our chat.
 
 ## Day 4: Monday 2026-12-21
 

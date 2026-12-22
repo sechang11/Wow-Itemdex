@@ -66,11 +66,17 @@ change; that's Itemdex. Drag the window anywhere: it remembers. Escape closes it
 button under the auction house window opens it again.
 
 Press the big button. The line over it always says what the next press does, for example
-      Next: post 20 x Thorium Ore at 1g 99s each (8 Hours)
+      Next: post 20 x Thorium Ore at 1g 99s each (24 Hours)
       just under the cheapest, 2g 0s 0c
 or    Next: buy 1 x Gypsy Tunic of the Eagle at 1g 5s each = 1g 5s
       Should sell for about 2g each
 Don't want that one? Skip leaves it out for this visit.
+
+ABOUT TWICE A DAY, AT ANY TIME
+- Empty the mailbox: your gold is in it, what you bought, and what came back.
+- Press the big button until it says "All done".
+- Going past a vendor? Open them: Itemdex says in chat what to sell there. Those are things the auction
+  house would leave you less for, after its fees and the wait. The Sell list marks them "to a vendor".
 
 A KEY IS QUICKER
 - Escape > Options > Keybindings > AddOns > Itemdex. Give "Sell or buy the next thing" a key you don't
@@ -97,27 +103,41 @@ SELLING (Sell tab)
   like. Your own gear and other things start unticked: tick what you want to sell (it remembers). The
   box over the list ticks every line.
 - What it asks:
-    nobody else sells one              what it usually sells for (its average)
-    someone asks less than that        1 copper under the cheapest
-    everyone else asks more            1 copper under the cheapest, 10% over its average at most
+    nobody asks less                   5% under the usual price: what the cheapest are normally listed at
+    it sells fast and few are up       half more than the usual price: at least 2 buyers a day for each
+                                       one listed, yours included
+    someone asks less                  1 copper under the cheapest
+    someone asks far less              that one sells first: under 80% of the usual price is a bargain, and
+                                       gets bought anyway. (More of them up than sell in a day? That's
+                                       the new price, and yours goes under them)
+    yours came back unsold             the same again: mostly someone went under it, and the rest is luck.
+                                       From the third time on, a quarter less each time
+    it stacks (cloth, ore, potions)    1 copper under the cheapest, 10% over the usual price at most
     someone asks less than you paid    that one sells first; yours goes just under the next one up.
-                                       Came back unsold three times: it follows the cheapest
-    a vendor pays about as much        it stays in your bags: sell it to a vendor
-  Why not ask for more? On the live auction house, about 4 in 10 pieces of armor sell at their average
-  or just under it, and fewer than 1 in 10 at one and a half times that. Gold that comes back quickly
-  can be used again.
+                                       Came back unsold three times: it forgets what you paid
+    a vendor pays well for it          "to a vendor": it stays in your bags for one. That's from 60% of the
+                                       usual price (30% when under one sells a day, 80% when it stacks):
+                                       fees, waiting and tries that fail eat the rest
+  Why these prices? Worked out on paper, on five days of real prices of 629 greens on the Alliance auction
+  house. After fees and waiting: about a quarter more gold for each item than version 3.0's prices, and 30%
+  more than asking 150% for everything. How it goes in the game is our experiment: the website's Your bags
+  page shows it.
+- You think it's worth more? Don't keep it in your bags. "+10%", at the right of the line that says what's
+  next, raises that one's price ("-10%" lowers it; right-click: 50%). Itemdex remembers it for that item.
+  If it keeps coming back unsold, the price still goes down from the third time on.
 - Each line has a mark and three prices:
       check mark   it goes up at List today when you press
       X            it stays (hover the line to see why)
       hourglass    still checking its price
       List today   what it goes up at now
       Lowest now   the cheapest anyone else asks for this very item
-      Average      what it sold for lately; "~" in front: similar gear's, when it has none of its own; a
-                   grey "?" in front: a rough guess, when there's neither
+      Usual        what the cheapest ones are normally listed at; "~" in front: similar gear's, when it has
+                   none of its own; a grey "?" in front: a rough guess, when there's neither
 - Click any line, ticked or not, to make it the next one. An X line goes up at its grey price.
 - One bag only: click its button under the list ("All" shows every bag again).
-- Auctions last 8 hours: what sells mostly goes within 3, and 24 hours cost three times the deposit.
-  The button next to the tabs changes it (2, 8 or 24 hours).
+- Auctions last 24 hours: 2 in 3 sell, against 2 in 5 in 8 hours. The deposit is three times as big; when
+  you can't pay it, Itemdex lists for 8 or 2 hours instead. The button next to the tabs changes it (2, 8
+  or 24 hours). At Blackwater pick 8: its deposits are five times as big.
 - After each post it waits 2 seconds: the auction house turns posts down when they come faster. If it
   turns one down anyway, nothing was posted, and the wait doubles for that visit.
 - Sometimes the game asks you to confirm a post (before the weekly maintenance). The button then says
@@ -155,7 +175,7 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex                 open or close the window
   /itemdex keep 3          gold it never spends on buying [3]
   /itemdex limit 40        stop buying with this many things to sell [40]
-  /itemdex duration 8      auction length in hours: 2, 8 or 24 [8]
+  /itemdex duration 24     auction length in hours: 2, 8 or 24 [24]
   /itemdex undercut 1      how many copper under the cheapest [1]
   /itemdex gear on         tick your own weapons and armor to sell, too [off]
   /itemdex autoscan off    don't search by itself when the auction house opens [on]
@@ -196,9 +216,11 @@ MESSAGES
   "No answer from the auction house..."
         Itemdex checked your gold (or bags) and says whether it counted the purchase (or post).
   "Posted 20 x Thorium Ore at 1g 99s each"    Done.
+  "Sell to this vendor: ..."                  You opened a vendor with things in your bags that they pay
+                                              well for, next to what the auction house would leave you.
   An X on a line, "Held back: ..."           The reason: a vendor pays more, it's under what you
                                               paid, others sell it under the plan's floor or
-                                              near the average, or there's no average price yet,
+                                              near the average, or there's no usual price yet,
                                               for it or anything similar. Hover the line for the
                                               details. Click it (or tick it) to post it anyway.
   "Posted ... posted anyway"                  Done: you posted a line Itemdex had held back.
@@ -229,7 +251,9 @@ YOUR BAGS AND AUCTIONS ON THE WEBSITE
 Itemdex also writes down what's in each character's bags (not the bank) in that same file, under
 "bags": the item links and counts and the character's faction, kept up to date as your bags
 change. Since 2.7 it keeps your auctions there too, under "auctions": each one it posts (item,
-count, price, length, deposit), and what the auction house's mail says became of it. It reads
+count, price, length, deposit, and since 3.1 what the price was based on: the usual price, how many
+others were up and the cheapest of them, how many sell a day, how often yours came back, and what it
+cost you), and what the auction house's mail says became of it. It reads
 that mail when you open your mailbox: "Auction successful" (what it sold for, and what came to you
 after the cut), "Auction expired" and "Auction canceled". Each mail counts once, however often you
 open the mailbox, and taking the gold or the items out doesn't undo it. Mail about an auction you
@@ -251,5 +275,6 @@ your bags with its usual price on your faction's auction house, the cheapest lis
 day, and how much more it would net at Blackwater after its 15% cut (Alliance and Horde never
 trade, so the other faction's house isn't offered). Under that, Your auctions: when each went up,
 its price against the usual price, what happened (sold, sold 15 of 40, expired, canceled, on sale,
-or ended with its mail not read yet) and what came to you; and in all, how many of those that
-ended sold, the gold that came to you after the cut, and the deposits lost.
+or ended with its mail not read yet) and what came to you; and in all, how many sold and came back,
+the gold that came to you after the cut, and the deposits lost. On top, our experiment: how much of
+what the addon listed sold, and at what price, against what we expected. "Copy results" copies it.

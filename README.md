@@ -320,7 +320,8 @@ After each post the button waits 2 seconds ("Wait 2 s"): the auction house turns
 they come too fast. When it does anyway ("You're doing that too fast" in the error text or system
 chat, or its *IsBusy* error), nothing was posted and the wait doubles, up to 30 seconds, for the
 rest of the visit. It never posts by itself when the wait is over.
-Auctions last 8 hours by default (2, 8 or 24). Hovering a line shows what it was compared with.
+Auctions last 24 hours by default since 3.1 (2, 8 or 24; shorter by itself while the deposit is more than
+your gold). Hovering a line shows what it was compared with.
 Lines the rules hold back go up only when you click them (with `patient on`, ticked ones also come up
 after the rest), as **Post anyway**, priced 1 copper under
 the cheapest other seller of the item, or at its average when nobody sells one; **Skip** keeps the
@@ -332,13 +333,24 @@ so its average is a floor to ask above; the addon never posts by it on its own. 
 price it by, it can only be skipped. The list is sorted once every price is in, check marks first, or by bag
 (`/itemdex sort bag`, or the button under the list).
 
-| On the auction house now | The addon (since 3.0) |
+| On the auction house now | The addon (since 3.1) |
 |---|---|
-| Nobody else lists this item | posts at its average |
+| Nobody asks less | posts at 5% under the item's usual price |
+| It sells at least 2 a day for each one listed, yours included | posts at 1.5 times the usual price |
 | Someone asks less | posts 1 copper under the cheapest |
-| They all ask more | posts 1 copper under the cheapest, at most 10% over its average |
-| Someone asks less than you paid (after the cut) | posts just under the next one up; after three auctions that came back unsold, 1 copper under the cheapest |
-| A vendor pays about as much, or no average price yet | doesn't post (gear with a random suffix uses similar gear's average) |
+| Someone asks under 80% of the usual price | lets that one sell first, unless more of them are up than sell in a day |
+| Yours came back unsold | asks the same again; from the third return on, a quarter less each time |
+| It stacks | posts 1 copper under the cheapest, at most 10% over the usual price |
+| Someone asks less than you paid (after the cut) | posts just under the next one up; after three auctions that came back unsold, what you paid no longer counts |
+| A vendor pays 60% of the usual price or more (30% when under one sells a day, 80% when it stacks) | doesn't post: marks it *to a vendor*, and names it in chat when you open one |
+| No price yet | doesn't post (gear with a random suffix uses similar gear's price) |
+
+The **+10%** and **-10%** buttons beside the big one put your own touch on the next item's price
+(right-click: 50%), remembered per item in `ItemdexSettings.mine`; the steps down from the third return
+on still apply. The numbers come from a replay of rules on five days of real hourly prices of 629 greens (the
+playbook's strategy 7), each rule knowing only the prices from before a listing: with two visits a day this
+one got about a quarter more per item than 3.0's rules, and 30% more than 150% for everything. Whether it
+does in the game is experiment E5: see *Our experiment* below.
 
 `/itemdex patient on` goes by the rules before 3.0, which held out for more than the average. The sell
 plan's row counts either way:
@@ -370,22 +382,25 @@ sees those, fresh). The cheapest
 counts as a competitor for 12 hours after the snapshot it came from, since gear auctions last at
 most a day.
 
-The **average price** is what the item usually sold for (the median sale) on that auction house over
-the last 7 days, when at least 5 sold ([estimated](#estimated-sales)): what buyers pay counts for
-more than what sellers ask. Otherwise it's the regular price, the median of its hourly market price (the average
-of the cheapest 15% listed) over the last 14 days, or the long-term average when there's no regular
-price yet. Each random suffix has its own. The addon never posts below what a vendor pays, or below
+The **usual price** (since 3.1, the site's too) is the regular price: the median of the item's hourly market
+price (the average of the cheapest 15% listed) over the last 14 days. Without one, it's the average price.
+The **average price**, which `patient on` and the buy list go by, is what the item usually sold for (the
+median sale) on that auction house over the last 7 days, when at least 5 sold ([estimated](#estimated-sales)),
+else the regular price, or the long-term average when there's neither. Bargains sell first, so the
+average sits lower: 14% under the usual price for the middle green, and over a quarter under it for 37% of
+them. Buyers paid the usual price all the same. Each random suffix has its own. The addon never posts below what a vendor pays, or below
 what it paid for the item in the last 30 days (both after the auction house's cut), and your own
 auctions don't count as others.
 
 Commands: `/itemdex` opens the window; `scan` searches again; `keep 3` and `limit 40` as above;
-`patient on|off`, `high 150`, `band 10`, `undercut 1` and `duration 8` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
+`patient on|off`, `high 150`, `band 10`, `undercut 1` and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
 armor to sell; `sort ready|bag` orders the Sell list; `reset` forgets what you bought from the
 current list; `help` lists them all, with the Sell tab's marks. The
 game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button
 (**Refresh** when Itemdex Sync has newer prices) does a `/reload`.
 
-`Data.lua` (version 2) also carries the house's `cut` and an optional sell plan, `targets`: per
+`Data.lua` (version 2) carries each item's average price (`prices`), its usual price where that's another
+(`worth`), and how many sell a day, from 1 (`pace`): the last two since addon 3.1. It also carries the house's `cut` and an optional sell plan, `targets`: per
 item, the most to post at (`price`), optionally the least (`floor`) and a `note`. The site makes one
 from the Lab's experiment plans, through `POST /api/addon/data` with
 `targets: [{variant_id, price, floor, note}]` next to the shopping list's
@@ -414,7 +429,8 @@ check), and what the addon's rules would do with them at their default numbers.
 
 **Your auctions** (since 2.7), on the same page under the bags: the addon records each post in the
 same file (`ItemdexSettings.auctions["Name - Realm"].list = {{t, id, link, name, qty, each, hours,
-deposit, house, anyway}}`) and, when the mailbox shows the inbox (`MAIL_INBOX_UPDATE`), reads the
+deposit, house, anyway}}`, and since 3.1 what the price was based on: `{rules, how, mine, usual, up, low, pace,
+back, stack, paid}`) and, when the mailbox shows the inbox (`MAIL_INBOX_UPDATE`), reads the
 auction house's mail: a "seller" invoice from `GetInboxInvoiceInfo` ("Auction successful") gives
 the sale price, the cut and the count (`sold`, `soldAt`, `got`), and the subjects "Auction expired:
 %s" and "Auction canceled: %s" (the game's own strings) mark `expired` and `canceled`. A mail goes
@@ -424,7 +440,16 @@ known by its kind, item, amount and count and the 5-minute window it expires in 
 their order), kept in `.mail` until it expires. The buyer's name is never kept, and lines older
 than 30 days are dropped. The page sends those items' IDs with the bags' in the same `/api/bags`
 call, for their usual price, and shows each auction's outcome, what came to you after the cut, and
-totals: the share that sold of those that ended, the gold, and deposits lost.
+totals: how many sold and came back, the gold, and deposits lost.
+
+**Our experiment** (since 3.1, the playbook's E5), on top of the same page: of the auctions posted by 3.1's
+rules (`rules` 4 and up, on all your characters), how many sold and at what share of the usual price, for each
+kind of price (`how`), against what the replay led us to expect (`TRIAL` in `app.js`, fixed on 22 December 2026,
+before the first one). An auction counts once its time is up and its mail is read, because what sells is known
+sooner than what doesn't. Prices you set yourself (`mine`, `anyway`) and auctions
+under 24 hours are counted apart. The sentence on top calls
+a difference real only beyond two standard errors, from 30 auctions on. **Copy results** copies it all as text,
+with a line for each auction and no character names. It's worked out in the browser; nothing is sent.
 
 ### Buying to resell
 

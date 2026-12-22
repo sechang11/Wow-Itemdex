@@ -26,7 +26,7 @@ DEEP_MARKET = 3  # listings at a time (median over the window) that make a regul
 PROVEN_SALE = 0.75  # ...or else sales typically at this share of it or more, over the week
 # Bump when the deal rules change: the collector then redoes `current` from the stored snapshot
 # at startup (rebuild_current), instead of waiting up to an hour for Blizzard's next one.
-CURRENT_RULES = "4"  # 3: the typical sale price is the median, not the average; 4: sold_week, sold out or not
+CURRENT_RULES = "5"  # 3: the typical sale price is the median, not the average; 4: sold_week, sold out or not; 5: its normal
 
 
 def ah_cut(faction: str | None) -> float:
@@ -99,8 +99,8 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
     """summaries: {variant_id: (item_id, stats.Summary)} for the snapshot just stored."""
     start = taken_at - settings.baseline_days * 86400
     seen: dict = {}  # earlier hourly snapshots listing each variant; +1 for this one
-    baselines = compute_baselines(conn, source_id, start, taken_at, settings.min_samples, set(summaries), seen)
     sold, days = sales_by_variant(conn, source_id, taken_at)
+    baselines = compute_baselines(conn, source_id, start, taken_at, settings.min_samples, set(summaries) | set(sold), seen)
     rows, flagged = [], []
     for vid, (item_id, s) in summaries.items():
         units, _, typical = sold.get(vid, (0, 0, None))
@@ -135,9 +135,10 @@ def refresh_current(conn, source_id: int, taken_at: int, summaries: dict, settin
         conn.execute("DELETE FROM sold_week WHERE source_id = ?", (source_id,))
         if days >= 1 / 24:
             conn.executemany(
-                "INSERT INTO sold_week (source_id, variant_id, item_id, taken_at, sold7, sold_day, sale_price) "
-                "SELECT ?, id, item_id, ?, ?, ?, ? FROM variants WHERE id = ?",
-                [(source_id, taken_at, units, round(units / days, 2), round(typical) if typical else None, vid)
+                "INSERT INTO sold_week (source_id, variant_id, item_id, taken_at, sold7, sold_day, sale_price, normal) "
+                "SELECT ?, id, item_id, ?, ?, ?, ?, ? FROM variants WHERE id = ?",
+                [(source_id, taken_at, units, round(units / days, 2), round(typical) if typical else None,
+                  max(1, round(math.exp(baselines[vid][0]))) if vid in baselines else None, vid)
                  for vid, (units, _, typical) in sold.items()])
     return len(flagged)
 

@@ -252,6 +252,45 @@ class DataFileTests(unittest.TestCase):
         self.assertTrue(text.rstrip().endswith("}"))
         self.assertEqual(lua_balance(text), [])
 
+    def test_what_things_are_worth_and_how_fast_they_go(self):
+        # what it's normally listed at, not its middle sale: bargains go first
+        self.assertEqual((addon.worth(10_000, 5_000, 20), addon.worth(None, 5_000, 5), addon.worth(None, 5_000, 4),
+                          addon.worth(10_000, None, None)), (10_000, 5_000, None, 10_000))  # four sales say too little
+        conn = db.connect(Path(self.tmp.name) / "worth.db")
+        self.addCleanup(conn.close)
+        items.save_items(conn, [{"id": 70, "name": "Ring", "class_id": 4, "inventory_type": "FINGER", "sell_price": 10}])
+        house = db.upsert_source(conn, "forever:1", "A", "house", faction="alliance")["id"]
+        # listed at 1g every hour for eight hours and bought each time; then, twice, none is up
+        for hour in range(10):
+            up = [{"id": 99, "item": {"id": 71}, "buyout": 50, "quantity": 1, "time_left": "VERY_LONG"}]
+            if hour < 8:
+                up.append({"id": hour + 1, "item": {"id": 70, "bonus_lists": [12727]}, "buyout": 10_000, "quantity": 1, "time_left": "VERY_LONG"})
+            collect.ingest(conn, house, up, NOW + hour * 3600, Settings(db_path=Path("x"), min_samples=3))
+        self.assertIsNone(conn.execute("SELECT 1 FROM current WHERE item_id = 70").fetchone())  # sold out: its price is known all the same
+        worth, pace = addon.market_table(conn, house)["70:12727"]
+        self.assertEqual((worth, addon.price_table(conn, house)["70:12727"]), (10_000, 10_000))
+        self.assertAlmostEqual(pace, 8 / 9 * 24, delta=0.1)
+        with conn:
+            conn.execute("UPDATE sold_week SET sale_price = 5000")  # most of them went cheap
+        text = addon.data_file(conn, house, [], 0, now=NOW)
+        self.assertEqual(lua_balance(text), [])
+        self.assertIn('  ["70:12727"] = 5000,', text.split(" prices = {")[1].split(" worth = {")[0])
+        self.assertIn(' worth = {\n  ["70:12727"] = 10000,\n },\n pace = {\n  ["70:12727"] = 21.33,\n },', text)
+
+    def test_what_goes_to_a_vendor(self):
+        # gear, gear that sells under once a day, and what stacks: just under its share, and on it
+        for usual, day, stacks, share in ((1_000, 1, False, 600), (1_000, 0.9, False, 300), (1_000, None, False, 300), (1_000, 50, True, 800)):
+            self.assertEqual([addon.to_vendor(share + n, usual, day, stacks) for n in (-1, 0)], [False, True], (day, stacks))
+        self.assertEqual((addon.to_vendor(0, 0, 5, False), addon.to_vendor(None, 100, 5, False), addon.to_vendor(50, None, 5, False)), (False,) * 3)
+        # the addon and the site's hints go by the same numbers
+        lua = (addon.ADDON_DIR / "Itemdex.lua").read_text(encoding="utf-8")
+        fast = lua[lua.index("local FAST = {"):].split("\n}")[0]
+        found = {key: float(re.search(rf"\b{name} = ([\d.]+)", fast)[1]) for key, name in (("gear", "vendor"), ("slow", "slow"), ("stack", "stack"))}
+        self.assertEqual(found, addon.VENDOR_SHARE)
+        app = (Path(addon.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        s = addon.VENDOR_SHARE
+        self.assertIn(f"it.stacks ? {s['stack']} : soldDay >= 1 ? {s['gear']} : {s['slow']}", app)
+
     def test_a_file_for_itemdex_sync(self):
         cloak = {"variant_id": self.tiger, "max": 30_000, "units": 1}
         text = addon.data_file(self.conn, self.source, [{**cloak, "hold": 4}], 100_000, now=NOW,
@@ -320,9 +359,10 @@ class DataFileTests(unittest.TestCase):
         here = str(self.source)
         cloak = found["items"]["50:12727"]
         self.assertEqual((cloak["name"], cloak["quality"], cloak["vendor"]), ("Abjurer's Cloak of the Tiger", "UNCOMMON", 900))
-        self.assertEqual(cloak["houses"][here], {"avg": 40_000, "basis": "regular", "cheapest": 9_000, "listed": 2,
+        self.assertEqual(cloak["houses"][here], {"avg": 40_000, "basis": "regular", "worth": 40_000, "cheapest": 9_000, "listed": 2,
                                                  "sold_day": cloak["houses"][here]["sold_day"]})  # the 9,000 one listed now
         self.assertEqual(found["items"]["2589"]["houses"][here]["avg"], 30)
+        self.assertEqual([found["items"][k]["stacks"] for k in ("50:12727", "777")], [False, False])
         unknown = found["items"]["777"]  # never seen here: no name, no prices
         self.assertEqual((unknown["known"], unknown["variant_id"], unknown["houses"][here]["avg"]), (False, None, None))
         for bad in ([{"bonus": [1]}], [{"id": "x"}], [{"id": 50, "bonus": ["of the Tiger"]}], ["x"]):

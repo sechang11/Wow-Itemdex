@@ -22,7 +22,7 @@ The AI does the thinking: what to buy, at what price, and where to sell it. You 
    - **It keeps 3g back** for deposits, and stops buying once you have 40 things to sell. Both are buttons on the Buy tab.
    - No addon can do a whole list in one press: the game takes one buy or post per click or key press.
    - Click **Save** when you're done. It's a `/reload`, which is when the game saves what the addon noted.
-3. **After the session, log it** (next section).
+3. **After the session, log it** (next section). For the experiment that runs now, E5 in the [playbook](#/lab?tab=playbook&at=E5), there's nothing to log: the addon notes every auction, and [Your bags](#/bags) shows how it goes.
 
 Snapshots are up to an hour old, so the site's prices are a guide. The addon checks the live auction house before each purchase and never pays more than the plan's price. When posting, it follows the live price under the plan's, but never under what you paid.
 
@@ -30,24 +30,29 @@ Snapshots are up to an hour old, so the site's prices are a guide. The addon che
 
 Your bags are the cheapest test of all: nothing is bought, so the only gold at risk is deposits. To see them priced first, on your faction's house with Blackwater beside it, open [Your bags](#/bags) after a `/reload`.
 
-**The strategy: sell at the price that sells, today.** Until 22 December the addon held out: 150% of the average when nobody else listed a thing, and nothing at all while others sold within 10% of it. Bags filled up. Of armor auctions on Alliance, 41% sell when priced just under their usual price, and 8% at 1.5 to 2 times it. So now:
-- **Nobody else lists it:** its average.
+**The strategy: list everything, each at the price that brings in the most.** Until 22 December the addon held out for 150% of the average, and bags filled up. Version 3.0 then asked what the middle one had sold for, which was too little: you noticed. Bargains sell first, so that price sits low. Since 3.1:
+- **Nobody asks less:** 5% under the usual price, which is what the cheapest ones are normally listed at.
+- **It sells fast and few are up** (at least 2 buyers a day for each one listed, yours included): half more than the usual price.
 - **Someone asks less:** 1c under the cheapest.
-- **Everyone else asks more:** 1c under the cheapest, 10% over its average at most.
-- **Someone asks less than you paid:** that one goes first; yours goes just under the next one up. After coming back unsold three times, it follows the cheapest: gold now beats a full bag.
+- **Someone asks far less,** under 80% of the usual price: that one goes first. It's a bargain, and gets bought anyway.
+- **Yours came back unsold:** the same price again. Mostly someone went under it, and the rest is luck (you guessed both). From the third time on, a quarter less each time, so it stops filling your bags.
+- **It stacks** (cloth, ore, potions): 1c under the cheapest, 10% over the usual price at most.
+- **Someone asks less than you paid:** that one goes first; yours goes just under the next one up. After coming back unsold three times, what you paid no longer counts: gold now beats a full bag.
+- **You know better?** **+10%** and **-10%** beside the big button change the next one's price (right-click: 50%), and Itemdex remembers it for that item. Don't leave a thing in your bags because its price looks low: raise it, and list it.
 - `/itemdex patient on` brings the old way back, if you'd rather wait for more.
-- **Similar gear** adds exactly the same stats and is wearable by everyone who can wear the item: the same suffix stats (not just the same name: "of the Eagle" comes in six sizes), the same item level (a level up can add a point more, and that point can be the upgrade a buyer wants), slot, armor or weapon type (cloth never counting for leather) and quality, and a required level the same or up to 3 lower, never higher (your call, 2.6: shoppers search for what they can wear). Its average stands in when an item has none of its own. Its cheapest listing counts only when it's more than 10% above the average: then post 1c under it, still above average. Cheaper similar gear doesn't hold an item back or pull its price down (your call, 2.5.1): it's a different item, and it sells first anyway. An exact match is rare (usually there's one item per suffix, slot, type and item level), so gear with no average of its own and nothing exact is held back; **Post anyway** then offers a rough guess, marked ?: 150% of the average of gear with the same suffix asking for its level or up to 3 lower, which adds the same stats or a point less (your call, 2.6.1). Itemdex never posts by the guess on its own.
-- **Never under what a vendor pays.**
+- **Similar gear** adds exactly the same stats and is wearable by everyone who can wear the item: the same suffix stats (not just the same name: "of the Eagle" comes in six sizes), the same item level (a level up can add a point more, and that point can be the upgrade a buyer wants), slot, armor or weapon type (cloth never counting for leather) and quality, and a required level the same or up to 3 lower, never higher (your call, 2.6: shoppers search for what they can wear). Its price stands in when an item has none of its own. The rest of this point is how `patient on` uses similar gear. Its cheapest listing counts only when it's more than 10% above the average: then post 1c under it, still above average. Cheaper similar gear doesn't hold an item back or pull its price down (your call, 2.5.1): it's a different item, and it sells first anyway. An exact match is rare (usually there's one item per suffix, slot, type and item level), so gear with no average of its own and nothing exact is held back; **Post anyway** then offers a rough guess, marked ?: 150% of the average of gear with the same suffix asking for its level or up to 3 lower, which adds the same stats or a point less (your call, 2.6.1). Itemdex never posts by the guess on its own.
+- **To a vendor:** what they pay 60% of the usual price for (30% when under one sells a day, 80% when it stacks). After fees, waiting and tries that fail, the auction house leaves you less. The line says *to a vendor*, and when you open one, the addon names them in chat.
+- **Auctions last 24 hours,** so coming by about twice a day is enough.
 
 **Steps**
 1. Have Itemdex Sync running, with your auction house picked in its window. (By hand: on the [Addon page](#/addon), open *Rather do it by hand*, click **Download Data.lua for selling** just before you play, and save it as `Data.lua` in the Itemdex folder.)
 2. In game, click **Refresh** in the Itemdex window if it shows (or type `/reload`). Your own gear starts unticked: tick what you want to sell, or type `/itemdex gear on` once.
-3. Open the auction house. On the Sell tab each line has a check mark (it goes up) or an X (it stays), and three prices: **List today** (what it goes up at), **Lowest now** (the cheapest anyone else asks) and **Average**. **Hover a line** to see why.
+3. Open the auction house. On the Sell tab each line has a check mark (it goes up) or an X (it stays), and three prices: **List today** (what it goes up at), **Lowest now** (the cheapest anyone else asks) and **Usual**. **Hover a line** to see why.
 4. Press the button once per line. **Skip** what you'd rather keep. **Click any line**, X or not, to make it the next one. Between posts the button waits 2 seconds, because the auction house refuses posts that come too fast.
 5. Click **Save** when you're done.
-6. A day later, open your mailbox: the addon (2.7) notes what sold, for how much after the cut, and what came back without its deposit. Click **Refresh** (or type `/reload`), then open [Your bags](#/bags), which reads the addon's file by itself once it's connected to Itemdex Sync: **Your auctions**, under your bags, lists every post with its outcome. Then post what came back again: the same click loaded fresh prices, so the addon re-prices it against the new market.
+6. Next time, open your mailbox first: the addon notes what sold, for how much after the cut, and what came back without its deposit. Click **Refresh** (or type `/reload`), then open [Your bags](#/bags), which reads the addon's file by itself once it's connected to Itemdex Sync: **Our experiment** on top says how it goes, and **Your auctions** lists every post with its outcome. Then post what came back again: the same click loaded fresh prices.
 
-**Send back:** a screenshot of the Sell tab after its scan, one hover tooltip, and after a day, **Your auctions** on the Your bags page: what sold, what came back, and the totals.
+**Send back:** click **Copy results** on [Your bags](#/bags) and paste them in our chat, around 26 and 29 December.
 
 **Cautions**
 - **Price history is thin.** The PvP auction houses have been tracked since 17 December, so many gear lines will say "no average price yet, for it or anything similar". Those stay in your bags; waiting costs nothing.

@@ -19,9 +19,14 @@
 -- down the list, with all your gold but what you keep back for deposits (`keep`), until you have
 -- `limit` things to sell.
 --
--- What it asks (FastPrice): a price that sells. Its usual price; 1c under the cheapest other seller when
--- that's lower; a bit over it when everyone else asks more. Never under what a vendor pays, nor under
--- what Itemdex paid until it came back unsold three times. Until 3.0 it held out for more, and held back
+-- What it asks (FastPrice): as much as buyers are likely to pay. A bit under its usual price, or half more
+-- than that price when it sells fast and few are up. 1c under a cheaper seller, unless they ask so little that
+-- they'll be bought anyway. Came back unsold? That's mostly someone undercutting you, or luck: the same again, until
+-- the third time. Never under what a vendor pays, nor, until then, under what Itemdex paid. What a vendor pays
+-- nearly as much for goes to a vendor (it says so, there too). The +10% and -10% buttons put your own touch on it,
+-- item by item. Every auction is noted down with what its price was based on (RecordPost): the website's Your bags
+-- page works out from that whether this works.
+-- Until 3.0 it held out for 150% whatever the item, and held back
 -- whatever others sold near the average: bags filled up. /itemdex patient on brings that back:
 --
 -- Patient selling rules, in order (change the numbers with /itemdex):
@@ -55,11 +60,16 @@ local MIN_HEIGHT = 500            -- the smallest it gets (8 lines); drag its co
 local MAX_WIDTH, MAX_HEIGHT = 900, 1600
 local ROW_H, ROW_TOP = 30, -104
 local BOTTOM = 156                -- under the list: the page and bag buttons, what's next, Buy/Post, the message
-local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 2, autoscan = true, gear = false, sort = "ready",
-                   patient = false, keep = 30000, limit = 40 }  -- keep: copper; limit: things to sell at once
+local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false, sort = "ready",
+                   patient = false, keep = 30000, limit = 40 }  -- keep: copper; limit: things to sell at once; duration 3: 24 h
 local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 }, keep = { 0, 10 ^ 9 }, limit = { 1, 500 } }
-local FAST = { tries = 3,            -- came back unsold this often: no more holding out for what it cost
-               over = 1.10,          -- everyone else asks more: this much over the usual price at most
+local FAST = { start = 0.95,         -- the price to ask: this much of the usual one...
+               buyers = 2, scarce = 1.5,  -- ...or this much, with so many buyers a day for each one up, yours too
+               over = 1.10,          -- ...or, for things that stack, this much: buyers always take the cheapest
+               bargain = 0.8,        -- who asks under this much of it gets bought anyway: no need to go under them
+               tries = 3, drop = 0.75,  -- came back unsold this often: time to let it go, for this much of that each time
+               vendor = 0.6, slow = 0.3, stack = 0.8,  -- a vendor who pays this much of the usual price is the better
+                                     -- deal: for gear, for gear that sells less than once a day, for things that stack
                pause = 1.5,          -- seconds the button rests when it goes from selling to buying, or back
                keeps = { 0, 1, 3, 5, 10, 20, 50, 100 },           -- the Keep button's choices, in gold
                limits = { 10, 20, 30, 40, 60, 80, 100, 150 } }    -- the Limit button's
@@ -324,24 +334,33 @@ function PostPrice(p)
   return p
 end
 
+-- What a vendor pays for one (0: nothing, or the game doesn't know the item yet).
+function My.VendorPays(itemID)
+  return tonumber((select(11, C_Item.GetItemInfo(itemID)))) or 0
+end
+
 -- The lowest price each that still earns what a vendor pays, after the auction house's cut.
 function VendorFloor(itemID)
-  local vendor = tonumber((select(11, C_Item.GetItemInfo(itemID)))) or 0
+  local vendor = My.VendorPays(itemID)
   if vendor <= 0 then return 1 end
   return math.max(1, math.ceil(vendor / (1 - Cut(Data())) - 1e-6))
 end
 
--- The lowest price each that gets back what Itemdex paid for the item in the last COST_DAYS days,
--- after the cut (nil if it bought none): posting under it loses gold.
-function CostFloor(key)
+-- What Itemdex paid for one, on average over the last COST_DAYS days (nil if it bought none).
+function My.Paid(key)
   local units, copper, since = 0, 0, time() - COST_DAYS * 86400
   for _, e in ipairs(settings.log or {}) do
     if e.kind == "buy" and e.key == key and (tonumber(e.t) or 0) >= since and (tonumber(e.qty) or 0) > 0 then
       units, copper = units + e.qty, copper + (tonumber(e.total) or 0)
     end
   end
-  if units == 0 then return nil end
-  return math.ceil(copper / units / (1 - Cut(Data())) - 1e-6)
+  return units > 0 and copper / units or nil
+end
+
+-- The lowest price each that gets that back after the cut: posting under it loses gold.
+function CostFloor(key)
+  local paid = My.Paid(key)
+  return paid and math.ceil(paid / (1 - Cut(Data())) - 1e-6) or nil
 end
 
 -- What was bought from a list has to outlive its file: Itemdex Sync brings a new one every hour. So
@@ -527,13 +546,33 @@ function My.Stock()
   return n
 end
 
--- How often this item came back unsold lately.
+-- How often this item came back unsold lately, since the last one that sold.
 function My.CameBack(key)
   local n, since = 0, time() - STOCK_DAYS * 86400
-  for _, a in ipairs(Ledger().list) do
-    if (tonumber(a.expired) or 0) >= since and a.id and Key(a.id, SuffixOf(a.link)) == key then n = n + 1 end
+  for _, a in ipairs(Ledger().list) do  -- in the order they went up
+    if a.id and (tonumber(a.t) or 0) >= since and Key(a.id, SuffixOf(a.link)) == key then
+      if (tonumber(a.sold) or 0) > 0 then n = 0 elseif a.expired then n = n + 1 end
+    end
   end
   return n
+end
+
+-- The lowest price the auction house takes at or over n: some only take whole silvers.
+function My.Postable(n)
+  local p = PostPrice(n)
+  return p < n and PostPrice(n + 99) or p
+end
+
+-- The website's word on an item (Data.lua): its usual price, and how many sell a day (0: less than one, or a
+-- file from before 3.1). The average is what the middle one sold for: bargains go first, so it sits lower.
+function My.Worth(itemID, suffix)
+  local d = Data()
+  return tonumber(type(d.worth) == "table" and d.worth[Key(itemID, suffix)]) or Average(itemID, suffix)
+end
+
+function My.Pace(itemID, suffix)
+  local d = Data()
+  return tonumber(type(d.pace) == "table" and d.pace[Key(itemID, suffix)]) or 0
 end
 
 -- Your gold over time, for the website's Your bags page: a point an hour at most, per character.
@@ -554,12 +593,19 @@ function My.SaveGold()
   while #l > 500 do table.remove(l, 1) end
 end
 
+-- What was posted, and what its price was based on, so the results can say which prices sell: `how` it was
+-- set (FastPrice's word for it, "plan", "patient", or "anyway": yours), your own touch (`mine`), its usual
+-- price, how many others were up and the cheapest of them, how many sell a day, how often it had come back
+-- (row.note), and what Itemdex paid for it.
 function RecordPost(p)
   local d, row = Data(), p.row
-  local list = Ledger().list
+  local n, list, paid = row.note or {}, Ledger().list, My.Paid(row.key)
   list[#list + 1] = { t = time(), id = row.itemID, link = row.link, name = LinkName(row.link) or ItemName(row.itemID),
                       qty = p.qty, each = p.price, hours = DurationHours(p.duration), deposit = p.deposit,
-                      house = d and d.house or nil, anyway = p.anyway or nil }
+                      house = d and d.house or nil, anyway = p.anyway or nil, rules = settings.rules,
+                      how = p.anyway and "anyway" or row.planned and "plan" or n.how or "patient", mine = n.mine,
+                      usual = n.usual or My.Worth(row.itemID, row.suffix), up = n.up, low = n.low, pace = n.pace,
+                      back = n.back, stack = row.commodity or nil, paid = paid and math.floor(paid + 0.5) or nil }
 end
 
 -- Forget auctions posted over LEDGER_DAYS ago, and mail that has gone.
@@ -1526,48 +1572,84 @@ function CheapestOther(row, offers)
   return cheapest
 end
 
--- A price that sells, so gold comes back and bags empty. Of armor auctions on the live Alliance house
--- (December 2026), 41% sold at up to their usual price, 31% a little over it, 8% at 1.5 times it or
--- more; what sold took about 3 hours. So: the usual price, or 1c under the cheapest other seller when
--- that's lower; a bit over the usual price (FAST.over) at most when everyone else asks more. Never
--- under what a vendor pays, nor under what Itemdex paid until it came back unsold FAST.tries times:
--- then its gold is worth more than the wait. Whoever sells under that goes first; the price goes just
--- under the next one up.
+-- As much as buyers are likely to pay. Replayed on five days of real hourly prices of 629 greens on the live
+-- Alliance house (December 2026), knowing only the prices from before each listing and counting fees, real
+-- deposits, the wait and two visits a day, all of this together (24-hour auctions and the vendor too) got about a
+-- quarter more for each green than 3.0 did. What it does, and why:
+--  * it starts from the usual price, what the cheapest are normally listed at, not from the middle sale: where
+--    that sits a third lower or more, as many buyers still paid the usual price. Bargains just go first. A bit
+--    under it (FAST.start) got 1% more than right at it;
+--  * it goes 1c under a cheaper seller, but not under one who asks less than FAST.bargain of its worth: they get
+--    bought anyway. More of them than sell in a day is no bargain but the new price;
+--  * half more when FAST.buyers buyers a day come for each one up: that got those 8% more. With fewer it got
+--    next to nothing, even with none up: the usual price has the scarcity in it already;
+--  * it doesn't come down for coming back. Of the ones that didn't sell, 86% had been undercut by then, and what sat
+--    there as the cheapest sold as well afterwards as fresh ones: bad luck. Each time it's priced anew by who's
+--    there, that's all. Only the FAST.tries-th time does it go cheaper, as it needs to leave your bags;
+--  * a vendor who pays FAST.vendor of it gets it: the auction house left less, after its fees, the deposits
+--    lost and the wait.
+-- Never under what a vendor pays, nor under what Itemdex paid until it came back FAST.tries times: then its
+-- gold is worth more than the wait.
 local function FastPrice(row, offers)
-  local avg, sim, basis = Average(row.itemID, row.suffix), Similar(row), ""
+  local avg, sim, basis = My.Worth(row.itemID, row.suffix), Similar(row), ""
   if not avg and sim and sim.avg then  -- no history of its own: similar gear's
     avg, basis = sim.avg, (sim.n == 1 and " (1 similar item's)" or (" (%d similar items')"):format(sim.n))
   end
-  if not avg then return nil, "no average price yet, for it or anything similar" end
+  if not avg then return nil, "no usual price yet, for it or anything similar" end
   local vendor, cost = VendorFloor(row.itemID), CostFloor(row.key)
-  if vendor > 1 and vendor >= avg then return nil, "a vendor pays about as much: sell it to one" end
-  local floor, paid = vendor, false
-  if cost and cost > vendor and My.CameBack(row.key) < FAST.tries then floor, paid = cost, true end
-  local rival, under = nil, nil
-  for _, o in ipairs(offers) do  -- the cheapest first
+  local pace, pays = My.Pace(row.itemID, row.suffix), My.VendorPays(row.itemID)
+  local slow = pace < 1 and type(Data().pace) == "table"  -- (files from before 3.1 don't say)
+  if pays >= avg * (row.commodity and FAST.stack or slow and FAST.slow or FAST.vendor) then
+    row.vendor = pays
+    return nil, ("sell it to a vendor, who pays %s: after fees and waiting, the auction house leaves you less"):format(Money(pays))
+  end
+  local back, floor, paid = My.CameBack(row.key), vendor, false
+  if cost and cost > vendor and back < FAST.tries then floor, paid = cost, true end
+  local theirs, up = {}, 0  -- what others have up, the cheapest first
+  for _, o in ipairs(offers) do
     if o.others > 0 and (o.commodity or o.suffix == row.suffix) then
-      if PostPrice(o.price - settings.undercut) >= floor then
-        rival = o.price
-        break
-      end
-      under = under or o.price
+      theirs[#theirs + 1] = o
+      up = up + o.others
     end
   end
-  local price, reason
-  if rival and rival - settings.undercut <= avg * FAST.over then
-    price, reason = rival - settings.undercut, ("just under the %s, %s"):format(under and "next one up" or "cheapest", Money(rival))
-  elseif rival then
-    price, reason = avg * FAST.over, "a bit over its usual price" .. basis .. ": the others ask more"
-  else
-    price, reason = avg, "its usual price" .. basis .. (under and "" or ": nobody else sells one")
+  -- what to ask with nobody cheaper
+  local how, times, why = "usual", FAST.start, up == 0 and ": nobody else sells one" or ""
+  if row.commodity then
+    times = FAST.over
+  elseif pace >= FAST.buyers * (up + 1) then
+    how, times, why = "scarce", FAST.scarce, ": it sells fast, and " .. (up == 0 and "nobody else has one" or "few are up")
   end
-  price = PostPrice(price)
+  if back >= FAST.tries and (up == 0 or not row.commodity) then  -- (of what stacks, the cheapest sells: being that is enough)
+    how, times, why = "last", times * FAST.drop ^ (back - FAST.tries + 1), (": it came back %d times"):format(back)
+  end
+  local over = math.floor((times - 1) * 100 + 0.5)
+  local price = avg * times
+  local reason = (over == 0 and "" or ("%d%% %s "):format(math.abs(over), over > 0 and "over" or "under"))
+    .. "its usual price" .. basis .. why
   if price < floor then
-    price = PostPrice(floor)
-    if price < floor then price = PostPrice(floor + 99) end  -- whole silvers only, here
-    reason = paid and "what you paid for it, after the cut" or "what a vendor pays"
+    how, price, reason = paid and "paid" or "vendor", floor, paid and "what you paid for it, after the cut" or "what a vendor pays"
   end
-  if under then reason = reason .. ("; one at %s sells first"):format(Money(under)) end
+  -- the ones who ask less
+  local ahead, under = 0, nil
+  for _, o in ipairs(theirs) do
+    local just = PostPrice(o.price - settings.undercut)
+    if just >= price then break end
+    if just < floor then
+      under = under or o.price
+    elseif o.price >= avg * FAST.bargain or ahead + o.others > math.max(1, pace) then
+      how, price, reason = "under", just, ("just under the %s, %s"):format((under or ahead > 0) and "next one up" or "cheapest", Money(o.price))
+      break
+    end
+    ahead = ahead + o.others
+  end
+  price = math.max(PostPrice(price), My.Postable(floor))
+  if under then
+    reason = reason .. ("; one at %s sells first"):format(Money(under))
+  elseif ahead > 0 then
+    reason = reason .. ("; %d at a bargain price sell%s first"):format(ahead, ahead == 1 and "s" or "")
+  end
+  row.note = { how = how, usual = math.floor(avg + 0.5), up = up, low = theirs[1] and theirs[1].price or nil,
+               back = back, pace = pace > 0 and pace or nil }
   return price, reason
 end
 
@@ -1671,15 +1753,50 @@ function SortSell()
   ui.follow = true
 end
 
+-- A line's price, with your own touch on it (the +10% and -10% buttons).
+local function Reprice(row, offers)
+  row.alt, row.altWhy, row.guessed, row.note, row.vendor = nil, nil, nil, nil, nil
+  row.price, row.reason, row.planned, row.similarLow = Decide(row, offers)
+  local mine = tonumber(settings.mine[row.key])
+  if row.price and mine then
+    row.price = math.max(PostPrice(row.price * mine), My.Postable(VendorFloor(row.itemID)))
+    row.reason = ("your call, %d%% %s: "):format(math.floor(math.abs(mine - 1) * 100 + 0.5), mine > 1 and "more" or "less") .. row.reason
+    if row.note then row.note.mine = mine end
+  end
+  if not row.price then row.alt, row.altWhy, row.guessed = Override(row, offers) end
+end
+
+-- What a vendor should get is remembered for when you stand at one (MERCHANT_SHOW): the list itself goes when
+-- the auction house closes. It names what you ticked and still have; selling it is up to you.
+function My.AtVendor()
+  local d, names, seen = Data(), {}, {}
+  if not d or type(settings.vendor) ~= "table" or not next(settings.vendor) then return end
+  for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+    for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+      local c = C_Container.GetContainerItemInfo(bag, slot)
+      local key = c and c.itemID and not c.isBound and Key(c.itemID, SuffixOf(c.hyperlink))
+      if key and settings.vendor[key] and not seen[key] then
+        seen[key], names[#names + 1] = true, c.hyperlink or ItemName(c.itemID)
+      end
+    end
+  end
+  for key in pairs(settings.vendor) do
+    if not seen[key] then settings.vendor[key] = nil end  -- sold, or gone some other way
+  end
+  if #names > 0 then
+    Print("Sell to this vendor: " .. table.concat(names, ", ") .. ". The auction house would leave you less, after its fees and the wait.")
+  end
+end
+
 local function Decided(row, offers)
   if row.state ~= "searching" then return end
   row.state, row.decidedAt, row.offers = "ready", GetTime(), offers
-  row.alt, row.altWhy, row.guessed, row.similarLow = nil, nil, nil, nil
+  row.alt, row.altWhy, row.guessed, row.similarLow, row.note, row.vendor = nil, nil, nil, nil, nil, nil
   if not offers then
     row.price, row.reason, row.planned = nil, "no answer from the auction house (click Scan bags to try again)", nil
   else
-    row.price, row.reason, row.planned, row.similarLow = Decide(row, offers)
-    if not row.price then row.alt, row.altWhy, row.guessed = Override(row, offers) end
+    Reprice(row, offers)
+    settings.vendor[row.key] = row.vendor and row.checked and true or nil
   end
   if not sell.sorted then  -- the scan's last answer: sort the list once, now every line has its mark
     for _, r in ipairs(sell.rows) do
@@ -1690,11 +1807,25 @@ local function Decided(row, offers)
   end
 end
 
-local function HasOthers(offers)
-  for _, o in ipairs(offers) do
-    if o.others > 0 then return true end
+-- When the pages of a search so far (the cheapest first) are enough to price these rows by. For each one
+-- they show another seller of this very suffix who isn't a bargain, or more bargains than sell in a day;
+-- and so many up that it isn't scarce for how fast it sells.
+local function EnoughFor(rows)
+  return function(offers)
+    for _, row in ipairs(rows) do
+      local pace, line = My.Pace(row.itemID, row.suffix), (My.Worth(row.itemID, row.suffix) or 0) * FAST.bargain
+      local up, low = 0, 0
+      for _, o in ipairs(offers) do
+        if o.commodity or o.suffix == row.suffix then
+          up = up + o.others
+          if o.price < line then low = low + o.others end
+        end
+      end
+      if up == low and low <= math.max(1, pace) then return false end
+      if not row.commodity and pace >= FAST.buyers * (up + 1) then return false end
+    end
+    return true
   end
-  return false
 end
 
 -- One search per auction house key; every row of that key gets the answer.
@@ -1709,7 +1840,7 @@ local function SearchRows(rows, token)
       else
         local group = { row }
         groups[id] = group
-        Search(itemKey, token, { commodity = row.commodity, enough = HasOthers }, function(offers)
+        Search(itemKey, token, { commodity = row.commodity, enough = EnoughFor(group) }, function(offers)
           for _, r in ipairs(group) do Decided(r, offers) end
         end)
       end
@@ -1819,6 +1950,21 @@ function Chosen()
   if row and Postable(row) then return row, not row.price end
   sell.chosen = nil
   return NextRow()
+end
+
+-- You may know a thing better than a week of data does: ask so many percent more (or less) for the one
+-- that's next. It counts for this item from now on, until you take it back.
+function My.Nudge(percent)
+  local row = Chosen()
+  if not row or not row.price or not row.offers or sell.state then return end
+  local mine = math.floor((tonumber(settings.mine[row.key]) or 1) * 100 + 0.5) + percent
+  mine = math.min(math.max(mine, 20), 1000)
+  settings.mine[row.key] = mine ~= 100 and mine / 100 or nil
+  Reprice(row, row.offers)
+  sell.chosen = row  -- it stays the next one
+  Say(mine == 100 and ("%s is back at Itemdex's own price, %s."):format(RowName(row), Money(row.price or 0))
+    or ("%s goes up at %s now. Itemdex remembers that for this item."):format(RowName(row), Money(row.price or 0)), true)
+  Refresh()
 end
 
 -- A click on a Sell line makes it the next one to post (again to let go). A skipped line comes back.
@@ -1949,14 +2095,29 @@ function WarningText()
   return (text:gsub("|n", " "))
 end
 
-function Deposit(row, qty)
+function Deposit(row, qty, length)
   local ok, v
   if row.commodity then
-    ok, v = pcall(AH.CalculateCommodityDeposit, row.itemID, settings.duration, qty)
+    ok, v = pcall(AH.CalculateCommodityDeposit, row.itemID, length, qty)
   else
-    ok, v = pcall(AH.CalculateItemDeposit, ItemLocation:CreateFromBagAndSlot(row.bag, row.slot), settings.duration, 1)
+    ok, v = pcall(AH.CalculateItemDeposit, ItemLocation:CreateFromBagAndSlot(row.bag, row.slot), length, 1)
   end
   return ok and tonumber(v) or nil
+end
+
+-- How long the next auction runs, and its deposit: as long as you set, or shorter while you can't pay that much.
+-- Rather up for 8 hours than not at all: a day's costs three times as much up front.
+function My.Length(row, qty)
+  for length = settings.duration, 2, -1 do
+    local deposit = Deposit(row, qty, length)
+    if not deposit or deposit <= GetMoney() then return length, deposit end
+  end
+  return 1, Deposit(row, qty, 1)
+end
+
+function My.DepositText(length, deposit)
+  if not deposit or deposit <= 0 then return "" end
+  return " · deposit " .. Money(deposit) .. (length < settings.duration and " · your gold doesn't cover a longer one" or "")
 end
 
 local function Recheck(row)
@@ -2033,7 +2194,7 @@ function PostClick()  -- runs from your click: at most one post call per click
     return Refresh()
   end
   local qty = row.commodity and n or 1
-  local deposit = Deposit(row, qty)
+  local length, deposit = My.Length(row, qty)
   if deposit and deposit > GetMoney() then
     return Say("You need " .. Money(deposit) .. " for the deposit on " .. RowName(row) .. ".")
   end
@@ -2041,8 +2202,8 @@ function PostClick()  -- runs from your click: at most one post call per click
     return Say("The auction house is busy for a moment. Click Sell again.")
   end
   p = { row = row, name = RowName(row), commodity = row.commodity, qty = qty, price = anyway and row.alt or row.price,
-        anyway = anyway, duration = settings.duration, at = GetTime(), before = CountInBags(row),
-        deposit = Deposit(row, qty), bag = row.commodity and bag or nil, inBag = total }  -- while the item is still in the bag
+        anyway = anyway, duration = length, at = GetTime(), before = CountInBags(row),
+        deposit = deposit, bag = row.commodity and bag or nil, inBag = total }  -- while the item is still in the bag
   sell.pending = p
   local needsConfirmation
   if row.commodity then
@@ -2081,7 +2242,7 @@ end
 function ToggleSell(row, checked)
   if not row then return end
   row.checked = checked and true or false
-  settings.sell[row.key] = row.checked
+  settings.sell[row.key], settings.vendor[row.key] = row.checked, row.vendor and row.checked and true or nil
   Refresh()
 end
 end  -- selling
@@ -2116,7 +2277,7 @@ end
 -- A Sell line's average: its own, else similar gear's (marked ~), else the rough guess (marked ?)
 -- that only a Post anyway price leans on, else nil.
 local function LineAverage(row)
-  local avg = Average(row.itemID, row.suffix)
+  local avg = settings.patient and Average(row.itemID, row.suffix) or My.Worth(row.itemID, row.suffix)
   if avg then return Money(avg) end
   local sim = Similar(row)
   if sim and sim.avg then return "~" .. Money(sim.avg) end
@@ -2148,7 +2309,7 @@ local function SellLines()
       detail = GREY .. "skipped: click to bring it back|r"
     else
       local low = row.offers and CheapestOther(row, row.offers)
-      local list = row.price and Money(row.price)
+      local list = row.price and Money(row.price) or (row.vendor and "|cffffd100to a vendor|r")
         or (row.alt and (GREY .. (row.guessed and "?" or "") .. Money(row.alt) .. "|r")) or none
       local lowest = (row.similarLow and (not low or row.similarLow < low)) and ("~" .. Money(row.similarLow))  -- similar gear set the price
         or (low and Money(low)) or (row.offers and (GREY .. "none|r")) or none
@@ -2171,7 +2332,7 @@ local function TickAll(on)
   for _, line in ipairs(SellLines()) do
     if line.check then
       line.row.checked = on and true or false
-      settings.sell[line.row.key] = line.row.checked
+      settings.sell[line.row.key], settings.vendor[line.row.key] = line.row.checked, line.row.vendor and line.row.checked and true or nil
       n = n + 1
     end
   end
@@ -2278,12 +2439,18 @@ local function LegendTooltip(owner)
       .. " lines, so you can post them anyway (grey List today) or Skip.",
     "Click any line, ticked or not, to make it the next one Post puts up. Click it again to let go.",
     ("Lowest now: the cheapest anyone else asks for this very item (~: a similar item, same stats, slot and type, "
-      .. "that set the price). Average: what it sold for lately (~: similar gear's, when it has none of its own; "
+      .. "that set the price). Usual: what it goes for lately (~: similar gear's, when it has none of its own; "
       .. "?: a rough guess from gear with the same suffix up to %d levels lower, which only a grey Post anyway "
       .. "price leans on)."):format(SIMILAR_LEVELS),
-    ("Rules: nobody else lists it: %d%% of the average, or 1c under a similar item listed above it · others list "
-      .. "it within %d%% of the average or under: wait · else 1c under the cheapest (by %s). /itemdex help lists the "
-      .. "commands."):format(settings.high, settings.band, Money(settings.undercut)),
+    settings.patient and ("Rules: nobody else lists it: %d%% of the average, or 1c under a similar item listed above it "
+      .. "· others list it within %d%% of the average or under: wait · else 1c under the cheapest (by %s). /itemdex help "
+      .. "lists the commands."):format(settings.high, settings.band, Money(settings.undercut))
+      or ("How it sets List today: %d%% under the usual price, or %d%% over it when it sells fast and few are up. 1c under a "
+      .. "cheaper seller, unless they ask so little that they'll be bought anyway. Came back unsold? Mostly somebody went under "
+      .. "you, or bad luck: the same again. After %d times, %d%% less each time."):format(
+      100 - FAST.start * 100 + 0.5, FAST.scarce * 100 - 100, FAST.tries, 100 - FAST.drop * 100),
+    "Know better? The +10% and -10% buttons change the price of the one that's next, and Itemdex remembers that for the item.",
+    not settings.patient and "To a vendor: one pays so much that the auction house would leave you less, after its fees and the wait." or nil,
   }) do
     GameTooltip:AddLine(text, 1, 0.82, 0, true)
   end
@@ -2292,15 +2459,19 @@ end
 
 -- With nothing left to sell or buy: what to do now.
 local function AllDone(d)
-  local waiting = My.Waiting()
+  local waiting, forVendor = My.Waiting(), 0
   if waiting > 0 then
     return ("%d thing%s wait%s in your mailbox: take them out, then come back to sell them."):format(waiting,
       waiting == 1 and "" or "s", waiting == 1 and "s" or "")
   end
+  for _, row in ipairs(sell.rows) do
+    if row.vendor and row.checked and row.state == "ready" then forVendor = forVendor + 1 end
+  end
+  local also = forVendor > 0 and (" %d thing%s to sell to a vendor."):format(forVendor, forVendor == 1 and "" or "s") or ""
   local due = d and d.sync and (tonumber(d.due) or 0) + SYNC_LAG or 0
   if Newer(d) then return "New prices are in: click Refresh, then open the auction house again." end
-  if due > time() then return "All done for now. New prices come at " .. date("%H:%M", due) .. "." end
-  return "All done for now."
+  if due > time() then return "All done for now. New prices come at " .. date("%H:%M", due) .. "." .. also end
+  return "All done for now." .. also
 end
 
 -- What the big button does next, in words: preview text, button label, button on.
@@ -2350,18 +2521,16 @@ local function SellPreview(d)
         .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?")
         .. ". Post it from the auction house's own Sell tab, or Skip.|r", "Post anyway", false
     end
-    local deposit = Deposit(row, qty)
+    local length, deposit = My.Length(row, qty)
     return ("Post anyway? %d x %s at %s each%s (%s)"):format(qty, RowName(row), Money(row.alt),
-      row.guessed and ", a rough guess" or "", DurationLabel(settings.duration))
-      .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?")
-      .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r", "Post anyway", true
+      row.guessed and ", a rough guess" or "", DurationLabel(length))
+      .. "\n" .. GREY .. "Held back: " .. tostring(row.reason or "?") .. My.DepositText(length, deposit) .. "|r", "Post anyway", true
   end
   if row then
     local qty = PostQty(row)
-    local deposit = Deposit(row, qty)
-    return ("Next: post %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.price), DurationLabel(settings.duration))
-      .. "\n" .. GREY .. row.reason .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r",
-      "Sell", true
+    local length, deposit = My.Length(row, qty)
+    return ("Next: post %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.price), DurationLabel(length))
+      .. "\n" .. GREY .. row.reason .. My.DepositText(length, deposit) .. "|r", "Sell", true
   end
   if not d then return "", "Sell", false end
   if not ahOpen then return "Open the auction house to start.", "Sell", false end
@@ -2533,6 +2702,11 @@ Refresh = function()
   end
   if enabled and (ui.rest or 0) > GetTime() then  -- just here from the other tab
     label, enabled = ui.tab == "buy" and "Now buying..." or "Now selling...", false
+  end
+  local own = selling and not sell.state and Chosen()
+  for _, b in ipairs({ w.more, w.less }) do
+    b:SetShown(selling)
+    b:SetEnabled(own and own.price ~= nil and own.offers ~= nil or false)
   end
   w.preview:SetText(text)
   w.action:SetText(label)
@@ -2782,7 +2956,8 @@ function MakeWindow()
     Say("New auctions last " .. DurationLabel(settings.duration) .. ".", true)
     Refresh()
   end))
-  Tooltip(w.duration, "How long your auctions last. Click to change. Longer costs a bigger deposit.")
+  Tooltip(w.duration, "How long your auctions last. 24 hours is best when you come by once or twice a day: more of them sell, "
+    .. "for a bigger deposit (you get that back when they do). Click to change.")
 
   -- on the Buy tab, in the same place: the list Buy buys from, and its menu
   w.list = Button(frame, "", 124)
@@ -2845,7 +3020,7 @@ function MakeWindow()
   local key = legend:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   key:SetPoint("LEFT", 2, 0)
   key:SetText("|T" .. MARK_YES .. ":12|t posts  |T" .. MARK_NO .. ":12|t waits")
-  for c, label in ipairs({ "List today", "Lowest now", "Average" }) do
+  for c, label in ipairs({ "List today", "Lowest now", "Usual" }) do
     local name = w.header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     name:SetPoint("RIGHT", -4 - (3 - c) * 100, 0)
     name:SetJustifyH("RIGHT")
@@ -2925,7 +3100,20 @@ function MakeWindow()
 
   w.preview = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   w.preview:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 14, BOTTOM - 26)
-  w.preview:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", -14, BOTTOM - 26)
+  w.preview:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", -64, BOTTOM - 26)
+  -- beside it, on the Sell tab: your own touch on the next one's price
+  local function Touch(label, sign, tip)
+    local b = Button(frame, label, 48, 20)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetScript("OnClick", Safely(function(_, button) My.Nudge(sign * (button == "RightButton" and 50 or 10)) end))
+    Tooltip(b, tip)
+    return b
+  end
+  w.more = Touch("+10%", 1, "Think it's worth more? Asks 10% more for the one that's next (right-click: 50%), and remembers "
+    .. "that for this item. The website's Your bags page shows how your own prices do.")
+  w.more:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", -12, BOTTOM - 26)
+  w.less = Touch("-10%", -1, "Asks 10% less for the one that's next (right-click: 50%), and remembers that for this item.")
+  w.less:SetPoint("TOP", w.more, "BOTTOM", 0, -4)
   w.preview:SetHeight(56)
   w.preview:SetJustifyH("LEFT")
   w.preview:SetJustifyV("TOP")
@@ -3028,14 +3216,16 @@ handlers.ADDON_LOADED = function(name)
   for k, r in pairs(LIMITS) do  -- older versions took any number
     settings[k] = Clamp(math.floor(tonumber(settings[k]) or DEFAULTS[k]), r[1], r[2])
   end
-  if (tonumber(settings.rules) or 0) < 3 then  -- from an older Itemdex: 8-hour auctions cost a third of the deposit
-    settings.duration, settings.rules, settings.news = DEFAULTS.duration, 3, true
+  local rules = tonumber(settings.rules) or 0
+  if rules < 4 then  -- from an older Itemdex: 24-hour auctions from now on (8 hours were what 3.0 used), and what's new
+    settings.duration, settings.news = DEFAULTS.duration, rules < 3 and 3 or 4
   end
+  settings.rules = 4
   if settings.duration ~= 1 and settings.duration ~= 2 and settings.duration ~= 3 then settings.duration = DEFAULTS.duration end
   if not SORTS[settings.sort] then settings.sort = DEFAULTS.sort end
   if type(settings.bag) ~= "number" or settings.bag < 0 or settings.bag > BAGS then settings.bag = nil end
   if type(settings.basket) ~= "string" then settings.basket, settings.basketFrom = nil, nil end
-  for _, t in ipairs({ "spent", "got", "sell", "log", "auctions" }) do  -- auctions: the website reads it (2.7)
+  for _, t in ipairs({ "spent", "got", "sell", "log", "auctions", "mine", "vendor" }) do  -- auctions: the website reads it (2.7)
     if type(settings[t]) ~= "table" then settings[t] = {} end
   end
   -- forget spending on lists too old to use
@@ -3062,7 +3252,12 @@ handlers.AUCTION_HOUSE_SHOW = function()
   ui.tab, ui.page, ui.auto, ui.rest, My.auctions = "sell", 1, true, 0, nil  -- sell first: that makes room, and gold
   PlaceWindow()
   frame:Show()
-  if settings.news then  -- once, after 3.0 came
+  if settings.news == 4 then  -- once, after 3.1 came
+    settings.news = nil
+    Print("New prices: a bit under what the cheapest are usually listed at, or half more for what sells fast with few up. "
+      .. "Auctions last 24 hours now, so coming by twice a day is enough. What's better sold to a vendor says so, there too. "
+      .. "And it notes down every auction: the website's Your bags page shows how our experiment is going.")
+  elseif settings.news then  -- once, after 3.0 came
     settings.news = nil
     Print(("Now one button does it all, one thing per press: it sells what's ticked in your bags, then buys what sells fast. "
       .. "It keeps %s of your gold for deposits, and stops buying once you have %d things to sell (both buttons on the Buy "
@@ -3116,6 +3311,8 @@ handlers.AUCTION_HOUSE_CLOSED = function()
       .. "(the game saves addon data only on /reload or logout)."):format(visit.bought, Money(visit.spent), visit.posted))
   end
 end
+
+handlers.MERCHANT_SHOW = function() My.AtVendor() end
 
 handlers.AUCTION_HOUSE_THROTTLED_SYSTEM_READY = function() Next() end
 

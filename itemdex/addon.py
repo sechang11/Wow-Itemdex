@@ -40,6 +40,10 @@ and for addon 3.0 on:
   auto      (in one of the baskets) the automatic list (buying.quick): bought from the top as far as your
             gold and the room to sell go, both of which only the game knows, so it has no budget
   gain, sells  (in a shopping entry) what the whole lot should make, and what one should sell for
+and for addon 3.1 on, in every file:
+  worth     a thing's usual price (worth), where that's not the price in `prices`: that one is what the
+            middle one sold for, and bargains sell first
+  pace      how many sell a day, from 1: with how many are up, that says how scarce a thing is
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
 Version 2 added targets and cut; the addon still reads version 1 files. Addon 2.1 added similar and
 listed, still version 2: older addons skip them. Addon 2.2 groups similar gear by suffix stats
@@ -95,16 +99,56 @@ def price_table(conn, source_id: int) -> dict[str, int]:
     else the regular price, else the long-term average."""
     out: dict[str, int] = {}
     for item_id, bonus_key, normal, longterm, sale_price, sold in conn.execute("""
-            SELECT v.item_id, v.bonus_key, c.normal, l.price, c.sale_price, c.sold7
+            SELECT v.item_id, v.bonus_key, COALESCE(c.normal, s.normal), l.price, s.sale_price, s.sold7
             FROM variants v
             LEFT JOIN current c ON c.source_id = :source AND c.variant_id = v.id
+            LEFT JOIN sold_week s ON s.source_id = :source AND s.variant_id = v.id
             LEFT JOIN longterm l ON l.source_id = :source AND l.variant_id = v.id
-            WHERE v.pet_species = 0 AND (c.normal IS NOT NULL OR l.price IS NOT NULL OR c.sale_price IS NOT NULL)
-            ORDER BY c.normal IS NULL""", {"source": source_id}):
+            WHERE v.pet_species = 0 AND (c.normal IS NOT NULL OR l.price IS NOT NULL OR s.variant_id IS NOT NULL)
+            ORDER BY COALESCE(c.normal, s.normal) IS NULL""", {"source": source_id}):
         average = sale_price if sale_price and (sold or 0) >= sales.MIN_SALES else (normal or longterm)
         key = price_key(item_id, bonus_key)
         if average and key not in out:  # several variants can share a key (non-suffix bonus IDs): the first wins
             out[key] = int(average)
+    return out
+
+
+def worth(normal: int | None, sale_price: int | None, sold: int | None) -> int | None:
+    """What a seller can ask for a thing: its regular price (the middle of what the cheapest are listed at,
+    hour by hour), or what the middle one sold for when it has none. Bargains go first, so the middle sale
+    sits low: for greens with 10 sales or more a week, 17% under the regular price in the middle, and 40%
+    or more under it for a quarter of them. Buyers pay the regular price all the same: on the live Alliance
+    house (632 greens, 17 to 22 December 2026), while the cheapest was listed at it they came at 1.1 to 1.3
+    times the usual pace, as often for the greens whose middle sale sat 30% or more under it as for the rest."""
+    return normal or (sale_price if sale_price and (sold or 0) >= sales.MIN_SALES else None) or None
+
+
+# From which share of its usual price on a vendor is the better buyer: for gear, for gear that sells less than
+# once a day, for things that stack (FAST.vendor, slow and stack in Itemdex.lua, FAST in app.js). Replayed on real
+# prices (17 to 22 December 2026) with 24-hour auctions: gear left 45% to 55% of its usual price after fees, lost
+# deposits and the wait, slow gear 20% to 30%, things that stack 70% to 85%.
+VENDOR_SHARE = {"gear": 0.6, "slow": 0.3, "stack": 0.8}
+
+
+def to_vendor(vendor: int | None, usual: int | None, sold_day: float | None, stacks: bool) -> bool:
+    """Would the addon rather sell it to a vendor?"""
+    share = VENDOR_SHARE["stack" if stacks else "gear" if (sold_day or 0) >= 1 else "slow"]
+    return bool(vendor and usual and vendor >= usual * share)
+
+
+def market_table(conn, source_id: int) -> dict[str, tuple[int | None, float]]:
+    """{item key: (worth, sold a day)} for everything listed now or sold this week on one house."""
+    out: dict[str, tuple[int | None, float]] = {}
+    for item_id, bonus_key, normal, sale_price, sold, day in conn.execute("""
+            SELECT v.item_id, v.bonus_key, COALESCE(c.normal, s.normal), s.sale_price, s.sold7, COALESCE(s.sold_day, 0)
+            FROM variants v
+            LEFT JOIN current c ON c.source_id = :source AND c.variant_id = v.id
+            LEFT JOIN sold_week s ON s.source_id = :source AND s.variant_id = v.id
+            WHERE v.pet_species = 0 AND (c.variant_id IS NOT NULL OR s.variant_id IS NOT NULL)
+            ORDER BY COALESCE(s.sold_day, 0) DESC""", {"source": source_id}):
+        key = price_key(item_id, bonus_key)  # variants that share one: the best seller's worth, all their sales
+        had = out.get(key)
+        out[key] = ((had[0] if had else None) or worth(normal, sale_price, sold), (had[1] if had else 0.0) + day)
     return out
 
 
@@ -129,7 +173,7 @@ def similar_group(class_id, subclass_id, inventory_type, quality, suffix_id) -> 
 
 def similar_table(conn, source_id: int, prices: dict[str, int]) -> dict[str, dict[int, dict[int, dict]]]:
     """Random-suffix gear for the addon's comparisons, per group (similar_group), item level and
-    required level: {"avg": the median of the items' average prices (price_table), "n": how many
+    required level: {"avg": the median of the items' usual prices (worth), "n": how many
     have one, "low": the cheapest listed at the house's last snapshot, with its "key" and "name",
     and "low2", "key2", "name2": the next cheapest, another item, for when the cheapest is the very
     item the addon is pricing (its scan sees that item's own listings, fresh and without yours)}.
@@ -183,7 +227,7 @@ def bag_prices(conn, entries: list) -> dict:
     """What the items in your bags go for on each tracked house, for the My bags page (it reads the
     addon's saved file in your browser and sends only item IDs and the bonus IDs of their links).
     entries: [{"id": item ID, "bonus": [bonus IDs]}]. Returns {"houses": [{id, name, cut}], "keys": each
-    entry's key in order, "items": {key: item details, "houses": {source id: {avg, basis, cheapest,
+    entry's key in order, "items": {key: item details, "houses": {source id: {avg, basis, worth, cheapest,
     listed, sold_day}}}}, keyed as the addon keys items (price_key). `avg` is the addon's average
     (price_table); `cheapest` is the lowest listing at the last snapshot, yours included."""
     wanted: dict[str, tuple[int, str]] = {}
@@ -205,7 +249,7 @@ def bag_prices(conn, entries: list) -> dict:
         ids = sorted({item_id for item_id, _ in wanted.values()})
         marks = ", ".join("?" * len(ids))
         info = {r["id"]: r for r in conn.execute(
-            f"SELECT id, name, icon, quality, class_name, subclass_name, sell_price, required_level, item_level "
+            f"SELECT id, name, icon, quality, class_name, subclass_name, sell_price, required_level, item_level, stackable "
             f"FROM items WHERE id IN ({marks})", ids)}
         variants: dict[str, list] = {}
         for vid, item_id, bonus_key in conn.execute(
@@ -218,10 +262,11 @@ def bag_prices(conn, entries: list) -> dict:
         if found:
             vmarks = ", ".join("?" * len(found))
             for r in conn.execute(f"""
-                    SELECT s.id AS source_id, v.id AS variant_id, c.min_price, c.quantity, c.normal, c.sale_price,
-                           c.sold7, c.sold_day, l.price AS longterm
+                    SELECT s.id AS source_id, v.id AS variant_id, c.min_price, c.quantity, COALESCE(c.normal, w.normal) AS normal,
+                           w.sale_price, w.sold7, w.sold_day, l.price AS longterm
                     FROM variants v CROSS JOIN sources s
                     LEFT JOIN current c ON c.source_id = s.id AND c.variant_id = v.id
+                    LEFT JOIN sold_week w ON w.source_id = s.id AND w.variant_id = v.id
                     LEFT JOIN longterm l ON l.source_id = s.id AND l.variant_id = v.id
                     WHERE s.active = 1 AND v.id IN ({vmarks})""", found):
                 rows[(r["source_id"], r["variant_id"])] = r
@@ -234,6 +279,7 @@ def bag_prices(conn, entries: list) -> dict:
             for field in ("icon", "quality", "class_name", "subclass_name", "required_level", "item_level"):
                 entry[field] = it[field] if it else None
             entry["vendor"] = it["sell_price"] if it else None
+            entry["stacks"] = bool(it and it["stackable"])
             for house in houses:
                 here = [rows[(house["id"], vid)] for vid in vids if (house["id"], vid) in rows]
                 avg = basis = None
@@ -246,8 +292,10 @@ def bag_prices(conn, entries: list) -> dict:
                         break
                 listed = [r for r in here if r["min_price"] is not None]
                 sold = [r["sold_day"] for r in here if r["sold_day"] is not None]
+                best = max(here, key=lambda r: r["sold_day"] or 0, default=None)
                 entry["houses"][str(house["id"])] = {
                     "avg": int(avg) if avg else None, "basis": basis,
+                    "worth": (worth(best["normal"], best["sale_price"], best["sold7"]) if best else None) or (int(avg) if avg else None),
                     "cheapest": min((r["min_price"] for r in listed), default=None),
                     "listed": sum(r["quantity"] or 0 for r in listed),
                     "sold_day": round(sum(sold), 2) if sold else None}
@@ -343,8 +391,8 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     now = int(now or time.time())
     shopping = shopping_list(conn, items)
     plan = target_table(conn, targets)
-    prices = price_table(conn, source_id)
-    similar = similar_table(conn, source_id, prices)
+    prices, market = price_table(conn, source_id), market_table(conn, source_id)
+    similar = similar_table(conn, source_id, {**prices, **{key: w for key, (w, _) in market.items() if w}})
     made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
     lines = [
         f"-- Itemdex addon data for {src['name']}, made {made}.",
@@ -388,6 +436,10 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
               for key, t in plan.items()]
     lines += [" },", " prices = {"]
     lines += [f"  [{lua_string(key)}] = {price}," for key, price in prices.items()]
+    lines += [" },", " worth = {"]
+    lines += [f"  [{lua_string(key)}] = {w}," for key, (w, _) in market.items() if w and abs(w - prices.get(key, 0)) >= 0.03 * w]
+    lines += [" },", " pace = {"]
+    lines += [f"  [{lua_string(key)}] = {day:.4g}," for key, (_, day) in market.items() if day >= 1]
     lines += [" },", f" listed = {int(src['last_taken_at'] or 0)},", " same_stats = {"]
     lines += [f"  [{bonus}] = {group}," for bonus, group in sorted(suffixes.twins().items())]
     lines += [" },", f" similar_v = {SIMILAR_VERSION},", " similar = {"]

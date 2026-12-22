@@ -179,7 +179,7 @@ class LabTests(unittest.TestCase):
             conn.execute("UPDATE sources SET last_taken_at = ? WHERE id = ?", (last, house))
             for n in range(24):
                 vid = vids[(950 + n, "", 0)]
-                conn.execute("INSERT INTO sold_week VALUES (?, ?, ?, ?, 70, 10.0, ?)", (house, vid, 950 + n, last, 1000 + n))
+                conn.execute("INSERT INTO sold_week VALUES (?, ?, ?, ?, 70, 10.0, ?, NULL)", (house, vid, 950 + n, last, 1000 + n))
                 for h in range(4 * 24 + 1):  # potions 12% dearer at 1 to 3 am UTC; both climb by a third over the days
                     t = last - h * 3600
                     evening = (t - 1800) // 3600 % 24 in (1, 2, 3)

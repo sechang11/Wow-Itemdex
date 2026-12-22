@@ -18,7 +18,8 @@ the clicks? Then, when the list is longer than the budget or the bags allow, wha
                 and with too few similar items to check against, its price is unproven: one sale
                 (or a cancel that looked like one) at an asking price proves little.
   expected net  what one unit brings back: its resale price after the cut if it sells within TRIES
-                listings, each unsold listing losing its deposit, else what a vendor pays for it.
+                listings, each unsold listing losing its deposit, else what a vendor pays for it. What
+                the addon sends straight to a vendor (addon.to_vendor) is worth what one pays.
   the cut-offs  buy at most where the expected net beats the price by MIN_RETURN (a share: prices
                 move and estimates miss), and only lots that make MIN_GAIN or more in all (an
                 amount: each lot is about four clicks and a trip to the mailbox). The page can ask
@@ -77,7 +78,8 @@ QUICK_SELL = 0.40     # only what sells at least this often per listing: 42 of 4
 QUICK_DAYS = 0.5      # ...of a stackable good no more than sells in half a day...
 QUICK_STACKS = 4      # ...or fills this many bag slots (a list once offered 3,053 cookies: 153 slots)
 QUICK_LOTS = 40       # the most lots on it
-QUICK_HOURS = 8       # the auctions it counts on: what sells takes about 3 hours, and 24 cost 3x the deposit
+QUICK_HOURS = 24      # the auctions it counts on, as the addon posts them since 3.1: with a visit or two a day
+                      # two in three of these sell, of 8-hour ones two in five
 QUICK = {"key": "auto", "name": "Fast money",
          "text": "What sells often, a little of each, so your gold keeps coming back. Made anew every hour."}
 BASKET_BUDGET, BASKET_SLOTS = 100_000, 20  # what a basket is fitted to until you give your own: 10g, 20 slots
@@ -371,6 +373,8 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
         vendor = r["sell_price"] or 0
         deposit = vendor * rate
         stackable = bool(r["stackable"])
+        to_vendor = addon.to_vendor(vendor, addon.worth(there["normal"], there["sale_price"], there["sold7"]),
+                                    there["sold_day"], stackable)
         week = (there["sold_day"] or 0) * sales.WINDOW_DAYS
         cap = max(1, round(week * WEEK_SHARE)) if stackable else 1  # gear: one at a time, sold before the next
         if small and stackable:
@@ -404,9 +408,12 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
         # first. A lower price lowers the max, which can leave a cheaper listing: until it settles.
         price, rival = usual, None
         for _ in range(8):
-            net = expected_net(price, cut, demand["p"], deposit, vendor)
+            net = vendor if to_vendor else expected_net(price, cut, demand["p"], deposit, vendor)
             most = math.floor(net / (1 + min_return))
             units, cost, left = buy_up_to(most)
+            if to_vendor:
+                price, capped, rival = vendor, "vendor", None
+                break
             rival = left if same else there["min_price"]
             lower = min(usual, rival - 1) if rival else usual
             if lower >= price:
@@ -432,7 +439,7 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
             "class_name": r["class_name"], "subclass_name": r["subclass_name"],
             "required_level": r["required_level"], "price": r["min_price"], "listed": r["quantity"],
             # the resale price used, and why it's lower than the usual one if it is: the cheapest listing
-            # left ("rival", at `rival`) or similar gear's prices ("similar")
+            # left ("rival", at `rival`), similar gear's prices ("similar"), or a vendor gets it ("vendor")
             "resale": price, "resale_basis": basis, "capped": capped, "rival": rival,
             "sold_day": there["sold_day"], "sold7": there["sold7"],
             "there_low": there["min_price"], "there_listed": there["quantity"],  # on the selling house now
