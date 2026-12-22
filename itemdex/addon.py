@@ -36,6 +36,10 @@ and for addon 2.9 on:
             text, budget, daily, list (your own's id) and shopping. `shopping`, `budget`, `daily`,
             `basket` and `list` above are the picked one's, which is all older addons read
   pick      the key of the one picked in Itemdex Sync ("none": nothing to buy)
+and for addon 3.0 on:
+  auto      (in one of the baskets) the automatic list (buying.quick): bought from the top as far as your
+            gold and the room to sell go, both of which only the game knows, so it has no budget
+  gain, sells  (in a shopping entry) what the whole lot should make, and what one should sell for
 It is Blizzard API data, so the addon stops using it 29 days after it was made (retention.py).
 Version 2 added targets and cut; the addon still reads version 1 files. Addon 2.1 added similar and
 listed, still version 2: older addons skip them. Addon 2.2 groups similar gear by suffix stats
@@ -279,7 +283,8 @@ def shopping_list(conn, items: list) -> list[dict]:
             hold = int(entry.get("hold") or 0)
         except (TypeError, ValueError):
             raise ValueError("the most to hold must be a whole number") from None
-        out.append({"key": price_key(row["item_id"], row["bonus_key"]), "item": row["item_id"],
+        out.append({"gain": int(entry.get("profit") or 0), "sells": int(entry.get("sells") or 0),
+                    "key": price_key(row["item_id"], row["bonus_key"]), "item": row["item_id"],
                     "suffix": suffixes.suffix_id(row["bonus_key"]),
                     "name": analyze.display_name(row["name"], row["item_id"], bonus_key=row["bonus_key"]),
                     "base": row["name"] or "",  # what to type in the auction house search
@@ -292,7 +297,7 @@ def _entry(e: dict) -> str:
     suffix = f", suffix = {e['suffix']}" if e["suffix"] else ""
     return (f"{{ key = {lua_string(e['key'])}, item = {e['item']}{suffix}, name = {lua_string(e['name'])}, "
             f"base = {lua_string(e['base'])}, max = {e['max']}, units = {e['units']}"
-            + (f", hold = {e['hold']}" if e["hold"] else "") + " }")
+            + "".join(f", {k} = {e[k]}" for k in ("hold", "gain", "sells") if e[k] > 0) + " }")
 
 
 def target_table(conn, targets: list | None) -> dict[str, dict]:
@@ -367,7 +372,7 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
             for b in sync["baskets"]:
                 head = [f"key = {lua_string(b['key'])}", f"name = {lua_string(b['name'])}",
                         f"text = {lua_string(b.get('text') or '')}", f"budget = {max(0, int(b['budget']))}"]
-                head += ["daily = true"] if b.get("daily") else []
+                head += [f"{k} = true" for k in ("auto", "daily") if b.get(k)]
                 head += [f"list = {int(b['list'])}"] if b.get("list") else []
                 lines.append("  { " + ", ".join(head) + ", shopping = {")
                 lines += [f"   {_entry(e)}," for e in shopping_list(conn, b["items"])]

@@ -683,40 +683,56 @@ class Api:
         opts = body.get("baskets")
         with closing(db.connect(self.db_path, init=False)) as conn:
             source = self._source_id(conn, {"source": str(body.get("source") or "")})
-            if mine > 0 and isinstance(opts, dict):  # Itemdex Sync: your list, and every ready-made one with it
+            if mine > 0 and isinstance(opts, dict):  # Itemdex Sync: your list, and the ready-made ones with it
                 args = self._basket_args({k: str(v) for k, v in opts.items() if v is not None and k != "pick"})
+                pick = opts.get("pick")
+                pick = "own" if pick is None else (str(pick) or "none")
                 try:
-                    lists = self._baskets(conn, source, args)
+                    lists = self._lists(conn, source, args, pick)
                 except BadRequest:
                     lists = []  # your own list still comes
                 own = {"key": "own", "name": "Your own list", "text": OWN_LIST, "budget": budget, "list": mine,
                        "items": items}
-                pick = opts.get("pick")
-                pick = "own" if pick is None else (str(pick) or "none")
-                return self._sync_file(conn, source, [own] + lists, pick, targets=body.get("targets"))
+                return self._sync_file(conn, source, lists[:1] + [own] + lists[1:], pick, targets=body.get("targets"))
             sync = {"due": collect.next_due(conn), "list": mine} if mine > 0 else None
             text = addon.data_file(conn, source, items, budget, targets=body.get("targets"), sync=sync)
             return text, self._synced(conn, source, "Your own list", items, budget) if sync else None
 
     def addon_sync(self, q) -> tuple[str, dict]:
         """Data.lua as Itemdex Sync fetches it after every snapshot: one house's prices, and the
-        ready-made shopping list asked for (`basket`, buying.BASKETS; without one, prices only), made
-        from that snapshot for `budget` gold a day and `slots` bag slots, at the cut-offs `back` and
-        `gain`. Every other ready-made list comes too, for the game to switch to (addon 2.9). With it,
-        what's in the file (_synced), for the program to say."""
+        ready-made shopping list asked for (`basket`; without one, prices only), made from that
+        snapshot: "auto", the automatic list (buying.quick), which needs nothing else; or one of
+        buying.BASKETS, for `budget` gold a day and `slots` bag slots, at the cut-offs `back` and `gain`,
+        and then the others come too, for the game to switch to. With it, what's in the file (_synced),
+        for the program to say."""
         key = q.get("basket") or ""
-        if key and not any(b["key"] == key for b in buying.BASKETS):
-            raise BadRequest(f"basket must be one of {', '.join(b['key'] for b in buying.BASKETS)}")
+        if key and not any(b["key"] == key for b in (buying.QUICK, *buying.BASKETS)):
+            raise BadRequest(f"basket must be one of {', '.join(b['key'] for b in (buying.QUICK, *buying.BASKETS))}")
         args = self._basket_args(q)
+        if key == "best" and "v" not in q and args == {"budget": 100_000, "slots": 20, "hours": 24, "back": None, "gain": None}:
+            key = "auto"  # Itemdex Sync 1.0, as it came: the automatic list has taken that one's place
         with closing(db.connect(self.db_path, init=False)) as conn:
             source = self._source_id(conn, q)
             try:
-                lists = self._baskets(conn, source, args)
+                lists = self._lists(conn, source, args, key or "none")
             except BadRequest:
                 if key:
                     raise
                 lists = []  # prices only, as asked: the lists to switch to are extra
             return self._sync_file(conn, source, lists, key or "none")
+
+    def _lists(self, conn, source: int, args: dict, pick: str) -> list[dict]:
+        """The lists a file for Itemdex Sync carries: the automatic one, and the others only for who
+        picks lists by hand, so the game asks nobody else to choose."""
+        got = buying.quick(conn, source)
+        auto = {**buying.QUICK, "auto": True, "budget": 0, "items": [self._order(r) for r in got["rows"]]}
+        return [auto] + (self._baskets(conn, source, args) if pick not in ("auto", "own") else [])
+
+    @staticmethod
+    def _order(r: dict) -> dict:
+        """A lot of a plan as an entry for the addon's shopping list."""
+        return {"variant_id": r["variant_id"], "max": r["max"], "units": r["units"], "hold": r["cap"],
+                "cost": r["cost"], "profit": r["profit"], "sells": r["resale"]}
 
     @staticmethod
     def _basket_args(q: dict) -> dict:
@@ -744,8 +760,7 @@ class Api:
             got = buying.basket(rows, kind["key"], budget, slots)
             out.append({"key": kind["key"], "name": kind["name"], "text": kind["text"], "daily": True,
                         "budget": min(budget or buying.BASKET_BUDGET, kind.get("gold", math.inf)),  # First try stays small
-                        "items": [{"variant_id": r["variant_id"], "max": r["max"], "units": r["units"], "hold": r["cap"],
-                                   "cost": r["cost"], "profit": r["profit"]} for r in got["rows"]]})
+                        "items": [Api._order(r) for r in got["rows"]]})
         return out
 
     def _sync_file(self, conn, source: int, lists: list, pick: str, *, targets=None) -> tuple[str, dict]:
@@ -775,7 +790,7 @@ class Api:
             "SELECT id, name, ruleset, faction, last_taken_at AS taken FROM sources WHERE active = 1 "
             "ORDER BY kind != 'commodities', ruleset, house_id, name")]
         return {"now": int(time.time()), "houses": houses, "due": collect.next_due(conn),
-                "baskets": [{k: b[k] for k in ("key", "name", "text")} for b in buying.BASKETS],
+                "baskets": [{k: b[k] for k in ("key", "name", "text")} for b in (buying.QUICK, *buying.BASKETS)],
                 "budget": buying.BASKET_BUDGET, "slots": buying.BASKET_SLOTS,
                 "addon": addon.addon_version(), "sync": addon.sync_version()}
 
@@ -811,8 +826,16 @@ class Api:
                                                 limit=_int(q, "limit", 20, 1, 50))}
 
     def get_lab_hours(self, conn, q):
-        source = self._source_id(conn, q)
-        return {"source": source, **lab.hours(conn, source, class_id=_int(q, "class"))}
+        """When things sell on one house, of everything or one category (`class`): by hour, what sold, how
+        auctions listed then did, and whether prices change over the day (`prices`: lab.price_hours;
+        `categories`: the same for the main ones, without `class`)."""
+        source, class_id = self._source_id(conn, q), _int(q, "class")
+        out = {"source": source, **lab.hours(conn, source, class_id=class_id), "prices": lab.price_hours(conn, source, class_id)}
+        if class_id is None:
+            swings = [(c, lab.price_hours(conn, source, c)) for c in lab.PRICE_CLASSES]
+            out["categories"] = [{"id": c, "name": categories.NAMES[c], **{k: p[k] for k in ("high", "low", "swing", "items")}}
+                                 for c, p in swings if p]
+        return out
 
     def get_lab_flips(self, conn, q):
         source = self._source_id(conn, q)
@@ -853,6 +876,14 @@ class Api:
                               min_gain=None if gain is None else round(gain * 100), compare=q.get("compare") == "1")
         except ValueError as e:
             raise BadRequest(str(e)) from None
+        return self._name_slots(out)
+
+    def get_quick(self, conn, q):
+        """The automatic list (buying.quick) for one house, as the game gets it: what Itemdex would buy now."""
+        return self._name_slots(buying.quick(conn, self._source_id(conn, q)))
+
+    @staticmethod
+    def _name_slots(out: dict) -> dict:
         for r in out["rows"]:
             if r["inventory_type"]:
                 r["slot"] = SLOTS.get(SLOT_ALIASES.get(r["inventory_type"], r["inventory_type"]), r["inventory_type"])

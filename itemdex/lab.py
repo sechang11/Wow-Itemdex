@@ -296,7 +296,14 @@ def _class_filter(class_id: int | None, table: str = "x") -> tuple[str, list]:
 def hours(conn, source_id: int, *, class_id: int | None = None) -> dict:
     """By UTC hour of day: estimated units and gold sold an hour (averaged over the hours watched),
     and for auctions listed in that hour, the share of the ended ones that sold, all of them and
-    those priced at 0.9–1.1x the regular price ("fair")."""
+    those priced at 0.9–1.1x the regular price ("fair").
+
+    Those shares count what ended on `listed_days` whole UTC days. What sells ends sooner than what
+    doesn't, so of the auctions listed over the last hours mostly the sold ones have ended: counted up
+    to now, the hours before you look always seem the best ones to list in (on 2026-12-22 at 14:22 UTC,
+    47% against 41%). Over whole days every hour's failures come in too, the day before's for the
+    day's. The first two days are out: auctions from before tracking began, whose hour nobody knows,
+    were still running out. With no such day yet, everything counts (`listed_days` 0)."""
     snap_hour = "((taken_at - 1800) / 3600) % 24"  # snapshots come at :32: their sales are about the hour before
     watched = dict(conn.execute(
         f"SELECT {snap_hour} AS h, COUNT(*) FROM snapshots WHERE source_id = ? AND sales_gap IS NOT NULL GROUP BY h",
@@ -308,6 +315,11 @@ def hours(conn, source_id: int, *, class_id: int | None = None) -> dict:
         f"WHERE x.source_id = ?{extra} AND {organic} GROUP BY h", (source_id,))}
     listing: dict = {}
     where, params = "source_id = ?", [source_id]
+    first, last = conn.execute("SELECT MIN(day), MAX(day) FROM listing_hours WHERE source_id = ?", (source_id,)).fetchone()
+    listed_days = max(0, (last - first) // 86400 - 2) if first is not None else 0
+    if listed_days:
+        where += " AND day >= ? AND day < ?"
+        params += [first + 2 * 86400, last]
     if class_id is not None:
         where += " AND class_id = ?"
         params.append(categories.ah_class(class_id))
@@ -332,7 +344,54 @@ def hours(conn, source_id: int, *, class_id: int | None = None) -> dict:
             row[f"{scope}_share"] = round(bought / ended, 3) if ended else None
             row[f"{scope}_hours"] = round(spent / timed, 1) if timed else None
         out.append(row)
-    return {"hours": out, "watched_hours": sum(watched.values())}
+    return {"hours": out, "watched_hours": sum(watched.values()), "listed_days": listed_days}
+
+
+PRICE_ITEMS = 40   # how many of a category's best sellers say whether its prices change over the day
+PRICE_LEAST = 10   # ...and how many prices an hour needs
+PRICE_CLASSES = (0, 7, 4, 2)  # the categories compared: consumables, trade goods, armor, weapons
+
+
+def price_hours(conn, source_id: int, class_id: int | None = None) -> dict | None:
+    """Do prices change over the day? Each hourly market price of the best sellers (by gold a day; of
+    one category, or all) over the last week, against the middle of the same item's prices within 12
+    hours either way, so neither a dear item nor a price that's climbing counts as an hour's doing.
+    {"hours": per UTC hour the middle half's average of those ratios, over three hours, "high", "low":
+    the dearest and the cheapest hour, "swing": how much dearer (0.11: 11%), "items"}, or None until
+    every hour of the day has PRICE_LEAST prices."""
+    category = f" AND {categories.condition(class_id)}" if class_id is not None else ""
+    found: list = [[] for _ in range(24)]
+    items = 0
+    for (vid,) in conn.execute(
+            f"SELECT s.variant_id FROM sold_week s JOIN items i ON i.id = s.item_id WHERE s.source_id = ?{category} "
+            f"ORDER BY s.sold_day * COALESCE(s.sale_price, 0) DESC LIMIT {PRICE_ITEMS}", (source_id,)).fetchall():
+        prices = conn.execute(
+            "SELECT taken_at, market FROM stats WHERE source_id = ? AND variant_id = ? AND market > 0 AND taken_at > "
+            "(SELECT last_taken_at FROM sources WHERE id = ?) - ? ORDER BY taken_at",
+            (source_id, vid, source_id, 7 * 86400)).fetchall()
+        a = b = used = 0
+        for taken_at, market in prices:
+            while prices[a][0] < taken_at - 12 * 3600:
+                a += 1
+            while b < len(prices) and prices[b][0] <= taken_at + 12 * 3600:
+                b += 1
+            if b - a >= 18:  # most of a day around it: not at either end of what's known
+                around = sorted(p for _, p in prices[a:b])
+                found[(taken_at - 1800) // 3600 % 24].append(market / around[len(around) // 2])
+                used = 1
+        items += used
+    if any(len(x) < PRICE_LEAST for x in found):
+        return None
+
+    def middle(values: list) -> float:
+        values = sorted(values)[len(values) // 4:len(values) - len(values) // 4]
+        return sum(values) / len(values)
+
+    each = [middle(x) for x in found]
+    even = [(each[h - 1] + each[h] + each[(h + 1) % 24]) / 3 for h in range(24)]
+    high, low = max(range(24), key=even.__getitem__), min(range(24), key=even.__getitem__)
+    return {"hours": [round(x, 4) for x in even], "high": high, "low": low, "swing": round(even[high] / even[low] - 1, 4),
+            "items": items}
 
 
 def sellthrough(conn, source_id: int, *, variant_id: int | None = None, class_id: int | None = None) -> dict:

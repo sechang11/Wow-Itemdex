@@ -399,8 +399,9 @@ class DataFileTests(unittest.TestCase):
                 self.assertIn(f' pick = "{ {None: "own", "": "none"}.get(pick, pick) }",', text)
                 self.assertIn(f'  {{ key = "own", name = "Your own list", text = "What you ticked on the website', text)
                 self.assertIn(f"budget = 70000, list = {NOW}, shopping = {{", text)
-                for key in ("best", "sure", "clicks", "try"):
-                    self.assertIn(f'  {{ key = "{key}", ', text)
+                self.assertIn('  { key = "auto", ', text)
+                for key in ("best", "sure", "clicks", "try"):  # only for who picks lists by hand
+                    self.assertEqual(f'  {{ key = "{key}", ' in text, pick is not None, key)
                 self.assertEqual(f" list = {NOW},\n" in text, pick is None)  # what older addons read: the picked one
             # the program itself, for this website's address, with the line ends Windows needs
             with urllib.request.urlopen(base + "/downloads/ItemdexSync.zip", timeout=10) as r:

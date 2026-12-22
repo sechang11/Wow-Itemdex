@@ -180,6 +180,29 @@ class BuyingTests(unittest.TestCase):
         # what's worth having at once, for a list remade every hour: a quarter of a week's sales, one of a piece of gear
         self.assertEqual((self.rows()["Iron Ore"]["cap"], self.rows()["Gypsy Tunic of the Eagle"]["cap"]), (7, 1))
 
+    def test_the_automatic_list_is_small_lots_that_sell_often(self):
+        quick, rows = buying.quick(self.conn, self.source), self.rows()
+        self.assertEqual((quick["key"], quick["name"]), ("auto", "Fast money"))
+        names = {r["name"] for r in quick["rows"]}
+        self.assertTrue({"Gypsy Tunic of the Eagle", "Blade of Hanna"} <= names, names)
+        self.assertNotIn("Gypsy Tunic of the Tiger", names)  # 1 of 20 sold
+        for r in quick["rows"]:
+            self.assertEqual(r["verdict"], "buy")
+            self.assertGreaterEqual(r["chance"], buying.QUICK_SELL)
+        # goods: at most half a day's sales, and four stacks, so bags don't fill up with one thing
+        market = buying._market(self.conn, self.source, None, 8, buying.MIN_RETURN)
+        goods = [r for r in buying._lots(market, buying.MIN_RETURN, 0, small=True) if not r["gear"]]
+        self.assertIn("Silk Cloth", [r["name"] for r in goods])
+        for r in goods:
+            self.assertLessEqual(r["units"], r["cap"])
+            self.assertEqual(r["cap"], max(1, min(round(r["sold_day"] / 2), 4 * r["stack"])))
+            self.assertLess(r["cap"], rows[r["name"]]["cap"])
+        self.assertEqual((quick["cost"], quick["profit"], quick["slots"]),
+                         tuple(sum(r[k] for r in quick["rows"]) for k in ("cost", "profit", "slots")))
+        # 8-hour auctions: a third of the deposit of 24-hour ones
+        tunic = next(r for r in quick["rows"] if r["name"] == "Gypsy Tunic of the Eagle")
+        self.assertEqual((tunic["deposit"], rows["Gypsy Tunic of the Eagle"]["deposit"]), (100, 300))
+
     def test_comparing_cut_offs_matches_asking_for_each(self):
         plan = buying.plan(self.conn, self.source, budget=20_000, slots=5, compare=True)
         self.assertEqual(len(plan["cutoffs"]), len(buying.CUTOFFS[0]) * len(buying.CUTOFFS[1]))
@@ -400,7 +423,7 @@ class BuyingTests(unittest.TestCase):
             with urllib.request.urlopen(f"{base}addon/info", timeout=10) as r:
                 info = json.loads(r.read())
             self.assertEqual([h["name"] for h in info["houses"]], ["PvP · Alliance", "PvP · Horde", "PvP · Blackwater"])
-            self.assertEqual([b["key"] for b in info["baskets"]], ["best", "sure", "clicks", "try"])
+            self.assertEqual([b["key"] for b in info["baskets"]], ["auto", "best", "sure", "clicks", "try"])
             self.assertRegex(info["addon"], r"^\d+\.\d+\.\d+$")
             self.assertRegex(info["sync"], r"^\d+\.\d+\.\d+$")
             ask = f"{base}addon/sync?source={self.source}&budget=20&slots=10&back=15&gain=10"
@@ -421,6 +444,27 @@ class BuyingTests(unittest.TestCase):
                 self.assertIn(head, text)
                 block = text.split(head)[1].split("\n  } },")[0]
                 self.assertEqual(block.count("max = "), len(got["rows"]), kind["key"])
+            # the automatic list: no budget (the game knows your gold), and nothing else to choose from
+            quick = buying.quick(self.conn, self.source)
+            with urllib.request.urlopen(f"{base}addon/sync?source={self.source}&basket=auto", timeout=10) as r:
+                said, text = json.loads(r.headers["X-Itemdex-Sync"]), r.read().decode("utf-8")
+            self.assertEqual((said["basket"], said["lots"], said["budget"], said["cost"], said["profit"]),
+                             ("Fast money", len(quick["rows"]), 0, quick["cost"], quick["profit"]))
+            for line in (" budget = 0,", ' pick = "auto",', '  { key = "auto", name = "Fast money", ', "budget = 0, auto = true, shopping = {"):
+                self.assertIn(line, text)
+            self.assertNotIn("daily", text)
+            self.assertNotIn('key = "best"', text)
+            # Itemdex Sync 1.0 as it came asks for the old default: it gets the automatic list; 1.1 says so (v)
+            untouched = f"{base}addon/sync?source={self.source}&basket=best&budget=10&slots=20"
+            for ask_, pick in ((untouched, "auto"), (untouched + "&v=2", "best"), (untouched.replace("=20", "=30"), "best")):
+                with urllib.request.urlopen(ask_, timeout=10) as r:
+                    self.assertIn(f' pick = "{pick}",', r.read().decode("utf-8"))
+            top = quick["rows"][0]
+            self.assertIn(f"hold = {top['cap']}, gain = {top['profit']}, sells = {top['resale']} }},", text)
+            with urllib.request.urlopen(f"{base}quick?source={self.source}", timeout=10) as r:  # the Addon page's preview
+                shown = json.loads(r.read())
+            self.assertEqual([r["name"] for r in shown["rows"]], [r["name"] for r in quick["rows"]])
+            self.assertEqual(next(r["slot"] for r in shown["rows"] if r["name"] == "Gypsy Tunic of the Eagle"), "Chest")
             self.assertIn('name = "Gypsy Tunic of the Eagle", base = "Gypsy Tunic", ', text)
             with urllib.request.urlopen(f"{ask}&basket=try", timeout=10) as r:
                 self.assertEqual(json.loads(r.headers["X-Itemdex-Sync"])["budget"], 10_000)  # First try stays small

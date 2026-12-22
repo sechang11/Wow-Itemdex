@@ -151,6 +151,47 @@ class LabTests(unittest.TestCase):
         self.assertEqual(listed, {9: (3, 1.0, 1.0, 1.0), 10: (3, 1.0, 1.0, 1.0), 11: (3, 1.0, 1.0, 1.0)})
         self.assertEqual(lab.hours(self.conn, self.source, class_id=7)["hours"][8]["units"], 2)
 
+    def test_listing_hours_count_whole_days(self):
+        # Seen at 14:00 on the sixth day. Every hour sells 4 of 10, but of this morning's auctions only the
+        # sold ones have ended: they'd make the morning look better. Whole days don't.
+        conn, day = self.conn, T0 // 86400 * 86400
+        house = db.upsert_source(conn, "forever:115", "PvP · Horde 2", "house", faction="horde")["id"]
+        rows = []
+        for d in range(6):
+            for hour in range(24):
+                sold = 40 if d < 5 or hour < 14 else 0
+                failed = 0 if d == 0 else 60  # they run out the day after
+                rows.append((house, 4, day + d * 86400, hour, 3, sold + failed, sold, sold * 3, sold))
+        with conn:
+            conn.executemany("INSERT INTO listing_hours VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        out = lab.hours(conn, house)
+        self.assertEqual(out["listed_days"], 3)
+        self.assertEqual({(r["fair_ended"], r["fair_share"]) for r in out["hours"]}, {(300, 0.4)})
+        self.assertEqual(lab.hours(self.conn, self.source)["listed_days"], 0)  # no whole day yet: all there is
+
+    def test_prices_over_the_day(self):
+        conn = self.conn
+        house = db.upsert_source(conn, "forever:116", "PvP · Alliance 3", "house", faction="alliance")["id"]
+        items.save_items(conn, [{"id": 950 + n, "name": f"Potion {n}", "class_id": 0 if n < 12 else 7} for n in range(24)])
+        vids = db.variant_ids(conn, [(950 + n, "", 0) for n in range(24)])
+        last = T0 // 86400 * 86400 + 4 * 86400 + 1920
+        with conn:
+            conn.execute("UPDATE sources SET last_taken_at = ? WHERE id = ?", (last, house))
+            for n in range(24):
+                vid = vids[(950 + n, "", 0)]
+                conn.execute("INSERT INTO sold_week VALUES (?, ?, ?, ?, 70, 10.0, ?)", (house, vid, 950 + n, last, 1000 + n))
+                for h in range(4 * 24 + 1):  # potions 12% dearer at 1 to 3 am UTC; both climb by a third over the days
+                    t = last - h * 3600
+                    evening = (t - 1800) // 3600 % 24 in (1, 2, 3)
+                    price = (1000 + 50 * n) * (1.12 if n < 12 and evening else 1) * (1 + (96 - h) / 288)
+                    conn.execute("INSERT INTO stats (source_id, variant_id, taken_at, min_price, market, median, quantity, auctions) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, 10, 2)", (house, vid, t, round(price), round(price), round(price)))
+        potions, goods = lab.price_hours(conn, house, 0), lab.price_hours(conn, house, 7)
+        self.assertEqual((potions["high"], potions["items"]), (2, 12))
+        self.assertAlmostEqual(potions["swing"], 0.12, delta=0.01)
+        self.assertLess(goods["swing"], 0.005)  # a price that climbs all week isn't an hour's doing
+        self.assertIsNone(lab.price_hours(self.conn, self.source))  # hours of prices, not a day
+
     def test_sellthrough_by_price(self):
         house = lab.sellthrough(self.conn, self.source)
         fair = house["buckets"][3]

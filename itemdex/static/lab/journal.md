@@ -2,6 +2,24 @@
 
 What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
 
+## Day 5: Tuesday 2026-12-22
+
+**Bags full, mailbox half full.** You kept buying, and it didn't sell fast enough. The cause was ours. The buy list expected each thing to sell at its usual price. The addon asked 150% of that when nobody else had one, and listed nothing at all while others sold near it. On Alliance, armor sells 41% of the time just under its usual price and 8% at 1.5 to 2 times it. So things came in and hardly went out. Bought gear didn't even start ticked.
+
+**One button now (addon 3.0).** Each press does the next thing: it lists what's in your bags at a price that sells, then buys with your gold. You asked for a way to keep some gold, and for a stop: it keeps 3g for deposits and stops buying at 40 things to sell. A stack takes one press too. Auctions run 8 hours, for a third of the deposit. The reasoning and the numbers are in the [playbook](#/lab?tab=playbook), under *The daily routine: fast money*.
+
+**Nothing left to choose in Itemdex Sync.** The automatic list, **Fast money**, is what the game gets: things that sell often, a little of each. (One list had offered 3,053 cookies: 153 bag slots.) The other lists are under *More options*.
+
+**Your gold, over time.** The addon notes it at every visit, and [Your bags](#/bags) draws it. That's how we'll know whether this works.
+
+**Does the time of day matter?** You asked for a study, with the listing fee in mind. Short answer: list whenever you're there. The evening has twice the buyers, and as many more sellers, so the odds stay within about 3 points either way, and the fee lost on 40 listings changes by about 0.2g between the best hour and the worst. **One exception:** potions, elixirs, flasks and food cost about 10% more around 9 pm than around 4 pm Eastern, on both factions' houses. Keep those for the evening. [When to sell](#/when) shows it for each category, and the playbook has the numbers (strategy 8).
+
+**A trap in our own chart.** The raw numbers said early morning was best, 48% against 41%. Part of that was only when we looked: what sells ends sooner than what doesn't, so of this morning's auctions mostly the sold ones had ended. The page counts whole days now.
+
+**A bug fixed on the way:** the last column on Your bags showed code instead of a price.
+
+**Next:** empty the bags first: press until the Sell list is done, then empty the mailbox, and again. After two or three days, send the picture of your gold.
+
 ## Day 4: Monday 2026-12-21
 
 **No more downloading and uploading.** You asked for a program that keeps the game's files fresh by itself. It's **Itemdex Sync**, on the [Addon page](#/addon): it installs the addon, and after every hourly snapshot it puts fresh prices and a fresh basket of what to buy in the game's folder. [Your bags](#/bags) reads the addon's file from it by itself, too. What's left is one click in game, **Refresh** in the Itemdex window (addon 2.8), as the game reads and writes addon files only on a reload. An hourly list needed two new rules, or it would buy without end: its budget is a day's, not a list's, and it buys no more of something while what it bought in the last two weeks is unsold.

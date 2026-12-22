@@ -71,6 +71,15 @@ BASKETS = (
     {"key": "try", "name": "First try", "sure": True, "gold": 10_000, "lots": 5,
      "text": "Up to five cheap, sure lots for at most 1g: enough to learn the addon, little to lose."},
 )
+# The automatic list (quick): what Itemdex Sync gives the game unless you pick a list yourself. It's made
+# for gold that comes back fast, after bags filled up with what the other lists bought (2026-12-22):
+QUICK_SELL = 0.40     # only what sells at least this often per listing: 42 of 49 lots, and 60g of 76g profit...
+QUICK_DAYS = 0.5      # ...of a stackable good no more than sells in half a day...
+QUICK_STACKS = 4      # ...or fills this many bag slots (a list once offered 3,053 cookies: 153 slots)
+QUICK_LOTS = 40       # the most lots on it
+QUICK_HOURS = 8       # the auctions it counts on: what sells takes about 3 hours, and 24 cost 3x the deposit
+QUICK = {"key": "auto", "name": "Fast money",
+         "text": "What sells often, a little of each, so your gold keeps coming back. Made anew every hour."}
 BASKET_BUDGET, BASKET_SLOTS = 100_000, 20  # what a basket is fitted to until you give your own: 10g, 20 slots
 SURE_ENDED, SURE_SELL = 5, 0.60            # sells for sure: 5+ of its own auctions ended, 60%+ of them sold
 
@@ -326,8 +335,25 @@ def _market(conn, source_id: int, sell_source: int | None, hours: int, least: fl
     return {"sell": sell_house, "cut": cut, "rate": rate, "same": same, "looks": looks}
 
 
-def _lots(market: dict, min_return: float, min_gain: int) -> list[dict]:
-    """The lot each look makes at these cut-offs, and its verdict."""
+def quick(conn, source_id: int) -> dict:
+    """The automatic list (QUICK): of everything worth buying to resell on this house, what sells often,
+    in lots small enough to sell within about a day. It isn't fitted to a budget or to bags: the game
+    knows your gold and what you still have to sell, and buys down the list as far as those go. {"key",
+    "name", "text", "rows": the lots, the most profit for its gold and place first, "cost", "slots",
+    "profit", "chance"}."""
+    lots = _lots(_market(conn, source_id, None, QUICK_HOURS, MIN_RETURN), MIN_RETURN, MIN_GAIN, small=True)
+    lots = [r for r in lots if r["verdict"] == "buy" and r["chance"] >= QUICK_SELL]
+    lots.sort(key=lambda r: -r["profit"] / (r["cost"] / BASKET_BUDGET + 1 / BASKET_SLOTS))
+    lots = lots[:QUICK_LOTS]
+    cost = sum(r["cost"] for r in lots)
+    return {**QUICK, "rows": lots, "cost": cost, "slots": sum(r["slots"] for r in lots),
+            "profit": sum(r["profit"] for r in lots),
+            "chance": round(sum(r["chance"] * r["cost"] for r in lots) / cost, 3) if cost else 0.0}
+
+
+def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False) -> list[dict]:
+    """The lot each look makes at these cut-offs, and its verdict. `small`: lots that sell within about
+    a day (QUICK_DAYS, QUICK_STACKS)."""
     cut, rate, same = market["cut"], market["rate"], market["same"]
     out = []
     for look in market["looks"]:
@@ -347,6 +373,8 @@ def _lots(market: dict, min_return: float, min_gain: int) -> list[dict]:
         stackable = bool(r["stackable"])
         week = (there["sold_day"] or 0) * sales.WINDOW_DAYS
         cap = max(1, round(week * WEEK_SHARE)) if stackable else 1  # gear: one at a time, sold before the next
+        if small and stackable:
+            cap = max(1, min(round((there["sold_day"] or 0) * QUICK_DAYS), QUICK_STACKS * max(1, r["max_count"] or 1)))
         # the ladder keeps only the cheapest price levels (collect.LADDER_LEVELS): past them more may be
         # listed, from the last level's price up. A stackable good whose whole market of RESET_AUCTIONS
         # or more auctions gets bought out resells at most at the dearest ask there was: when many

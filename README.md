@@ -160,7 +160,9 @@ for what the code and this file call the regular price.
 
   All but the last two are `GET /api/lab/top` (`group`, `by`, `class`, `kind`, `suffix`).
 - **When to sell:** when people buy, by hour of day in your time, and whether it matters when you post
-  (`GET /api/lab/hours`).
+  (`GET /api/lab/hours`). The odds count what ended on whole days only: what sells ends sooner than what
+  doesn't, so counted up to now, the hours before you look always seem the best ones to list in. It also
+  says whether prices change over the day, by category: consumables do, by about 10%.
 - **How to price:** the share of auctions that sell at each price against the usual one
   (`GET /api/lab/sellthrough`).
 - **All items:** search every known item.
@@ -224,6 +226,19 @@ botting, against the game's terms and Blizzard's API terms). One click can't buy
 post a whole bag either; what the addon does is line them up, so each click, or each press of a
 key bound to it (`Bindings.xml`: *Options, Keybindings, AddOns, Itemdex*), does the next one.
 
+**Since 3.0 one button runs the whole routine** (the playbook's *daily routine: fast money* has the
+reasons and numbers). It lists what's ticked at a price that sells, then buys down the automatic list
+with all your gold but a reserve (`/itemdex keep 3`), until there are enough things to sell
+(`/itemdex limit 40`: your auctions, as the auction house counts them, ticked lines in your bags, and
+what's in your mailbox). When one side has nothing left it goes on to the other by itself, and the
+button rests 1.5 seconds first, so a quick press can't do what you haven't read. A tab you click stays
+until your next press. A stack takes one press as well: only *starting* its purchase needs a click in
+this client (`StartCommoditiesPurchase` is marked `HasRestrictions` in Blizzard's API docs,
+`ConfirmCommoditiesPurchase` isn't), so the addon confirms when the final price is no more than the
+button said, and asks for a press of its own when it's more. Should the game block that step after all, the
+addon notices (`ADDON_ACTION_BLOCKED`) and asks for the second press from then on. It also keeps your
+gold over time (`gold` in its saved file), which Your bags draws.
+
 Since 2.9 the window can be dragged bigger (more lines a page; the mouse wheel turns them), the Sell
 tab has a box that ticks every line and a button per bag to show and post one bag only (a stack at a
 time, so what goes up is that bag's), and the Buy tab picks which list to buy from when the file
@@ -234,19 +249,20 @@ list instead, and the game reads it on `/reload`.
 
 ### Itemdex Sync
 
-Itemdex Sync (`itemdex/sync`, version 1.0, for Windows 10 and 11) does the file work, so nothing needs
+Itemdex Sync (`itemdex/sync`, version 1.1, for Windows 10 and 11) does the file work, so nothing needs
 downloading, unzipping or uploading by hand. It's a PowerShell script with a small window and an icon by
 the clock, with nothing to install: the Addon page has it (`/downloads/ItemdexSync.zip`, with the site's
 address in `site.txt`), `Itemdex Sync.cmd` starts it, and `README.txt` in it is its manual.
 
 - **Every hour**, once the site has Blizzard's next snapshot (it asks `GET /api/addon/info`, every minute
   from when one is due), it puts a new `Data.lua` in `_forever_\Interface\AddOns\Itemdex`: that
-  snapshot's prices, and a basket made anew from it (`GET
-  /api/addon/sync?source=&basket=&budget=&slots=&back=&gain=`; without `basket`, prices only), or your
+  snapshot's prices, and the automatic list (`GET /api/addon/sync?v=2&source=&basket=auto`; without
+  `basket`, prices only). Its window has nothing to choose; under *More options* a ready-made basket can
+  take the automatic list's place (`basket=best`..., with `&budget=&slots=&back=&gain=`), or your
   own list, sent from the Addon page, with fresh prices around it (`POST /api/addon/data` with its
-  `list` id, and `baskets` for the rest). Every ready-made basket, and your own list, goes in the file
-  too (`baskets`, with `pick` the one picked in the program), so the game can switch between them
-  (addon 2.9). It installs and updates the addon the same way, from `/downloads/Itemdex.zip`. Files are
+  `list` id, and `baskets` for the rest). The automatic list and your own always go in the file
+  (`baskets`, with `pick` the one picked in the program), and the ready-made ones too once you pick one,
+  so the game can switch between them. Version 1.0, left as it came, gets the automatic list as well. It installs and updates the addon the same way, from `/downloads/Itemdex.zip`. Files are
   replaced whole or not at all.
 - **In game** the Itemdex window says *newer ones are in* once the next snapshot's file should be there,
   and its **Save** button becomes **Refresh** (addon 2.8): a `/reload`, which loads the file and makes the
@@ -285,26 +301,28 @@ address in `site.txt`), `Itemdex Sync.cmd` starts it, and `README.txt` in it is 
 ### At the auction house
 
 **Buying** (*Buy* tab): the line under the list says what the next click does, e.g. "Next: buy 3 x
-Runecloth at 1g 18s each = 3g 54s". Click **Buy**, or **Skip** it. Gear is bought on that click.
-For stackable goods the game first quotes the final price and the button turns into **Confirm
-3g 54s**. The addon cancels the quote if it's over your max, more than 5% above what the scan
-showed (the game's own rule), over the budget or over your gold. A purchase counts only when the
-game confirms it.
+Runecloth at 1g 18s each = 3g 54s". Click **Buy**, or **Skip** it. For stackable goods the game
+first quotes the final price: at what the button said or less it's bought, above it the button turns
+into **Confirm 3g 60s**. The addon cancels the quote if it's over your max, more than 5% above what
+the scan showed (the game's own rule), over a budget or over the gold you can spend. A purchase counts
+only when the game confirms it. The automatic list (`buying.quick`, `GET /api/quick`) goes by expected
+profit ÷ (its share of your gold + its share of the room left under your limit), worked out in the game.
 
-**Selling** (*Sell* tab, where the window opens when nothing is left to buy): everything in your
-bags that can be auctioned, priced item by item. Trade goods, consumables and anything in the sell
-plan start ticked; gear doesn't, unless you type `/itemdex gear on`. Each stackable item is one
+**Selling** (*Sell* tab, where the window opens): everything in your bags that can be auctioned,
+priced item by item. What Itemdex bought, trade goods, consumables and anything in the sell plan start
+ticked; your own gear doesn't, unless you type `/itemdex gear on`. Each stackable item is one
 line, and all of it goes up in one post. Since 2.5 each line has a check mark (it posts) or an X
 (held back; hovering says why) and three prices: **List today** (what it goes up at; grey on an X
 line, the price if you post it anyway), **Lowest now** (the cheapest someone else asks) and
-**Average** (`~` in front: similar gear's; a grey `?`: the rough guess below). **Post** posts the next ticked line, after checking it's
+**Average** (`~` in front: similar gear's; a grey `?`: the rough guess below). **Sell** posts the next ticked line, after checking it's
 still the same item in your bags; **clicking a line**, ticked or not, makes it the next one.
 After each post the button waits 2 seconds ("Wait 2 s"): the auction house turns posts down when
 they come too fast. When it does anyway ("You're doing that too fast" in the error text or system
 chat, or its *IsBusy* error), nothing was posted and the wait doubles, up to 30 seconds, for the
 rest of the visit. It never posts by itself when the wait is over.
-Auctions last 24 hours by default (2, 8 or 24). Hovering a line shows what it was compared with.
-Ticked lines the rules hold back come up after the rest as **Post anyway**, priced 1 copper under
+Auctions last 8 hours by default (2, 8 or 24). Hovering a line shows what it was compared with.
+Lines the rules hold back go up only when you click them (with `patient on`, ticked ones also come up
+after the rest), as **Post anyway**, priced 1 copper under
 the cheapest other seller of the item, or at its average when nobody sells one; **Skip** keeps the
 item (click a skipped line to bring it back). Gear with a random suffix that has no average and
 nothing that adds exactly the same stats gets a **rough guess** instead (since 2.6.1, marked `?`):
@@ -314,7 +332,18 @@ so its average is a floor to ask above; the addon never posts by it on its own. 
 price it by, it can only be skipped. The list is sorted once every price is in, check marks first, or by bag
 (`/itemdex sort bag`, or the button under the list).
 
-| On the auction house now | The addon |
+| On the auction house now | The addon (since 3.0) |
+|---|---|
+| Nobody else lists this item | posts at its average |
+| Someone asks less | posts 1 copper under the cheapest |
+| They all ask more | posts 1 copper under the cheapest, at most 10% over its average |
+| Someone asks less than you paid (after the cut) | posts just under the next one up; after three auctions that came back unsold, 1 copper under the cheapest |
+| A vendor pays about as much, or no average price yet | doesn't post (gear with a random suffix uses similar gear's average) |
+
+`/itemdex patient on` goes by the rules before 3.0, which held out for more than the average. The sell
+plan's row counts either way:
+
+| On the auction house now | The addon, patient |
 |---|---|
 | The file has a sell plan for it (an experiment's plan) | posts at the plan's price, or 1 copper under the cheapest when that's lower, never under the plan's floor |
 | Nobody else lists this item | posts at 150% of average |
@@ -349,8 +378,8 @@ price yet. Each random suffix has its own. The addon never posts below what a ve
 what it paid for the item in the last 30 days (both after the auction house's cut), and your own
 auctions don't count as others.
 
-Commands: `/itemdex` opens the window; `scan` searches again; `high 150`, `band 10`, `undercut 1`
-and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
+Commands: `/itemdex` opens the window; `scan` searches again; `keep 3` and `limit 40` as above;
+`patient on|off`, `high 150`, `band 10`, `undercut 1` and `duration 8` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
 armor to sell; `sort ready|bag` orders the Sell list; `reset` forgets what you bought from the
 current list; `help` lists them all, with the Sell tab's marks. The
 game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button

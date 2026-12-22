@@ -111,8 +111,13 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 
 ### 8. Time-of-day posting
 - **How:** post just before buyers arrive, so ours is cheapest during the rush, not during the night's undercutting.
-- **Signals:** listing hour against sold or not. 168 hours a week: 2 weeks minimum.
-- **Test now:** split identical lots between a morning and an evening post.
+- **Studied on 2026-12-22 (113 hours watched): it hardly matters, except for potions, elixirs, flasks and food.**
+  - **Buyers** spend twice as much an hour around 8 pm Eastern as around 6 am. But 43% of all auctions go up between 5 pm and 1 am too, when 41% of the gold is spent, so each one's odds stay about the same.
+  - **The odds** by the hour of listing ran from 41% to 48%, with early morning on top. Part of that came from when we looked: at 9 am, of the morning's auctions mostly the sold ones have ended. Taking that out leaves about 3 points either way. The site counts whole days now, which avoids it.
+  - **The fee** isn't worth planning around. Of 40 pieces of gear listed for 8 hours, about 2.6g in deposits is lost at the worst hour and 2.4g at the best. Listing for 24 hours instead of 8 costs three times as much.
+  - **Prices** move over the day only for consumables: about 10% higher around 9 pm than around 4 pm Eastern, on Alliance and on Horde. Trade goods move by about 3%, gear by 1%.
+- **So:** list whenever you're there, and keep potions, elixirs, flasks and food for the evening. Waiting 8 hours for the best hour skips a whole round, which sells about 14 of 40, to win about 1 more.
+- **Still open:** weekdays against weekends, and whether this holds after the holidays. That takes two more weeks.
 
 ### 9. Deal sniping
 - **How:** the site's deals: listings 3σ and 25% under a proven regular price.
@@ -126,11 +131,33 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 ### 11. Raid-night and patch speculation
 - **How:** stock consumables before weekly demand peaks or announced changes.
 - **Needs:** 3+ weeks of hourly prices to see the weekly cycle. Watch new Forever items (Heavy Thorium Bar, Elixir of the Owl, Waylaid Crates) for swings.
-- **Flasks, first look (2026-12-21):** they do cost more at raid time, 2 to 7% over the day's median from 8 pm to midnight Eastern, but the 5% cut eats most of that. Buying the cheapest 15% in the afternoon and selling at the cheapest that evening would have made, on average over nine flasks on Alliance: −16% on Thursday, +15% on Friday, −5% on Saturday, +7% on Sunday. Horde swung the same way. In all, about nothing. Experiment E4 tests it on paper.
+- **Flasks, first look (2026-12-21):** they do cost more at raid time, 2 to 7% over the day's median from 8 pm to midnight Eastern, but the 5% cut eats most of that. Buying the cheapest 15% in the afternoon and selling at the cheapest that evening would have made, on average over nine flasks on Alliance: −16% on Thursday, +15% on Friday, −5% on Saturday, +7% on Sunday. Horde swung the same way. In all, about nothing. Experiment E4 tests it on paper. **Potions and elixirs swing more (2026-12-22):** their cheapest listing cost 17% and 18% more from 8 to 11 pm than that afternoon, against 11% for flasks. Buying the cheapest 15% of the 40 best-selling consumables from 1 to 6 pm and selling at the cheapest that evening made, after the cut, +11% on Friday, −4% on Saturday, +13% on Sunday and +2% on Monday (Horde: +12%, −5%, +18%, +2%). About 5 to 7% a day: E4 watches them too.
 
 ### 12–13. Skip for now
 - **Vendor arbitrage:** the 200 best Alliance cases total 49 silver. Use the vendor price only as a safety net.
 - **Bid sniping:** no bids in the data, and snapshots are up to an hour old.
+
+### The daily routine: fast money (added 2026-12-22)
+What the addon does with one button, since the bags of its only player filled up. Gold only grows while it moves, so the routine is built for speed, not for the highest price.
+
+1. **List everything, at the price that sells.** The share of armor auctions on Alliance that sold, by asking price against the usual price (1.36 million ended auctions, 17 to 22 December):
+
+   | Asked | Sold | Gold per listing, usual price = 1 |
+   |---|---|---|
+   | 0.9 to 1× | 41% | 0.39 |
+   | 1 to 1.1× | 31% | 0.32 |
+   | 1.1 to 1.25× | 20% | 0.23 |
+   | 1.25 to 1.5× | 15% | 0.20 |
+   | 1.5 to 2× | 8% | 0.14 |
+
+   Asking more brings in less per listing, before counting the deposit lost each time. Trade goods show the same shape (64% to 16%); for consumables the price matters less. One caution: dear auctions often sit behind cheaper ones, so a lone seller may do better at 1.5× than 8%.
+2. **8-hour auctions.** What sold took about 3 hours on average. A 24-hour auction costs three times the deposit: 8.6% of the resale price of the gear on the buy list, against 2.9%.
+3. **Buy small and quick.** Sell chance 40% or more, one of a piece of gear, and at most half a day's sales or 4 bag slots of anything that stacks. That keeps 42 of the 49 lots on the list, and most of the profit.
+4. **Stop at 40 things to sell.** With more than that, clicks go into relisting. In a simple simulation a higher limit made more gold, so raise it if you have the patience.
+5. **Keep 3g** for deposits: about 30 pieces of gear for 8 hours.
+6. **Don't rush to a vendor.** In the same simulation, giving up after three tries cost about a fifth of the gain, and after two about two fifths. After three, only the price floor goes: from what it cost to what a vendor pays.
+
+**How sure is this?** The shares are measured; the rest is a model run on one morning's list. It says which way each rule pushes, not how much gold you'll make. Your gold on [Your bags](#/bags) is the real test.
 
 ### When not to post
 - **Undercut wars:** Black Lotus has 206 auctions on 65 price levels within 3% of each other. Don't post when the units listed under our price exceed a day of sales.
@@ -198,7 +225,7 @@ One row per lot: experiment, item, house, buy time, units, total cost, post time
 ## 4. What the tools must do
 
 ### The addon
-Today: *Scan list*, one *Buy next* click per auction (two per commodity), then *Scan bag* per bag and one *Post next* per item. Its selling rule refuses to post when anyone sells near average, which blocks flips. Changes, most valuable first:
+Since 3.0 (22 December) most of this list is done: one button and one key run the whole routine, the addon knows what each thing cost, checks live prices, sells from every bag, logs by itself and says how old its data is. Still open: number 6. The list, as it was first written:
 
 1. **Post targets from the plan.** Each `Data.lua` entry carries `exp` ("E1"), `price` (post target), `floor` (never post below) and `note`. The addon posts at min(`price`, cheapest other − 1c), and not under `floor`.
 2. **Know our cost.** Remember what each unit cost. Default `floor` = cost ÷ (1 − cut).

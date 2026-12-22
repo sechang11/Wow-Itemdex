@@ -1089,6 +1089,29 @@ const shop = { rows: [], picked: new Set(), source: '', plan: null, seq: 0 };
 // The buying rule's numbers, as buying.py has them (each plan carries them too, in `rules`). The last two
 // are where the cut-off fields start.
 const BUY_RULES = { min_sell: 0.2, min_return: 0.3, min_gain: 2500 };
+// The automatic list, as the game gets it: the lots, the best first, in a table that starts short.
+async function loadQuick() {
+  const el = $('#quick-list');
+  const source = $('#addon-source').value;
+  let d;
+  try { d = await api('quick', { source }); } catch (e) { el.innerHTML = `<div class="empty">Couldn't load it: ${esc(e.message)}</div>`; return; }
+  if (!el.isConnected || $('#addon-source').value !== source) return;
+  if (!d.rows.length) { el.innerHTML = '<div class="empty">Nothing worth buying in the latest prices. It looks again every hour.</div>'; return; }
+  const row = (r) => `<tr><td><div class="itemcell">${icon(r.icon, r.quality, 24)}<div class="meta"><a class="name ${qClass(r.quality)}"
+      href="#/item/${r.item_id}?source=${esc(source)}&variant=${r.variant_id}">${r.units > 1 ? `${fmtInt(r.units)} × ` : ''}${esc(r.name)}</a>
+      <div class="sub">${esc(gearText(r) || r.class_name || '')}</div></div></div></td>
+    <td class="num">${money(Math.round(r.cost / r.units))}</td><td class="num">${money(r.resale)}</td><td class="num">${share(r.chance)}</td></tr>`;
+  const first = 8;
+  el.innerHTML = `<p class="hist-finding"><b>${fmtInt(d.rows.length)} ${d.rows.length === 1 ? 'thing' : 'things'} for ${money(d.cost)} in all,
+      which should bring about ${money(d.profit)} more than they cost.</b> It buys from the top, as far as your gold goes.</p>
+    <div class="table-scroll"><table class="grid compact"><thead><tr><th>Item</th><th class="num">Buy at</th><th class="num">Sells for</th>
+      <th class="num" title="${esc(CHANCE_HELP)}">How often it sells</th></tr></thead><tbody>${d.rows.slice(0, first).map(row).join('')}</tbody></table></div>
+    ${d.rows.length > first ? `<button type="button" class="ghost more-bars">Show ${fmtInt(d.rows.length - first)} more</button>` : ''}
+    <p class="sub">${esc(d.text)} Only things that sell at least 4 times in 10, for at least 30% more than they cost after all fees.</p>`;
+  const more = $('.more-bars', el);
+  if (more) more.addEventListener('click', () => { $('tbody', el).insertAdjacentHTML('beforeend', d.rows.slice(first).map(row).join('')); more.remove(); });
+}
+
 async function renderAddon(params, seq) {
   const status = await getStatus();
   if (stale(seq)) return;
@@ -1100,8 +1123,8 @@ async function renderAddon(params, seq) {
   shop.source = pickHouse(status, params.source);
   app.innerHTML = `
     <h1>In-game addon</h1>
-    <p class="lede">The Itemdex addon sells what's in your bags and buys good deals at the auction house. It works
-      out the prices; you click every buy and every sale yourself (Blizzard's rule).</p>
+    <p class="lede">One button at the auction house: it sells what's in your bags, then buys what sells fast. It works out every
+      price; you press once per sale and once per buy.</p>
     <div class="panel steps howto-setup">
       <h2>Set it up once: Itemdex Sync</h2>
       <p class="sub">A small program for the Windows PC you play on. It installs the addon, and after every hourly snapshot it
@@ -1110,12 +1133,12 @@ async function renderAddon(params, seq) {
         <li><a class="button primary" href="/downloads/ItemdexSync.zip">Download Itemdex Sync</a> Right-click the zip, <i>Extract All</i>,
           and put the folder somewhere it can stay, like Documents.</li>
         <li>Double-click <b>Itemdex Sync</b> in it. If Windows asks, click <i>Run</i> (or <i>More info</i>, then <i>Run anyway</i>).
-          In its window, check the game folder and your auction house, and pick what to buy and how much to spend a day.</li>
+          In its window, check the game folder and your auction house. There's nothing else to choose.</li>
         <li>Start the game (restart it if it was open: a new addon needs that once). If the AddOns list says <i>Out of date</i>,
           tick <i>Load out of date AddOns</i>.</li>
       </ol>
-      <p><b>From then on:</b> when the Itemdex window in the game says <i>newer ones are in</i>, click its <b>Refresh</b> button (or
-        type <code>/reload</code>). The game only reads new files then, and no program may press it for you.</p>
+      <p><b>From then on it updates by itself,</b> prices and what to buy, every hour. One thing is yours: when the Itemdex window in the
+        game shows a <b>Refresh</b> button, click it. The game only reads new files then.</p>
       <div class="sync-line" id="sync-line"></div>
       <details class="by-hand"><summary>Rather do it by hand, without the program?</summary>
         <ol>
@@ -1133,51 +1156,40 @@ async function renderAddon(params, seq) {
     </div>
     <div class="howto-grid">
       <div class="panel steps howto-card">
-        <h2>Sell what's in your bags</h2>
+        <h2>Then, whenever you play</h2>
         <ol>
-          <li>Open the auction house. The Itemdex window opens next to it. Click <b>Sell</b>, and wait a few seconds while
-            it checks prices.</li>
-          <li>Read the marks: <b>✓</b> means a good price, sell it. <b>✗</b> means others sell it as cheap or cheaper
-            right now, so waiting may pay more. Hover a line to see why.</li>
-          <li>Pick what to sell: tick lines, or the box over the list to tick them all. To sell one bag only, click
-            that bag's icon under the list first.</li>
-          <li>Click <b>Post</b> once per item: each click puts up the next ticked one. Between posts the button
-            waits 2 seconds; that's the auction house's limit.</li>
-          <li>Want to sell an ✗ item anyway? Click its line, then click Post.</li>
-          <li>Done? Click <b>Save</b>.</li>
-          <li>Later, to see what sold: open your mailbox in game (the addon reads the auction house's mail), click
-            <b>Refresh</b> or type <code>/reload</code>, then open <a href="#/bags">Your bags</a> here.</li>
+          <li>Open the auction house. The Itemdex window opens next to it and checks the prices by itself.</li>
+          <li>Press its <b>big button</b>, again and again. Each press sells one thing from your bags. When those are gone,
+            each press buys one thing that sells fast.</li>
+          <li>It says <i>All done</i>? Empty your mailbox: your gold and what you bought are in it. Press on, or come back later.</li>
         </ol>
-        <p class="sub">Weapons and armor start unticked so you don't sell your gear by mistake. Type
-          <code>/itemdex gear on</code> to include them. Drag the window's corner to see more lines at once. To see
-          what your bags are worth first, open <a href="#/bags">Your bags</a>.</p>
+        <p class="sub"><b>Even quicker: a key.</b> In the game, <i>Options, Keybindings, AddOns, Itemdex</i>. One press does one thing. The
+          game allows no more than that, and anything that presses for you can get you banned.</p>
       </div>
       <div class="panel steps howto-card">
-        <h2>Buy cheap, sell for more</h2>
-        <ol>
-          <li>Pick what to buy: a <b>basket</b>, which Itemdex Sync makes anew every hour, or your own list from the
-            <button type="button" class="linkbtn" id="shop-jump">Shopping list</button> below. Pick it in Itemdex Sync's
-            window, or in the game with the button at the top of the Buy tab. New to this? Use <i>First try</i>: a few
-            sure items for 1 gold or less.</li>
-          <li>Open the auction house. Itemdex finds your list by itself. Click <b>Buy</b> for each one. For stacks (cloth,
-            ore, herbs) click <b>Buy</b>, then <b>Confirm</b>.</li>
-          <li>What you buy goes to your mailbox. Take it out, then sell it the way the left side says. Itemdex never
-            sells it for less than you paid.</li>
-          <li>Next hour there's a new list. It never buys more of something while you still have what it bought before.</li>
-        </ol>
-        <p class="sub">It never spends more than your budget (a day's, with an hourly list), or more than the max price for each
-          deal. If a price jumps while you shop, it stops and tells you.</p>
+        <h2>Good to know</h2>
+        <ul>
+          <li><b>Your gold:</b> it keeps 3g back for the auction house's deposits and may use the rest.</li>
+          <li><b>Your bags:</b> it stops buying once you have 40 things to sell, counting auctions, bags and mail. Change both
+            numbers with the two buttons on its <i>Buy</i> tab.</li>
+          <li><b>What it sells:</b> what's ticked. That's everything it bought, and cloth, ore, herbs and the like. Your own gear starts
+            unticked. The box over the list ticks it all.</li>
+          <li><b>When:</b> any time will do. Only potions, elixirs, flasks and food are worth keeping for the evening: <a href="#/when">see why</a>.</li>
+          <li><b>Its price:</b> what the thing usually sells for, or 1 copper under the cheapest. It won't sell for less than it paid,
+            unless the thing came back unsold three times.</li>
+        </ul>
+        <p class="sub"><b>Bags and mailbox full?</b> Press the button until the Sell list is empty: what's for sale leaves your bags. Then empty
+          the mailbox and do it again. Mail waits 30 days, so nothing gets lost.</p>
       </div>
     </div>
-    <p class="note-line howto-keys"><b>Why not one click for everything?</b> The game lets an addon buy or post only when you click
-      or press a key, one at a time. Anything that clicks for you breaks the game's rules and can get you banned. The quick way: give
-      Itemdex a key (<i>Options, Keybindings, AddOns, Itemdex</i>) and press it once per item. It buys or posts the next one on the
-      list each time.</p>
+    <h2 class="section-title">What it would buy right now</h2>
+    <div class="filters"><label class="field" title="The one you'll stand at: your realm type and your faction. Alliance and Horde are separate markets; Blackwater is the neutral one in Booty Bay, Gadgetzan and Everlook."><span>Your auction house</span><select id="addon-source">${houseOptions(status.sources, shop.source)}</select></label></div>
+    <div class="panel lab-body" id="quick-list"><div class="empty">Loading…</div></div>
+    <details class="howto own-list" id="own-list"><summary>Rather pick what to buy yourself?</summary>
     <h2 class="section-title" id="shop-anchor">Shopping list: what's worth buying right now</h2>
     <p class="sub shop-intro">Things that people really buy, listed for less than you'd get for them after all fees. Say how much you want to
       spend, then pick a <b>basket</b>, or tick what you like.</p>
     <form class="filters" id="shop-form" autocomplete="off">
-      <label class="field" title="The one you'll stand at: your realm type and your faction. Alliance and Horde are separate markets; Blackwater is the neutral one in Booty Bay, Gadgetzan and Everlook."><span>Your auction house</span><select id="addon-source">${houseOptions(status.sources, shop.source)}</select></label>
       <label class="field" title="The most to spend on the whole list. The addon stops buying when it's used up."><span>Spend at most (gold)</span><input type="number" name="budget" min="0" step="any" placeholder="no limit"></label>
       <label class="field" title="Free bag slots for what you buy, to post it: gear takes a slot each, goods a slot per full stack."><span>Free bag slots</span><input type="number" name="slots" min="0" step="1" placeholder="no limit"></label>
       <details class="more-filters"><summary>More options</summary><div>
@@ -1210,6 +1222,7 @@ async function renderAddon(params, seq) {
       <li>Only buyouts count, never bids. Hover a column's name to see what it means.</li></ul></div></details>
     <details class="panel howto" id="shop-compare"><summary>What if you asked for more, or less, profit?</summary>
       <div class="howto-body" id="shop-compare-body"></div></details>
+    </details>
     <details class="panel howto"><summary>How does the addon price what you sell?</summary>
     <div class="rules">
       <p><b>Average price</b> is what the item usually sold for on that auction house over the last 7 days: the middle
@@ -1218,19 +1231,20 @@ async function renderAddon(params, seq) {
         market price (the average of the cheapest 15% listed) over the last 14 days, or the long-term average when
         there's no usual price yet. Each random suffix has its own.</p>
       <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
-        <tr><td>The file has a sell plan for it (an experiment's plan)</td><td>posts at the plan's price, or 1 copper
-          under the cheapest when that's lower, never under the plan's floor</td></tr>
-        <tr><td>Nobody else lists this item</td><td>posts high, at 150% of average</td></tr>
-        <tr><td>Others list it at average or cheaper (up to 10% above average counts as average)</td>
-          <td>doesn't post: wait and try again later</td></tr>
-        <tr><td>They're all more than 10% above average</td><td>posts 1 copper under the cheapest</td></tr>
-        <tr><td>Either way, a similar item is listed more than 10% above average but under that price</td>
-          <td>posts 1 copper under it instead</td></tr>
-        <tr><td>No average price yet</td><td>gear with a random suffix uses similar gear's average; anything else
-          doesn't post</td></tr>
+        <tr><td>Nobody else sells one</td><td>lists it at its average</td></tr>
+        <tr><td>Someone sells it for less than that</td><td>lists it 1 copper under the cheapest</td></tr>
+        <tr><td>Everyone else asks more</td><td>1 copper under the cheapest, but at most 10% over its average</td></tr>
+        <tr><td>Someone sells it for less than you paid</td><td>lets that one go first, and lists yours just under the next one up. Once
+          yours came back unsold three times, it follows the cheapest: gold now beats a full bag</td></tr>
+        <tr><td>A vendor pays about as much</td><td>leaves it: sell it to a vendor</td></tr>
+        <tr><td>No average price yet</td><td>gear with a random suffix uses similar gear's average; anything else stays in your bags</td></tr>
+        <tr><td>The file has a sell plan for it (an experiment's plan)</td><td>the plan's price, or 1 copper under the cheapest when that's
+          lower, never under the plan's floor</td></tr>
       </tbody></table>
-      <p class="sub">Similar gear listed at average or cheaper doesn't hold an item back or pull its price down: it's
-        a different item, and a cheap one sells first anyway.</p>
+      <p><b>Why not ask more?</b> Because it hardly sells. Of the armor auctions on this house, about 4 in 10 sell at their average price
+        or just under, and fewer than 1 in 10 at one and a half times it. What sells is gone in about 3 hours, which is why it lists for
+        8 hours: that costs a third of a day's deposit. The numbers are on <a href="#/pricing">How to price</a>. Until version 3 the addon
+        held out for more, and bags filled up; <code>/itemdex patient on</code> brings that back.</p>
       <p><b>Similar gear</b> adds exactly the same stats, and everyone who can wear the item can wear it: the same
         suffix stats, the same <b>item level</b>, slot, armor or weapon type and quality, and a required level the
         same or up to 3 <b>lower</b>, never higher. A leather chest of the Eagle at item level 20 that asks for level
@@ -1239,26 +1253,14 @@ async function renderAddon(params, seq) {
         stats, and only the same size counts. The same item level matters because the game works a suffix's
         numbers out from it: a level up can add a point more of a stat, and that point can be the upgrade someone
         shops for. A higher required level doesn't count because many shoppers only search for what they can
-        wear. The cheapest of them counts as a competitor for 12 hours after the website saw it, so sell with
-        fresh prices.
+        wear.
         <b>Hover a line</b> on the Sell tab to see what it was compared with: its own listings, its other suffixes
         and similar gear.</p>
-      <p><b>Your call wins.</b> On the Sell tab a check mark means the addon posts a line, an X that it holds it back
-        (hover the line to see why). Each line shows three prices: <b>List today</b> (what it goes up at; grey on an X
-        line), <b>Lowest now</b> (the cheapest anyone else asks for this very item; with <b>~</b>, a similar item
-        that set the price) and <b>Average</b>. <b>Click any line</b>, X or not, and Post puts that one up next; an X
-        line goes up as <b>Post anyway</b>, 1 copper under the cheapest other seller of it, or at its average. Gear
-        with a random suffix that has neither, and nothing with exactly the same stats, gets a <b>rough guess</b>
-        (marked <b>?</b>): 150% of the average of gear with the same suffix, slot, type and quality that asks for its
-        level or up to 3 lower, at any item level. That gear adds the same stats or a point less, so it's a floor to
-        ask above, and the addon never posts by it on its own. Ticked X lines also come up after all
-        the others, for you to post anyway or <b>Skip</b>. The list puts check marks first; the button under it
-        switches to your bags' order.</p>
-      <p class="sub">On its own it never posts below what a vendor pays after the auction house's cut, or below what the
-        addon paid for the item in the last 30 days (after the cut): only your Post anyway click can. Your own auctions don't count as others. Weapons and armor
-        start unticked, so nothing you wear goes up by mistake: <code>/itemdex gear on</code> ticks them too. Change the
-        numbers in game: <code>/itemdex high 150</code>, <code>/itemdex band 10</code>, <code>/itemdex undercut 1</code>,
-        <code>/itemdex duration 24</code> (2, 8 or 24 hours). <code>/itemdex help</code> lists the rest.</p>
+      <p><b>Your call wins.</b> Each line on the Sell tab shows three prices: <b>List today</b> (what it goes up at), <b>Lowest now</b>
+        (the cheapest anyone else asks) and <b>Average</b>. A check mark goes up, an X stays (hover it to see why). <b>Click any line</b>,
+        X or not, to make it the next one.</p>
+      <p class="sub">Your own auctions don't count as others. Change the numbers in game: <code>/itemdex keep 3</code>,
+        <code>/itemdex limit 40</code>, <code>/itemdex duration 8</code> (2, 8 or 24 hours). <code>/itemdex help</code> lists the rest.</p>
     </div></details>`;
   const form = $('#shop-form');
   shop.sources = status.sources;
@@ -1266,8 +1268,10 @@ async function renderAddon(params, seq) {
   $('#addon-source').addEventListener('change', (e) => {
     rememberHouse(e.target.value);
     shop.picked = new Set();
+    shop.source = e.target.value;
     sellOptions();
     loadShop();
+    loadQuick();
   });
   const refetch = debounce(() => loadShop(), 300);  // these change the plan itself: the server works it out again
   form.addEventListener('input', (e) => {
@@ -1279,8 +1283,7 @@ async function renderAddon(params, seq) {
   $('#shop-send').addEventListener('click', (e) => sendSync('/list', { house: Number(shop.source), budget: budgetCopper(),
     items: shopPlan().filter((r) => r.buy > 0).map((r) => ({ variant_id: r.variant_id, max: r.max, units: r.buy })) }, e.target));
   $('#sell-download').addEventListener('click', () => downloadData(true));
-  // a button, not a #link: the address's # part is the page
-  $('#shop-jump').addEventListener('click', () => $('#shop-anchor').scrollIntoView({ behavior: 'smooth' }));
+  loadQuick();
   $('#shop-compare').addEventListener('toggle', (e) => { if (e.target.open) loadCompare(); });
   sync.state = 'off';
   drawSync();
@@ -1756,7 +1759,9 @@ function bagsFromFile(text) {
     const ledger = ledgers && ledgers[who];
     out[who] = { t: Number(entry.t) || 0, faction: typeof entry.faction === 'string' ? entry.faction.toLowerCase() : '',
       items: Object.values(entry.items || {}).filter((x) => x && x.id),
-      auctions: !ledgers ? null : Object.values((ledger && ledger.list) || {}).filter((a) => a && typeof a.name === 'string') };
+      auctions: !ledgers ? null : Object.values((ledger && ledger.list) || {}).filter((a) => a && typeof a.name === 'string'),
+      gold: Object.values((saved.gold && saved.gold[who]) || {}).filter((p) => p && p.t > 0 && p.c >= 0)
+        .map((p) => ({ t: Number(p.t), c: Number(p.c) })).sort((x, y) => x.t - y.t) };
   }
   return out;
 }
@@ -1869,10 +1874,8 @@ async function renderBags(params, seq) {
   bags.source = pickHouse(status, params.source);
   app.innerHTML = `
     <h1>Your bags</h1>
-    <p class="lede">What's in your bags, priced on your faction's auction house, with Blackwater beside it for an
-      arbitrage after its 15% cut, and under them your auctions: what you posted with the addon, what sold and for how
-      much, and what came back. The addon saves all that in a file on your PC. Your browser reads it there: only the item
-      numbers go to the website, to look up prices.</p>
+    <p class="lede">How much gold you have, what's in your bags and what it's worth, and what sold. The addon saves all that in a file
+      on your PC, and your browser reads it there: only the item numbers go to the website, to look up prices.</p>
     <div class="panel steps">
       <div class="sync-line" id="bags-sync"></div>
       <p class="sub">The game writes the file only when you click <b>Refresh</b> in the Itemdex window, type
@@ -1943,16 +1946,51 @@ function drawBagsSync() {
   $('#bags-connect').addEventListener('click', (e) => { e.target.disabled = true; connectSync(true, syncBags); });
 }
 
-// What the addon would do with it, roughly: its rules with their default numbers, on the snapshot
+// What the addon would ask for it, roughly: its rules on the snapshot
 const bagHint = (avg, cheapest, vendor, cut) => {
   if (!avg) return ['no average yet', 'Gear with a random suffix may still get one from similar gear in game.'];
-  let price = cheapest === null || cheapest === undefined ? Math.floor(avg * 1.5) : null;
-  if (price === null && cheapest <= avg * 1.1) return ['wait', 'Others list it at or near its average: the addon holds it back.'];
-  if (price === null) price = cheapest - 1;
-  if (vendor && price * (1 - cut) < vendor) return ['vendor it', 'A vendor pays more than this would, after the cut.'];
-  return [`post at ${money(price)}`, cheapest === null || cheapest === undefined ? 'Nobody lists it: 150% of its average.'
-    : 'Others list it well above average: 1 copper under the cheapest.'];
+  if (vendor && vendor / (1 - cut) >= avg) return ['vendor it', 'A vendor pays about as much.'];
+  const alone = cheapest === null || cheapest === undefined;
+  if (!alone && (cheapest - 1) * (1 - cut) < vendor) return [`sell at ${money(avg)}`, 'Its average. Someone sells for less than a vendor pays: that one goes first.'];
+  if (!alone && cheapest - 1 <= avg * 1.1) return [`sell at ${money(cheapest - 1)}`, '1 copper under the cheapest.'];
+  return [`sell at ${money(Math.floor(alone ? avg : avg * 1.1))}`, alone ? 'Its average: nobody else sells one.' : 'A bit over its average: the others ask more.'];
 };
+
+// Your gold, as the addon noted it at every login, reload and visit (3.0 on): now, what changed, and a line.
+function goldPanel(char) {
+  const pts = char.gold || [];
+  if (!pts.length) return '';
+  const now = pts[pts.length - 1];
+  const change = (secs, label) => {
+    const past = pts.filter((p) => p.t <= now.t - secs).pop();
+    if (!past) return '';
+    const d = now.c - past.c;
+    return `<span class="${d < 0 ? 'up' : 'down'}">${d < 0 ? '−' : '+'}${moneyText(Math.abs(d))}</span> in ${label}`;
+  };
+  const changes = [change(86400, 'a day'), change(7 * 86400, 'a week')].filter(Boolean).join(' · ');
+  const w = 600; const h = 70; const top = Math.max(...pts.map((p) => p.c), 1); const span = Math.max(1, now.t - pts[0].t);
+  const xy = pts.map((p) => [((p.t - pts[0].t) / span) * w, h - 4 - (p.c / top) * (h - 10)]);
+  const line = pts.length < 2 ? '' : `<svg class="gold-line" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img"
+      aria-label="Your gold from ${esc(moneyText(pts[0].c))} to ${esc(moneyText(now.c))}"><polyline points="${xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')}"/></svg>
+    <div class="sub gold-ends"><span>${esc(ago(pts[0].t))}: ${moneyText(pts[0].c)}</span><span id="gold-at">most: ${moneyText(top)}</span><span>${esc(ago(now.t))}</span></div>`;
+  return `<section class="panel lab-body gold"><h2 class="lab-h">How much gold do you have?</h2>
+    <p class="hist-finding"><b>${money(now.c)}</b>${changes ? ` · ${changes}` : ''}. What's in your bags and up for sale comes on top.</p>${line}</section>`;
+}
+
+// Pointing at the line says how much it was then.
+function goldHover(el, pts) {
+  const svg = $('.gold-line', el);
+  if (!svg) return;
+  const at = $('#gold-at', el);
+  const rest = at.textContent;
+  svg.addEventListener('mousemove', (e) => {
+    const box = svg.getBoundingClientRect();
+    const t = pts[0].t + ((e.clientX - box.left) / box.width) * (pts[pts.length - 1].t - pts[0].t);
+    const p = pts.reduce((x, y) => (Math.abs(y.t - t) < Math.abs(x.t - t) ? y : x));
+    at.textContent = `${ago(p.t)}: ${moneyText(p.c)}`;
+  });
+  svg.addEventListener('mouseleave', () => { at.textContent = rest; });
+}
 
 async function drawBags() {
   const body = $('#bags-body');
@@ -2060,7 +2098,7 @@ async function drawBags() {
       <td class="num">${here.sold_day === null || here.sold_day === undefined ? '<span class="muted">–</span>' : soldText(here.sold_day)}</td>
       <td class="num">${here.avg ? money(here.avg * line.count) : '<span class="muted">–</span>'}</td>
       <td class="num">${bestCell}</td>
-      <td class="num" title="${esc(why)}">${esc(hint)}</td></tr>`;
+      <td class="num" title="${esc(why)}">${hint}</td></tr>`;
   }
   const when = char.t ? ago(char.t) : 'unknown';
   body.innerHTML = `
@@ -2069,12 +2107,14 @@ async function drawBags() {
       <label class="field"><span>Auction house</span><select name="source">${houseOptions(usable, bags.source)}</select></label>
     </form>
     ${char.faction ? '' : '<p class="sub">This file is from addon 2.4, which didn\'t note your faction: pick your own auction house. Addon 2.5 notes it, and then only your faction\'s house and Blackwater are offered.</p>'}
+    ${goldPanel(char)}
     <div class="panel">
       <div class="results-head"><span>${esc(bags.who)}'s bags, saved ${esc(when)} · ${fmtInt(lines.size)} items ·
         worth ${money(worth)} here at usual prices${gain > 0 ? ` · ${money(gain)} more if the lines that net more at ${esc(awayName)} sell there` : ''}</span></div>
       <div class="table-scroll"><table class="grid bags"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
     </div>
     ${auctionsPanel(auctions, auctionAt, bags.prices, house)}`;
+  goldHover(body, char.gold || []);
   const form = $('#bags-form');
   form.addEventListener('change', async () => {
     if (form.who && form.who.value !== bags.who) { bags.who = form.who.value; bags.prices = null; }
@@ -2996,7 +3036,7 @@ async function marketPage(params, seq, { path, title, lede, draw }) {
 }
 
 const renderWhen = (params, seq) => marketPage(params, seq, { path: 'when', title: 'When to sell', draw: drawWhen,
-  lede: "When buyers are around, and whether it matters when you post. All times are yours." });
+  lede: "Whether the time of day matters: for the odds, the price and the listing fee. All times are yours." });
 
 async function drawWhen(body, st, seq) {
   const data = await api('lab/hours', st);
@@ -3021,21 +3061,71 @@ async function drawWhen(body, st, seq) {
   const [best, worst] = [odds[0], odds[odds.length - 1]];
   const spread = odds.length ? byHour[best].fair_share - byHour[worst].fair_share : 0;
   const days = Math.max(1, Math.round(data.watched_hours / 24));
+  const timed = (data.categories || []).filter((c) => c.swing >= TIMED).sort((x, y) => y.swing - x.swing);
+  const mine = data.prices && data.prices.swing >= TIMED ? data.prices : null;
+  const at = (h) => esc(localHour(h));
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const worth = mine ? `<b>Around ${at(mine.high)}, if you can.</b> These cost about ${pct(mine.swing)} more then than around ${at(mine.low)}, when they're cheapest.`
+    : `<b>Whenever you're there.</b> ${odds.length ? `The best hour beats the worst by only ${Math.round(spread * 100)} points: ${share(byHour[worst].fair_share)} to
+      ${share(byHour[best].fair_share)} sell.` : ''}`;
   body.innerHTML = `
+    <section class="panel lab-body"><h2 class="lab-h">What time should you sell?</h2>
+      <p class="hist-finding">${worth}</p>
+      ${timed.map((c) => `<p><b>Worth timing: ${c.id === 0 ? 'potions, elixirs, flasks and food' : esc(c.name.toLowerCase())}.</b> They cost about ${pct(c.swing)} more
+        around ${at(c.high)} than around ${at(c.low)}, so keep those for then.</p>`).join('')}
+      <p class="sub">Don't wait for a better hour with anything else: a thing that isn't listed can't sell. The listing fee is no reason to either. It's lost only on what
+        doesn't sell, and that hardly changes with the hour. How long you list for changes it a lot: 24 hours cost three times as much as 8.</p></section>
     <section class="panel lab-body"><h2 class="lab-h">When do people buy?</h2>
-      ${busy.length ? `<p class="hist-finding"><b>Mostly around ${esc(localHour(busy[0]))}: about ${fmtInt(roughly(byHour[busy[0]].units))} things an hour.</b> The quietest hour
-        is ${esc(localHour(busy[busy.length - 1]))}, with about ${fmtInt(roughly(byHour[busy[busy.length - 1]].units))}.</p>` : ''}
+      ${busy.length ? `<p class="hist-finding"><b>Mostly around ${at(busy[0])}: about ${fmtInt(roughly(byHour[busy[0]].units))} things an hour.</b> The quietest hour
+        is ${at(busy[busy.length - 1])}, with about ${fmtInt(roughly(byHour[busy[busy.length - 1]].units))}. But sellers come at the same hours, so each thing's odds stay about the same.</p>` : ''}
       <div class="chart lab-chart" id="lab-sold"></div>
       <p class="sub">Things bought an hour, by the hour of day: the average of the ${fmtInt(data.watched_hours)} hours watched so far.</p></section>
-    <section class="panel lab-body"><h2 class="lab-h">Does it matter when you post?</h2>
+    <section class="panel lab-body"><h2 class="lab-h">Does the hour you list change the odds?</h2>
       ${!odds.length ? '' : spread < 0.12
-        ? `<p class="hist-finding"><b>Not much: ${share(byHour[worst].fair_share)} to ${share(byHour[best].fair_share)} sell, whatever the hour.</b> Post when it suits you.</p>`
-        : `<p class="hist-finding"><b>Yes: posted around ${esc(localHour(best))}, ${share(byHour[best].fair_share)} sell. Around ${esc(localHour(worst))}, ${share(byHour[worst].fair_share)}.</b></p>`}
+        ? `<p class="hist-finding"><b>Not much: ${share(byHour[worst].fair_share)} to ${share(byHour[best].fair_share)} sell, whatever the hour.</b></p>`
+        : `<p class="hist-finding"><b>Yes: listed around ${at(best)}, ${share(byHour[best].fair_share)} sell. Around ${at(worst)}, ${share(byHour[worst].fair_share)}.</b></p>`}
       <div class="chart lab-chart" id="lab-listed"></div>
-      <p class="sub">Of the auctions posted in each hour at a normal price (within 10% of the usual one), how many sold. That's ${fmtInt(days)} ${days === 1 ? 'day' : 'days'}
-        of watching so far: the longer, the surer.</p></section>`;
+      <p class="sub">Of the auctions listed in each hour at a normal price (within 10% of the usual one), how many sold. ${data.listed_days
+        ? `Counted over ${fmtInt(data.listed_days)} whole ${data.listed_days === 1 ? 'day' : 'days'}: the more, the surer.`
+        : "Counted up to now, which flatters the last hours: what sells ends sooner than what doesn't. After three days it counts whole days instead."}</p></section>
+    ${data.prices ? `<section class="panel lab-body"><h2 class="lab-h">Do prices change over the day?</h2>
+      <p class="hist-finding"><b>${data.prices.swing >= TIMED ? `Yes, by about ${pct(data.prices.swing)}` : `Hardly: about ${pct(data.prices.swing)}`}.</b>
+        Highest around ${at(data.prices.high)}, lowest around ${at(data.prices.low)}.</p>
+      ${dayLine(order.map((h) => [localHour(h), data.prices.hours[h]]))}
+      <p class="sub">The ${fmtInt(data.prices.items)} best sellers ${st.class ? 'of this category' : 'of all'}, hour by hour over the last week, each against its own price that day.</p></section>` : ''}
+    ${data.categories && data.categories.length ? `<section class="panel lab-body"><h2 class="lab-h">Which kinds of things change price over the day?</h2><div id="lab-swings"></div></section>` : ''}`;
   barChart($('#lab-sold'), sold, { format: (v) => fmtInt(Math.round(v)), label: 'Things bought an hour, by hour of day', unit: 'Bought an hour' });
-  barChart($('#lab-listed'), listed, { format: (v) => `${Math.round(v)}%`, max: 100, label: 'Share sold by the hour posted', unit: 'Sold' });
+  barChart($('#lab-listed'), listed, { format: (v) => `${Math.round(v)}%`, max: 100, label: 'Share sold by the hour listed', unit: 'Sold' });
+  if (data.prices) dayHover(body, order.map((h) => [localHour(h), data.prices.hours[h]]));
+  if ($('#lab-swings')) {
+    barList($('#lab-swings'), [...data.categories].sort((x, y) => y.swing - x.swing).map((c) => ({ value: c.swing, text: `${pct(c.swing)} dearer`, tip: `<div class="t">${esc(c.name)}</div>${fmtInt(c.items)} best sellers`,
+      head: `<div class="itemcell"><div class="meta"><a class="name" href="${esc(hashFor('when', { source: st.source, class: c.id }))}">${esc(c.name)}</a><div class="sub">highest around ${at(c.high)}, lowest around ${at(c.low)}</div></div></div>`,
+      say: `${c.name}: ${pct(c.swing)} dearer around ${localHour(c.high)} than around ${localHour(c.low)}` })));
+  }
+}
+
+const TIMED = 0.06;  // prices that change this much over the day are worth a thought
+
+// A price over the day, against its own average that day: a line from this hour's start, midnight to midnight.
+function dayLine(points) {
+  const w = 600; const h = 120; const v = points.map(([, y]) => y); const lo = Math.min(...v, 0.98); const hi = Math.max(...v, 1.02);
+  const y = (x) => 8 + ((hi - x) / (hi - lo)) * (h - 16);
+  const xy = v.map((x, i) => `${((i / (v.length - 1)) * w).toFixed(1)},${y(x).toFixed(1)}`).join(' ');
+  return `<svg class="gold-line day-line" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Price by hour, against the day's average: ${esc(points.map(([l, x]) => `${l} ${x >= 1 ? '+' : '−'}${Math.abs(Math.round((x - 1) * 100))}%`).join(', '))}">
+      <line x1="0" x2="${w}" y1="${y(1).toFixed(1)}" y2="${y(1).toFixed(1)}"/><polyline points="${xy}"/></svg>
+    <div class="sub gold-ends"><span>${esc(points[0][0])}</span><span>${esc(points[6][0])}</span><span>${esc(points[12][0])}</span><span>${esc(points[18][0])}</span><span>${esc(points[23][0])}</span></div>
+    <div class="sub day-at">The dashed line is the day's average. Point at the line for an hour's price.</div>`;
+}
+
+function dayHover(el, points) {
+  const svg = $('.day-line', el); const at = $('.day-at', el); const rest = at.textContent;
+  svg.addEventListener('mousemove', (e) => {
+    const box = svg.getBoundingClientRect();
+    const [label, x] = points[Math.max(0, Math.min(points.length - 1, Math.round(((e.clientX - box.left) / box.width) * (points.length - 1))))];
+    const d = Math.round((x - 1) * 1000) / 10;
+    at.textContent = `Around ${label}: ${d === 0 ? 'the average' : `${Math.abs(d)}% ${d > 0 ? 'over' : 'under'} the day's average`}`;
+  });
+  svg.addEventListener('mouseleave', () => { at.textContent = rest; });
 }
 
 const renderPricing = (params, seq) => marketPage(params, seq, { path: 'pricing', title: 'How to price', draw: drawPricing,

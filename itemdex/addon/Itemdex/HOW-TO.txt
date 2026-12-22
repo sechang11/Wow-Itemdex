@@ -1,22 +1,23 @@
 ITEMDEX FOR WOW: FOREVER - HOW TO USE IT
 =========================================
 
-Itemdex buys the shopping list you pick on the Itemdex website, and prices and posts what's in
-your bags. Every purchase and every post is one click of yours, or one press of a key you bind to
-it: Itemdex never buys or posts by itself (Blizzard doesn't allow addons to, and it shouldn't). So
-one click can't buy a whole list or post a whole bag: the game takes one buy or one post per click
-or key press, whatever the addon. Anything that clicks or presses for you breaks the game's rules
-and can get your account banned. What Itemdex does instead: it works out the whole list, and each
-click (or press of your key) does the next one.
+Itemdex makes gold at the auction house with one button. Each press does one thing:
+  1. It sells: what's ticked in your bags goes up, one auction per press.
+  2. Then it buys: things listed for less than they sell for, one purchase per press.
+  3. It says "All done"? Empty your mailbox: your gold and what you bought are in it. Then press on,
+     or come back later.
+You press; it works out the rest. The game allows an addon one purchase or one post per click or key
+press, so no addon can do a whole list at once. Anything that presses for you breaks the game's
+rules and can get your account banned.
 
 
 THE EASY WAY: ITEMDEX SYNC
 --------------------------
 Itemdex Sync is a small program for the Windows PC you play on (from the website's Addon page). It
-installs and updates this addon, and after every hourly auction house snapshot it puts fresh prices,
-and a fresh list of what's worth buying if you want one, in the addon's folder. With it running, skip
-sections 1 and 2: when the Itemdex window says "newer ones are in", click its Refresh button (or type
-/reload) to load them. That click is the only step left, as the game reads new files only then.
+installs and updates this addon, and every hour it puts the newest prices, and what's worth buying,
+in the game's folder. There's nothing to choose in it. One thing is yours: when the Itemdex window in
+the game shows a "Refresh" button, click it (or type /reload), as the game reads new files only then.
+With Itemdex Sync running, skip sections 1 and 2.
 
 
 1. INSTALL BY HAND (once)
@@ -59,186 +60,110 @@ sections 1 and 2: when the Itemdex window says "newer ones are in", click its Re
 
 3. AT THE AUCTION HOUSE
 -----------------------
-Open the auction house. The Itemdex window opens next to it (drag it anywhere: it remembers) and
-starts searching by itself. While it searches, the auction house window's own list may change;
-that's Itemdex. The "Itemdex" button under the auction house window, or /itemdex, opens and closes
-the window. Escape closes it too.
+Open the auction house. The Itemdex window opens next to it and checks prices by itself: first what's
+in your bags, then what's worth buying. While it searches, the auction house window's own list may
+change; that's Itemdex. Drag the window anywhere: it remembers. Escape closes it, and the "Itemdex"
+button under the auction house window opens it again.
 
-The window, top to bottom:
-  Prices for ... made ...   Which Data.lua is loaded. Check it's your auction house. With Itemdex
-                            Sync, "newer ones are in" means the next hour's prices are there: click
-                            Refresh.
-  Buy / Sell                The two tabs. With nothing left to buy, it opens on Sell.
-  List (Buy tab)            Which list Buy buys from, with Itemdex Sync: click it to pick another
-                            (see BUYING).
-  24 Hours (Sell tab)       How long your auctions last. Click to change: 2, 8 or 24 hours.
-                            Longer auctions cost a bigger deposit.
-  Scan list / Scan bags     Searches again. It never buys or posts.
-  ?                         Prints the settings and commands in chat.
-  Budget line               Budget, spent and left for this Data.lua, or for today with one of
-                            Itemdex Sync's hourly lists ("a day"); what you bought or posted this
-                            visit, and which list; "scanning 4/12..." while it searches.
-  The list                  What's next is highlighted. Hover a line for the item's tooltip; on
-                            the Sell tab it also shows what Itemdex compared the item with and why
-                            it will or won't post it. 12 lines a page at first: drag the window's
-                            bottom-right corner for more. The mouse wheel turns the pages.
-  Box over the list (Sell)  Ticks every line shown, or unticks them all.
-  Under the list (Sell)     The pages, then "All" and a button per bag: click a bag to show and
-                            post only what's in it (see SELLING). Then "Sort: ready" or
-                            "Sort: bags": click to switch.
-  The line under the list   Says exactly what the big button does next, and why.
-  Big button                Buy, Confirm, Post or Confirm post.
-  Skip                      Leaves that one out (for this visit) and moves on.
-  Save / Refresh            Same as /reload: the game saves what Itemdex counted, your bags and your
-                            auctions, and loads the newest prices and list. "Save" shows up once
-                            you've bought or posted, "Refresh" when Itemdex Sync has newer ones.
-  Last line                 What just happened. Important messages also go to chat.
+Press the big button. The line over it always says what the next press does, for example
+      Next: post 20 x Thorium Ore at 1g 99s each (8 Hours)
+      just under the cheapest, 2g 0s 0c
+or    Next: buy 1 x Gypsy Tunic of the Eagle at 1g 5s each = 1g 5s
+      Should sell for about 2g each
+Don't want that one? Skip leaves it out for this visit.
 
-A KEY FOR BUY AND POST
-- Escape > Options > Keybindings > AddOns > Itemdex. Give "Buy or post the next one" a key you
-  don't use for anything else (or Shift + mouse wheel). Each press does what one click on the big
-  button does: one buy, one confirm or one post. You can also bind "Skip the next one" and "Open
-  or close the Itemdex window".
-- The key works only with the auction house open. Pressed elsewhere, it says so in chat.
-- Updated from an older Itemdex and the key isn't in the list? Restart the game once.
+A KEY IS QUICKER
+- Escape > Options > Keybindings > AddOns > Itemdex. Give "Sell or buy the next thing" a key you don't
+  use for anything else (or Shift + mouse wheel). One press does one thing, like a click.
+- It works only at the auction house. Not in the list after an update? Restart the game once.
 - For a macro: /click ItemdexActionButton clicks the big button.
 
+BAGS AND MAILBOX FULL?
+- Press the button until the Sell list is empty: what's for sale leaves your bags. Then empty the
+  mailbox, and do it again. Mail from the auction house waits 30 days, so nothing gets lost.
+- Itemdex won't buy more until you have fewer than 40 things to sell.
 
-BUYING (Buy tab)
-- The line under the list shows the next purchase, for example
-      Next: buy 3 x Runecloth at 1g 18s each = 3g 54s
-- Click Buy.
-  * Gear and other single items: that click buys it.
-  * Stackable goods (cloth, ore, herbs, potions...): the game first works out the final price and
-    the button turns into "Confirm 3g 54s". Click it to pay. If the final price is over your max,
-    more than 5% above what was shown, or over your budget, Itemdex cancels it and tells you.
-    The game's price quote only lasts a little while: if it runs out, click Buy again.
-- Click again for the next one, or Skip it.
-- What it buys: only what's on your list; only at or under your max price each; never more than the
-  count you picked; never past your budget; never more gold than you have; never your own auctions.
-  What you buy arrives in your mailbox. Spending and counts are kept per Data.lua.
-- Pick the list in game: with Itemdex Sync, the file holds every ready-made list (Most profit,
-  Surest sellers, Fewest clicks, First try) and your own, if you sent one from the website. The
-  List button at the top of the Buy tab says which one Buy buys from: click it and pick another,
-  and Itemdex searches for that one. "Nothing: only sell" buys nothing. Your pick stays until you
-  pick another, here or in Itemdex Sync's window (its pick then counts, as the newer one).
-- With one of Itemdex Sync's hourly lists: the budget is a day's (it starts over at midnight, your
-  time), and the list starts over with every snapshot. It never buys more of an item than is worth
-  having at once while what it bought in the last 14 days is unsold ("you have 1 unsold: sell
-  first"). A sale counts once the auction house's mail about it has been in your open mailbox. Your
-  own list, sent from the website, keeps its counts and its budget until you send another.
+YOUR GOLD
+- It keeps 3g back, for the deposits you pay when you sell, and may use the rest. On the Buy tab,
+  "Keep 3g" changes that: click for more, right-click for less.
+- "Limit 40" is how many things you'd have to sell at most: auctions, what's ticked in your bags, and
+  what's in your mailbox. With that many it stops buying until some have sold.
+- It notes your gold at every visit. The website's Your bags page draws it, once the game has saved
+  (Refresh, /reload or logout).
 
 
 SELLING (Sell tab)
-- Click Sell. Itemdex lists what in your bags can go on the auction house and checks each price.
+- What goes up: what's ticked. That's everything Itemdex bought, and cloth, ore, herbs, potions and the
+  like. Your own gear and other things start unticked: tick what you want to sell (it remembers). The
+  box over the list ticks every line.
+- What it asks:
+    nobody else sells one              what it usually sells for (its average)
+    someone asks less than that        1 copper under the cheapest
+    everyone else asks more            1 copper under the cheapest, 10% over its average at most
+    someone asks less than you paid    that one sells first; yours goes just under the next one up.
+                                       Came back unsold three times: it follows the cheapest
+    a vendor pays about as much        it stays in your bags: sell it to a vendor
+  Why not ask for more? On the live auction house, about 4 in 10 pieces of armor sell at their average
+  or just under it, and fewer than 1 in 10 at one and a half times that. Gold that comes back quickly
+  can be used again.
 - Each line has a mark and three prices:
-      check mark   Itemdex posts it at List today when you click Post
-      X            Itemdex holds it back for now (hover the line to see why)
+      check mark   it goes up at List today when you press
+      X            it stays (hover the line to see why)
       hourglass    still checking its price
-      List today   what it goes up at now: 150% of its average when nobody else lists it, else
-                   just under the cheapest seller, or the plan's price. Grey on an X line: the
-                   price it goes up at only if you post it anyway.
-      Lowest now   the cheapest anyone else asks for this very item ("none": nobody else sells
-                   one). "~" in front: a similar item (below) that set the price instead
-      Average      what it sold for lately; "~" in front: similar gear's average, when it has
-                   none of its own; a grey "?" in front: a rough guess (below), when there's
-                   neither
-  The legend over the list says the same; hover it for the selling rules' numbers.
-- Ticked items get posted. Trade goods and consumables start ticked, and so does anything in the
-  website's sell plan. Gear and everything else start unticked, so nothing you wear goes up by
-  mistake; type /itemdex gear on to tick weapons and armor too. Click a box to change it: Itemdex
-  remembers your choice for that item. The box over the list ticks every line shown (or unticks
-  them all).
-- Sell one bag: click its button under the list ("All" shows every bag again). The list then shows
-  only what's in that bag, and Post puts up only what's ticked in it: click the bag, tick the box
-  over the list, then click Post (or press your key) once per line. Stackable goods go up a stack
-  at a time from that bag, so what goes up is that bag's own, never what you keep in another.
-- The line under the list shows the next post, the reason for the price and the deposit, e.g.
-      Next: post 20 x Thorium Ore at 1g 99s each (24 Hours)
-      just under the cheapest, 2g 0s 0c - deposit 1s 20c
-  Click Post. Stackable goods: everything you carry of it goes up in one auction (with one bag
-  shown, a stack at a time). Gear: one item per click.
-- After each post the button says "Wait 2 s" and counts down: the auction house turns posts down
-  when they come too fast ("You're doing that too fast", "The Auction House is busy"). If it
-  turns one down anyway, nothing was posted, the item stays in your bags, and the wait doubles
-  (4, 8, 16... up to 30 seconds) for the rest of that visit. Itemdex only waits: the next post is
-  still your click.
-- Click any line, ticked or not, check mark or X, to make it the next one: it's highlighted and
-  the big button posts it. Click it again to let go. An X line goes up at its grey List today
-  price:
-      Post anyway? 5 x Healing Potion at 79c each (24 Hours)
-      Held back: others sell at or near the average (80c)
-  That price is just under the cheapest other seller of this item, or its average. Gear with a
-  random suffix that has neither, and nothing that adds exactly the same stats (see Similar gear
-  below), gets a rough guess instead, marked "?" on the line:
-      Post anyway? 1 x Gypsy Tunic of the Eagle at 1g 65s each, a rough guess (24 Hours)
-  It's 150% of the average of gear with the same suffix stats, slot, armor or weapon type and
-  quality that asks for its required level or up to 3 lower, at any item level. That gear adds
-  the same stats or a point less, so its average is a floor to ask above, not a match: Itemdex
-  never posts by it on its own. With nothing at all to base a price on, "Post anyway" stays off:
-  post it from the auction house's own Sell tab if you like.
-- Without a click, Post walks down the ticked lines: check marks first, then the X's, one by one,
-  for you to post anyway or Skip. A skipped line says so; click it to bring it back.
-- The list is sorted once every price is in, so lines don't move while you work: check marks
-  first (ticked ones first), then X's. "Sort: bags" (the button under the list, or
-  /itemdex sort bag) keeps your bags' order instead.
-- Sometimes the game asks you to confirm a post (before the weekly maintenance it warns that
-  unsold auctions come back early and you lose the deposit). The button then says "Confirm post":
-  click it to post anyway, or Skip.
-- Before every post Itemdex checks that the item is still in your bags and is still the same item
-  (if you moved it, it finds it). If the amount changed, it shows the new amount and waits for
-  another click. Prices older than 10 minutes are checked again first.
+      List today   what it goes up at now
+      Lowest now   the cheapest anyone else asks for this very item
+      Average      what it sold for lately; "~" in front: similar gear's, when it has none of its own; a
+                   grey "?" in front: a rough guess, when there's neither
+- Click any line, ticked or not, to make it the next one. An X line goes up at its grey price.
+- One bag only: click its button under the list ("All" shows every bag again).
+- Auctions last 8 hours: what sells mostly goes within 3, and 24 hours cost three times the deposit.
+  The button next to the tabs changes it (2, 8 or 24 hours).
+- After each post it waits 2 seconds: the auction house turns posts down when they come faster. If it
+  turns one down anyway, nothing was posted, and the wait doubles for that visit.
+- Sometimes the game asks you to confirm a post (before the weekly maintenance). The button then says
+  "Confirm": the game's own "Confirm post" question, answered here.
+- Before every post it checks that the item is still in your bags. Prices older than 10 minutes are
+  checked again first. Your own auctions don't count as someone else's.
+- Similar gear: a green with a random suffix ("of the Eagle") that has no sales of its own is priced by
+  gear that adds exactly the same stats (same suffix size, item level, slot, armor type and quality)
+  and that everyone who can wear yours can wear.
 
-How Itemdex prices what you sell, in this order:
-  1. The website's sell plan has a price for it    -> that price, or 1 copper under the cheapest
-                                                      if that's lower now; never under the plan's
-                                                      floor (the line shows the plan's note)
-  2. No average price for it                       -> gear with a random suffix uses the average
-                                                      of similar gear (below); anything else is
-                                                      not posted
-  3. Nobody else lists this item                   -> 150% of the average: priced high
-  4. Others list it at or under the average + 10%  -> not posted: wait, and scan again later
-  5. They're all higher than that                  -> 1 copper under the cheapest
-  6. Either way, a similar item listed above the
-     average + 10% but under that price            -> 1 copper under it instead
-  Similar gear at or under the average + 10% doesn't hold an item back or pull its price down:
-  it's a different item. Never at a price that earns less than a vendor would pay, or less than
-  Itemdex paid for the item in the last 30 days, after the auction house's cut (5%, or 15% at
-  Blackwater). Your own auctions don't count as someone else's.
 
-Similar gear: green and blue gear with a random suffix ("of the Eagle") is compared only with gear
-that adds exactly the same stats and that everyone who can wear it can wear too:
-  - the same suffix stats: more than the same name, since "of the Eagle" comes in six sizes, some
-    adding a third fewer stats than others, and only the same size counts
-  - the same item level: the game works a suffix's numbers out from the item's level, so one a
-    level up can add a point more of a stat, and that point can be the upgrade someone shops for
-  - the same slot, armor or weapon type (never a cloth robe for a leather chest) and quality
-  - a required level the same as its own or up to 3 lower, never higher: not everyone who can
-    wear your item can wear one that asks for a higher level, and many shoppers only search for
-    what they can wear
-So a leather chest of the Eagle at item level 20 that asks for level 15 compares with other leather
-chests of the Eagle, same size, at item level 20 that ask for level 12 to 15. The website lists
-them in Data.lua. Their cheapest listing counts as a competitor (rule 6) for 12 hours after the
-website saw it; after that only their average counts. The website's listings of your item itself
-don't count here: the scan sees those, fresh, without yours.
+BUYING (Buy tab)
+- What it buys: things that sell at least 4 times in 10, for at least 30% more than they cost, after the
+  auction house's cut and the deposits. A little of each: one of a piece of gear, and of cloth or ore no
+  more than sells in half a day. The list is made anew every hour.
+- The most profit for your gold comes first. It never pays more than its price for each thing, never
+  buys your own auctions, and buys no more of something while what it bought before is unsold.
+- One press buys. For stacks (cloth, ore, herbs) the game works out the final price first: when that's
+  what the button said, or less, it's bought; when it's more, the button asks "Confirm" with the new
+  price, and your next press pays it.
+- What you buy arrives in your mailbox.
+- Your own list, picked on the website: a button at the top of the Buy tab switches between the lists.
 
-Hover a line to see what Itemdex compared it with: its average, who else lists it now, its
-other suffixes, similar gear's average and cheapest listing, and what it decided.
+
+THE WINDOW'S OTHER BUTTONS
+  Scan bags / Scan list     Checks the prices again. It never buys or posts.
+  Save / Refresh            Same as /reload: the game saves what Itemdex noted (your bags, auctions and
+                            gold) and loads the newest prices. "Refresh" shows when newer ones are in.
+  Sort                      Under the Sell list: what's ready first, or the way your bags hold it.
+  ?                         Prints the settings and commands in chat.
+  The corner                Drag it for a bigger window. The mouse wheel turns the pages.
 
 
 SLASH COMMANDS (defaults in brackets)
-  /itemdex                 open or close the window (the Itemdex button does the same)
-  /itemdex scan            search for your list and price your bags (the Scan button)
-  /itemdex high 150        nobody else lists it: post at this % of the average [150], 101 to 500
-  /itemdex band 10         don't post if someone sells within this % above the average, or cheaper
-                           [10], 0 to 100
-  /itemdex undercut 1      how many copper under the cheapest [1], 1 to 10000
-  /itemdex duration 24     auction length in hours: 2, 8 or 24 [24] (the button on the Sell tab)
-  /itemdex autoscan on     search by itself when the auction house opens [on]; "off" to stop
-  /itemdex gear on         tick weapons and armor to sell, like trade goods [off]
-  /itemdex sort bag        order the Sell list as your bags hold it; "ready" for check marks
-                           first [ready] (the button under the list)
-  /itemdex reset           forget what you bought from the current list (its budget, or today's, starts over)
+  /itemdex                 open or close the window
+  /itemdex keep 3          gold it never spends on buying [3]
+  /itemdex limit 40        stop buying with this many things to sell [40]
+  /itemdex duration 8      auction length in hours: 2, 8 or 24 [8]
+  /itemdex undercut 1      how many copper under the cheapest [1]
+  /itemdex gear on         tick your own weapons and armor to sell, too [off]
+  /itemdex autoscan off    don't search by itself when the auction house opens [on]
+  /itemdex sort bag        order the Sell list as your bags hold it, or "ready" [ready]
+  /itemdex patient on      hold out for more, as before version 3: 150% of the average when nobody else
+                           sells one, and nothing at all while others sell within 10% of it. Bags fill
+                           up faster [off]. /itemdex high 150 and /itemdex band 10 are its numbers
+  /itemdex reset           forget what you bought from the current list
   /itemdex help            this list, in chat (the ? button)
 
 
@@ -259,6 +184,10 @@ MESSAGES
   "didn't go through", "The auction house refused..."
         Nothing was bought. Click Scan list to check prices again.
   "The price quote ran out"                   Click Buy for a fresh quote.
+  "You have 42 things to sell already (your limit: 40)"
+        Sell first, or raise the limit: the "Limit 40" button on the Buy tab.
+  "What's left costs more than the 2g you can spend (Itemdex keeps 3g for deposits)"
+        Sell something, or keep less back: the "Keep 3g" button on the Buy tab.
   "What's left on your list costs more than your budget has left", "budget ... is used up"
         Raise the budget (in Itemdex Sync's window, or on the website and download a new Data.lua), or
         type /itemdex reset.
@@ -279,9 +208,9 @@ MESSAGES
         for this visit.
   "Itemdex has no price to suggest for ..."   Post it from the auction house's own Sell tab, or
                                               Skip it.
-  "You have 15 x ... now. Check the line above, then click Post again."
-        Your bags changed since the scan. Nothing was posted.
-  "The price for ... is over 10 minutes old; checking it again"   Click Post once it shows a price.
+  "You have 15 x ... now. Check the line above, then click Sell again."
+        Your bags changed since the check. Nothing was posted.
+  "The price for ... is over 10 minutes old; checking it again"   Click Sell once it shows a price.
   "The auction house isn't taking new auctions right now"          Maintenance is coming.
   "This visit: bought ... Type /reload to save"
         The game saves addon data only on /reload or logout. If the game crashes first, Itemdex
@@ -290,8 +219,8 @@ MESSAGES
 
 SAFETY
 - One click makes at most one purchase or one post. Nothing is bought or posted on a timer.
-- Your budget and max prices are checked before every purchase; for stackable goods the final
-  price is checked again before you confirm.
+- Your gold and its highest price are checked before every purchase. For stackable goods the final price
+  is checked too: it never pays more than the button said without another press of yours.
 - Itemdex keeps a log of what it bought and posted (time, item, amount, price) in
   ...\_forever_\WTF\Account\<your account>\SavedVariables\Itemdex.lua, under "log".
 

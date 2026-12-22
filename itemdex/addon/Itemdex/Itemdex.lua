@@ -15,9 +15,18 @@
 -- (SaveBags) and auctions: what it posted, and what the auction house's mail said became of it
 -- (ReadMail, when you open your mailbox).
 --
--- Selling rules, in order (change the numbers with /itemdex):
+-- One button (or key) does it all, one thing per press: it lists what's ticked in your bags, then buys
+-- down the list, with all your gold but what you keep back for deposits (`keep`), until you have
+-- `limit` things to sell.
+--
+-- What it asks (FastPrice): a price that sells. Its usual price; 1c under the cheapest other seller when
+-- that's lower; a bit over it when everyone else asks more. Never under what a vendor pays, nor under
+-- what Itemdex paid until it came back unsold three times. Until 3.0 it held out for more, and held back
+-- whatever others sold near the average: bags filled up. /itemdex patient on brings that back:
+--
+-- Patient selling rules, in order (change the numbers with /itemdex):
 --   the sell plan has a price for it            -> that price, or `undercut` under a cheaper seller,
---                                                  never under the plan's floor
+--   (patient or not)                               never under the plan's floor
 --   no average price for the item               -> for random-suffix gear, the average of similar gear
 --                                                  (same suffix stats, slot, type, quality and item
 --                                                  level, so exactly the same added stats, and a
@@ -46,8 +55,15 @@ local MIN_HEIGHT = 500            -- the smallest it gets (8 lines); drag its co
 local MAX_WIDTH, MAX_HEIGHT = 900, 1600
 local ROW_H, ROW_TOP = 30, -104
 local BOTTOM = 156                -- under the list: the page and bag buttons, what's next, Buy/Post, the message
-local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false, sort = "ready" }
-local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 } }
+local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 2, autoscan = true, gear = false, sort = "ready",
+                   patient = false, keep = 30000, limit = 40 }  -- keep: copper; limit: things to sell at once
+local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 }, keep = { 0, 10 ^ 9 }, limit = { 1, 500 } }
+local FAST = { tries = 3,            -- came back unsold this often: no more holding out for what it cost
+               over = 1.10,          -- everyone else asks more: this much over the usual price at most
+               pause = 1.5,          -- seconds the button rests when it goes from selling to buying, or back
+               keeps = { 0, 1, 3, 5, 10, 20, 50, 100 },           -- the Keep button's choices, in gold
+               limits = { 10, 20, 30, 40, 60, 80, 100, 150 } }    -- the Limit button's
+local My = {}                     -- what you have: gold to spend, things to sell already (helpers)
 local WAIT = 10                   -- seconds to wait for the auction house to answer
 local STALE = 600                 -- a sell price older than this is checked again before posting
 local MORE_PAGES = 3              -- extra pages of results to ask for when an item is busy
@@ -472,6 +488,72 @@ local function Ledger()
   return l
 end
 
+-- The gold Itemdex may spend: all but what you keep back for the auction house's deposits.
+function My.Purse()
+  return math.max(0, GetMoney() - settings.keep)
+end
+
+-- Things waiting in your mailbox: as many as your last visit showed, and what was bought since.
+function My.Waiting()
+  return type(settings.waiting) == "table" and tonumber(settings.waiting[Who()]) or 0
+end
+
+function My.SetWaiting(n)
+  if type(settings.waiting) ~= "table" then settings.waiting = {} end
+  settings.waiting[Who()] = n
+end
+
+-- Your auctions still up, by Itemdex's own record: used until the auction house says (My.auctions).
+local function Up()
+  local n, now = 0, time()
+  for _, a in ipairs(Ledger().list) do
+    if not a.outside and not a.expired and not a.canceled and (tonumber(a.sold) or 0) < (tonumber(a.qty) or 1)
+      and now < (tonumber(a.t) or 0) + (tonumber(a.hours) or 24) * 3600 then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+-- Everything you have to sell already: auctions up, what's ticked in your bags, what's in your mailbox.
+function My.Stock()
+  local n = (My.auctions or Up()) + My.Waiting()
+  for _, row in ipairs(sell.rows) do
+    if row.checked and (row.state == "searching" or row.state == "skipped"
+        or (row.state == "ready" and (row.price or settings.patient))) then  -- not what a vendor pays more for
+      n = n + 1
+    end
+  end
+  return n
+end
+
+-- How often this item came back unsold lately.
+function My.CameBack(key)
+  local n, since = 0, time() - STOCK_DAYS * 86400
+  for _, a in ipairs(Ledger().list) do
+    if (tonumber(a.expired) or 0) >= since and a.id and Key(a.id, SuffixOf(a.link)) == key then n = n + 1 end
+  end
+  return n
+end
+
+-- Your gold over time, for the website's Your bags page: a point an hour at most, per character.
+function My.SaveGold()
+  if type(settings) ~= "table" then return end
+  if type(settings.gold) ~= "table" then settings.gold = {} end
+  local l = settings.gold[Who()]
+  if type(l) ~= "table" then
+    l = {}
+    settings.gold[Who()] = l
+  end
+  local last = l[#l]
+  if type(last) == "table" and time() - (tonumber(last.t) or 0) < 3600 then
+    last.c = GetMoney()
+  else
+    l[#l + 1] = { t = time(), c = GetMoney() }
+  end
+  while #l > 500 do table.remove(l, 1) end
+end
+
 function RecordPost(p)
   local d, row = Data(), p.row
   local list = Ledger().list
@@ -534,8 +616,11 @@ function ReadMail()
   if type(settings) ~= "table" or not (GetInboxNumItems and GetInboxHeaderInfo and GetInboxInvoiceInfo) then return end
   local l, now = Ledger(), time()
   local seen, sold, got, back = {}, 0, 0, 0
-  for i = 1, tonumber((GetInboxNumItems())) or 0 do
-    local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
+  local shown, total = GetInboxNumItems()
+  local items = math.max(0, (tonumber(total) or 0) - (tonumber(shown) or 0))  -- mail past what the box shows: things, most likely
+  for i = 1, tonumber(shown) or 0 do
+    local _, _, _, subject, money, _, daysLeft, holds = GetInboxHeaderInfo(i)
+    if (tonumber(holds) or 0) > 0 then items = items + 1 end
     local invoice, itemName, _, bid, _, _, consignment, _, _, _, n = GetInboxInvoiceInfo(i)
     local kind, name, count, total, cut
     if invoice == "seller" and type(itemName) == "string" then  -- "Auction successful" ("Sale Pending" comes first: not it)
@@ -577,6 +662,7 @@ function ReadMail()
       end
     end
   end
+  My.SetWaiting(items)
   if sold > 0 then wipe(buy.unsold) end
   if sold > 0 or back > 0 then
     local news = {}
@@ -648,11 +734,12 @@ Next = function()
     job = table.remove(search.queue, 1)
   until not job or job.token.live
   if not job then return end
-  if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then
+  local due = My.PressDue()
+  if due or (AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady()) then
     table.insert(search.queue, 1, job)  -- AUCTION_HOUSE_THROTTLED_SYSTEM_READY calls Next again
     if not search.retry then
       search.retry = true
-      C_Timer.After(1, function()
+      C_Timer.After(due and 0.3 or 1, function()
         search.retry = false
         Next()
       end)
@@ -675,6 +762,23 @@ end
 local function Enqueue(job)
   table.insert(search.queue, job)
   Next()
+end
+
+-- How many auctions you have up, asked of the auction house: like a search, it changes nothing.
+function My.AskAuctions()
+  if not AH.QueryOwnedAuctions then return end
+  Enqueue({ kind = "mine", token = NewToken(nil), send = function() AH.QueryOwnedAuctions({}) end,
+            read = function() return nil end, done = function(n) if n then My.auctions = n end end })
+end
+
+function My.AuctionsArrived()
+  local n = 0
+  for i = 1, AH.GetNumOwnedAuctions() or 0 do
+    local a = AH.GetOwnedAuctionInfo(i)
+    if a and a.status ~= 1 then n = n + 1 end  -- 1: sold, its gold on the way
+  end
+  My.auctions = n
+  if search.job and search.job.kind == "mine" then Finish(search.job, n) end
 end
 
 -- Commodities (stackable goods) come back as price levels, other items as single auctions.
@@ -837,7 +941,7 @@ end
 -- gold you have. Commodities are cut to fit; a single auction is all or nothing.
 -- Returns units, cost and, when it's less than the offer, why.
 function Fit(o)
-  local left, money = Left(), GetMoney()
+  local left, money = Left(), My.Purse()
   local cap = math.min(left, money)
   local capWhy = left <= money and "over budget" or "not enough gold"
   local want = Wanted(o.entry)
@@ -861,6 +965,7 @@ end
 
 -- The next purchase: the first offer, in list order, that can be bought now.
 function NextOffer()
+  if My.Stock() >= settings.limit then return nil end  -- plenty to sell already
   for _, o in ipairs(buy.offers) do
     local qty, total = Fit(o)
     if qty > 0 then return o, qty, total end
@@ -870,6 +975,10 @@ end
 
 -- Why nothing can be bought now, in words.
 function NothingToBuy()
+  if My.Stock() >= settings.limit then
+    return ("You have %d things to sell already (your limit: %d). Sell those first: buying goes on once you have fewer.")
+      :format(My.Stock(), settings.limit)
+  end
   if Budget() > 0 and Left() <= 0 then
     return Picked(Data()).daily and "Today's budget is used up." or "Your budget for this list is used up."
   end
@@ -882,13 +991,27 @@ function NothingToBuy()
     if why == "over budget" then
       return "What's left on your list costs more than your budget has left (" .. Money(Left()) .. ")."
     elseif why == "not enough gold" then
-      return "You don't have enough gold for what's left on your list."
+      return settings.keep > 0 and ("What's left costs more than the %s you can spend (Itemdex keeps %s for deposits)."):format(
+        Money(My.Purse()), Money(settings.keep)) or "You don't have enough gold for what's left on your list."
     end
   end
   return "Nothing to buy at or under your prices right now."
 end
 
 local function SortOffers()
+  if Picked(Data()).auto then  -- the most profit for the gold and the room to sell each takes, first
+    local gold, room = math.max(1, My.Purse()), math.max(1, settings.limit - My.Stock())
+    for _, o in ipairs(buy.offers) do
+      local gain = (tonumber(o.entry.gain) or 0) * o.qty / math.max(1, tonumber(o.entry.units) or 1)
+      o.score = gain / (o.total / gold + 1 / room)
+    end
+    table.sort(buy.offers, function(a, b)
+      if a.score ~= b.score then return a.score > b.score end
+      if a.entry.index ~= b.entry.index then return a.entry.index < b.entry.index end
+      return a.price < b.price
+    end)
+    return
+  end
   table.sort(buy.offers, function(a, b)
     if a.entry.index ~= b.entry.index then return a.entry.index < b.entry.index end
     return a.price < b.price
@@ -1084,6 +1207,7 @@ end
 function Bought(p, cost, note)
   if p.counted then return end
   p.counted = true
+  My.SetWaiting(My.Waiting() + 1)  -- it comes by mail
   settings.spent[p.list] = (settings.spent[p.list] or 0) + cost
   settings.got[p.gotKey] = (settings.got[p.gotKey] or 0) + p.qty
   wipe(buy.unsold)
@@ -1135,7 +1259,16 @@ local function WaitForBuy(p)
   end)
 end
 
-function BuyClick()  -- runs from your click: at most one buy call per click
+-- Pay for a stack: the final price is in. Your click on Buy covers it when it's no more than the button
+-- said; when it's more, it takes a click of its own (Confirm).
+function buy.Pay(p)
+  buy.state = "buying"
+  p.money, p.sent = GetMoney(), true
+  AH.ConfirmCommoditiesPurchase(p.itemID, p.qty)
+  WaitForBuy(p)
+end
+
+function BuyClick()  -- runs from your click: at most one buy per click
   local d, why = Data()
   if not d then return Say(why) end
   if not ahOpen then return Say("Open the auction house first.") end
@@ -1147,16 +1280,13 @@ function BuyClick()  -- runs from your click: at most one buy call per click
       Say("The price quote ran out. Click Buy for a fresh one.")
       return Refresh()
     end
-    if p.quote > Left() or p.quote > GetMoney() then
+    if p.quote > Left() or p.quote > My.Purse() then
       pcall(AH.CancelCommoditiesPurchase)
       ClearPurchase(p)
       Say("You can't pay " .. Money(p.quote) .. " for " .. p.name .. " any more (budget or gold). Cancelled.")
       return Refresh()
     end
-    buy.state = "buying"
-    p.money, p.sent = GetMoney(), true
-    AH.ConfirmCommoditiesPurchase(p.itemID, p.qty)
-    WaitForBuy(p)
+    buy.Pay(p)
     return Refresh()
   end
   if buy.state or sell.state then return end  -- waiting for the auction house: the button is off anyway
@@ -1164,6 +1294,9 @@ function BuyClick()  -- runs from your click: at most one buy call per click
   if not o then
     Say(NothingToBuy())
     return Refresh()
+  end
+  if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then
+    return Say("The auction house is busy for a moment. Click Buy again.", true)
   end
   p = { offer = o, entry = o.entry, itemID = o.entry.item, qty = qty, total = total, name = OfferName(o),
         commodity = o.commodity, auctionID = o.auctionID, money = GetMoney(), list = SpentID(),
@@ -1240,6 +1373,7 @@ local function DefaultChecked(row)
   local saved = settings.sell[row.key]
   if saved ~= nil then return saved end
   if Target(row.itemID, row.suffix) then return true end
+  if CostFloor(row.key) then return true end  -- Itemdex bought it: to sell
   local classID = select(6, C_Item.GetItemInfoInstant(row.itemID))
   return SELL_CLASSES[classID] == true or (settings.gear and GEAR_CLASSES[classID] == true) or false
 end
@@ -1392,7 +1526,53 @@ function CheapestOther(row, offers)
   return cheapest
 end
 
+-- A price that sells, so gold comes back and bags empty. Of armor auctions on the live Alliance house
+-- (December 2026), 41% sold at up to their usual price, 31% a little over it, 8% at 1.5 times it or
+-- more; what sold took about 3 hours. So: the usual price, or 1c under the cheapest other seller when
+-- that's lower; a bit over the usual price (FAST.over) at most when everyone else asks more. Never
+-- under what a vendor pays, nor under what Itemdex paid until it came back unsold FAST.tries times:
+-- then its gold is worth more than the wait. Whoever sells under that goes first; the price goes just
+-- under the next one up.
+local function FastPrice(row, offers)
+  local avg, sim, basis = Average(row.itemID, row.suffix), Similar(row), ""
+  if not avg and sim and sim.avg then  -- no history of its own: similar gear's
+    avg, basis = sim.avg, (sim.n == 1 and " (1 similar item's)" or (" (%d similar items')"):format(sim.n))
+  end
+  if not avg then return nil, "no average price yet, for it or anything similar" end
+  local vendor, cost = VendorFloor(row.itemID), CostFloor(row.key)
+  if vendor > 1 and vendor >= avg then return nil, "a vendor pays about as much: sell it to one" end
+  local floor, paid = vendor, false
+  if cost and cost > vendor and My.CameBack(row.key) < FAST.tries then floor, paid = cost, true end
+  local rival, under = nil, nil
+  for _, o in ipairs(offers) do  -- the cheapest first
+    if o.others > 0 and (o.commodity or o.suffix == row.suffix) then
+      if PostPrice(o.price - settings.undercut) >= floor then
+        rival = o.price
+        break
+      end
+      under = under or o.price
+    end
+  end
+  local price, reason
+  if rival and rival - settings.undercut <= avg * FAST.over then
+    price, reason = rival - settings.undercut, ("just under the %s, %s"):format(under and "next one up" or "cheapest", Money(rival))
+  elseif rival then
+    price, reason = avg * FAST.over, "a bit over its usual price" .. basis .. ": the others ask more"
+  else
+    price, reason = avg, "its usual price" .. basis .. (under and "" or ": nobody else sells one")
+  end
+  price = PostPrice(price)
+  if price < floor then
+    price = PostPrice(floor)
+    if price < floor then price = PostPrice(floor + 99) end  -- whole silvers only, here
+    reason = paid and "what you paid for it, after the cut" or "what a vendor pays"
+  end
+  if under then reason = reason .. ("; one at %s sells first"):format(Money(under)) end
+  return price, reason
+end
+
 local function Decide(row, offers)
+  if not settings.patient and not Target(row.itemID, row.suffix) then return FastPrice(row, offers) end
   local cheapest = CheapestOther(row, offers)
   local vendor, target = VendorFloor(row.itemID), Target(row.itemID, row.suffix)
   local price, reason, planned, similar  -- similar: a similar item's price it went just under
@@ -1625,7 +1805,7 @@ local function NextRow()
     if row.checked and row.price and Postable(row) then return row, false end
     if row.checked and row.state == "searching" and InView(row) then searching = true end
   end
-  if searching then return nil end  -- held-back lines come last, once every price is in
+  if searching or not settings.patient then return nil end  -- held-back lines: last, once every price is in
   for _, row in ipairs(sell.rows) do
     if row.checked and Postable(row) then return row, true end
   end
@@ -1665,6 +1845,22 @@ end
 -- post is still your click.
 function PostWait()
   return math.max(0, (sell.readyAt or 0) - GetTime())
+end
+
+local function Stale(row)
+  return row.decidedAt and GetTime() - row.decidedAt > STALE
+end
+
+-- The auction house takes one request at a time, and turns down a post while a search is out. So while
+-- you're pressing the button, searches run in the waits between posts and leave it free when your next
+-- press is due. Stop pressing for a few seconds and they all go on.
+function My.PressDue()
+  if GetTime() - (ui.pressed or -math.huge) > 6 then return false end
+  if ui.tab == "sell" then
+    local row = Chosen()
+    return not sell.state and PostWait() < 0.7 and row ~= nil and not Stale(row)
+  end
+  return not buy.state and NextOffer() ~= nil
 end
 
 local function Pause()
@@ -1711,6 +1907,7 @@ function Posted(p, note)
   end
   if sell.chosen == row and not Postable(row) then sell.chosen = nil end
   visit.posted = visit.posted + p.qty
+  if My.auctions then My.auctions = My.auctions + 1 end
   Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty)
   RecordPost(p)
   ClearPost()
@@ -1731,7 +1928,7 @@ local function WaitForPost(p)
     else
       ClearPost()
       Pause()
-      Say("No answer from the auction house, and " .. p.name .. " is still in your bags. Click Post to try again.")
+      Say("No answer from the auction house, and " .. p.name .. " is still in your bags. Click Sell to try again.")
     end
     if Refresh then Refresh() end
   end)
@@ -1809,23 +2006,30 @@ function PostClick()  -- runs from your click: at most one post call per click
     local byBag, all = CountByBag(row)
     if row.commodity and all > 0 then  -- not in the bag shown any more, but still in another
       row.count, row.inBag = all, byBag
-      Say(RowName(row) .. " isn't in " .. BagName(bag) .. " any more. Click Post for the next one.")
+      Say(RowName(row) .. " isn't in " .. BagName(bag) .. " any more. Click Sell for the next one.")
     else
       row.state = "gone"
-      Say(RowName(row) .. " isn't in your bags any more, so it was skipped. Click Post for the next one.")
+      Say(RowName(row) .. " isn't in your bags any more, so it was skipped. Click Sell for the next one.")
     end
     return Refresh()
   end
   if row.commodity and total ~= Units(row) then
     local byBag, all = CountByBag(row)
     row.count, row.inBag = all, byBag
-    Say(("You have %d x %s%s now. Check the line above, then click Post again."):format(Units(row), RowName(row),
+    Say(("You have %d x %s%s now. Check the line above, then click Sell again."):format(Units(row), RowName(row),
       bag ~= nil and (" in " .. BagName(bag)) or ""))
     return Refresh()
   end
-  if row.decidedAt and GetTime() - row.decidedAt > STALE then
-    Recheck(row)
-    Say("The price for " .. RowName(row) .. " is over 10 minutes old; checking it again. Click Post once it shows a price.")
+  if Stale(row) then  -- this one, and every other as old: all at once
+    local n = 0
+    for _, r in ipairs(sell.rows) do
+      if r == row or (r.checked and r.state == "ready" and Stale(r)) then
+        Recheck(r)
+        n = n + 1
+      end
+    end
+    Say(n == 1 and ("The price for " .. RowName(row) .. " is over 10 minutes old; checking it again. Click Sell once it shows a price.")
+      or ("%d prices are over 10 minutes old; checking them again. Click Sell once the next one shows."):format(n))
     return Refresh()
   end
   local qty = row.commodity and n or 1
@@ -1834,7 +2038,7 @@ function PostClick()  -- runs from your click: at most one post call per click
     return Say("You need " .. Money(deposit) .. " for the deposit on " .. RowName(row) .. ".")
   end
   if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then
-    return Say("The auction house is busy for a moment. Click Post again.")
+    return Say("The auction house is busy for a moment. Click Sell again.")
   end
   p = { row = row, name = RowName(row), commodity = row.commodity, qty = qty, price = anyway and row.alt or row.price,
         anyway = anyway, duration = settings.duration, at = GetTime(), before = CountInBags(row),
@@ -2068,7 +2272,7 @@ local function LegendTooltip(owner)
   GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
   GameTooltip:SetText("The Sell list", 1, 1, 1)
   for _, text in ipairs({
-    yes .. " Itemdex posts it at List today when you click Post.",
+    yes .. " Itemdex posts it at List today when you click Sell.",
     no .. " Itemdex holds it back, for now. Hover the line to see why.",
     "Ticked lines go up one per click of Post: " .. yes .. " lines first, then " .. no
       .. " lines, so you can post them anyway (grey List today) or Skip.",
@@ -2084,6 +2288,19 @@ local function LegendTooltip(owner)
     GameTooltip:AddLine(text, 1, 0.82, 0, true)
   end
   GameTooltip:Show()
+end
+
+-- With nothing left to sell or buy: what to do now.
+local function AllDone(d)
+  local waiting = My.Waiting()
+  if waiting > 0 then
+    return ("%d thing%s wait%s in your mailbox: take them out, then come back to sell them."):format(waiting,
+      waiting == 1 and "" or "s", waiting == 1 and "s" or "")
+  end
+  local due = d and d.sync and (tonumber(d.due) or 0) + SYNC_LAG or 0
+  if Newer(d) then return "New prices are in: click Refresh, then open the auction house again." end
+  if due > time() then return "All done for now. New prices come at " .. date("%H:%M", due) .. "." end
+  return "All done for now."
 end
 
 -- What the big button does next, in words: preview text, button label, button on.
@@ -2105,23 +2322,23 @@ local function BuyPreview(d)
     for _, x in ipairs(buy.offers) do
       if x ~= o and Fit(x) > 0 then after = after + 1 end
     end
+    local sells = tonumber(o.entry.sells)
     return ("Next: buy %d x %s at %s each = %s"):format(qty, OfferName(o), Money(total / qty), Money(total))
-      .. "\n" .. GREY .. "Your max: " .. Money(o.entry.max) .. " each"
-      .. (o.commodity and " (the final price is checked before you pay)" or "")
+      .. "\n" .. GREY .. (sells and ("Should sell for about " .. Money(sells) .. " each") or ("Your max: " .. Money(o.entry.max) .. " each"))
       .. (after > 0 and (" · " .. after .. " more after this") or "") .. "|r", "Buy", true
   end
   if not d then return "", "Buy", false end
   if not ahOpen then return "Open the auction house to start.", "Buy", false end
   if buy.done < buy.total then return "Scanning your list...", "Buy", false end
-  if not buy.scanned then return "Click Scan list to look for your shopping list.", "Buy", false end
-  return NothingToBuy(), "Buy", false
+  if not buy.scanned and My.Stock() < settings.limit then return "Click Scan list to look for your shopping list.", "Buy", false end
+  return NothingToBuy() .. "\n" .. GREY .. AllDone(d) .. "|r", "Buy", false
 end
 
 local function SellPreview(d)
   local p = sell.pending
   if sell.state == "confirm" then
     return ("Confirm: post %d x %s at %s each (%s)?\n"):format(p.qty, p.name, Money(p.price), DurationLabel(p.duration))
-      .. GREY .. WarningText() .. "|r", "Confirm post", true
+      .. GREY .. WarningText() .. "|r", "Confirm", true
   elseif sell.state == "posting" then
     return ("Posting %d x %s at %s each..."):format(p.qty, p.name, Money(p.price)), "Posting...", false
   end
@@ -2144,15 +2361,16 @@ local function SellPreview(d)
     local deposit = Deposit(row, qty)
     return ("Next: post %d x %s at %s each (%s)"):format(qty, RowName(row), Money(row.price), DurationLabel(settings.duration))
       .. "\n" .. GREY .. row.reason .. ((deposit and deposit > 0) and (" · deposit " .. Money(deposit)) or "") .. "|r",
-      "Post", true
+      "Sell", true
   end
-  if not d then return "", "Post", false end
-  if not ahOpen then return "Open the auction house to start.", "Post", false end
+  if not d then return "", "Sell", false end
+  if not ahOpen then return "Open the auction house to start.", "Sell", false end
   for _, r in ipairs(sell.rows) do
-    if r.state == "searching" then return "Checking prices...", "Post", false end
+    if r.state == "searching" then return "Checking prices...", "Sell", false end
   end
-  if not sell.scanned then return "Click Scan bags to price what's in your bags.", "Post", false end
-  return "Nothing ticked is ready to post. Click a line to post it.", "Post", false
+  if not sell.scanned then return "Click Scan bags to price what's in your bags.", "Sell", false end
+  if visit.posted == 0 and #sell.rows == 0 then return AllDone(d), "Sell", false end
+  return "Nothing ticked is left to sell. Tick a line, or click it.\n" .. GREY .. AllDone(d) .. "|r", "Sell", false
 end
 
 local function Summary(d)
@@ -2163,9 +2381,10 @@ local function Summary(d)
       return "Nothing to buy: pick a list with the button above.\n" .. GREY .. ("Bought %d this visit"):format(visit.bought) .. "|r"
     end
     local budget = Budget()
-    local line = budget > 0
-      and ("Budget %s%s · spent %s · left %s"):format(Money(budget), picked.daily and " a day" or "", Money(Spent()), Money(Left()))
-      or ("No budget cap · spent %s on this list"):format(Money(Spent()))
+    local line = ("You can spend %s · %d of %d things to sell"):format(Money(My.Purse()), My.Stock(), settings.limit)
+    if budget > 0 then
+      line = ("Budget %s%s · spent %s · left %s"):format(Money(budget), picked.daily and " a day" or "", Money(Spent()), Money(Left()))
+    end
     local second = ("Bought %d this visit"):format(visit.bought)
       .. ((#Lists(d) < 2 and type(d.basket) == "string") and (" · list: " .. d.basket) or "")
     if buy.done < buy.total then second = second .. (" · scanning %d/%d..."):format(buy.done, buy.total) end
@@ -2176,13 +2395,32 @@ local function Summary(d)
     if r.state == "searching" then waiting = waiting + 1 end
     if r.checked and InView(r) and (r.state == "searching" or Postable(r)) then ticked = ticked + 1 end
   end
-  local line = ("%d ticked · posted %d this visit"):format(ticked, visit.posted)
-  if waiting > 0 then line = ("%d ticked · posted %d · checking prices, %d to go..."):format(ticked, visit.posted, waiting) end
+  local line = ("%d ticked · %d listed this visit · %d of %d things to sell"):format(ticked, visit.posted, My.Stock(), settings.limit)
+  if waiting > 0 then line = ("%d ticked · checking prices, %d to go..."):format(ticked, waiting) end
   return line  -- one line: the list's legend and column names sit under it (hover the legend for the rules)
+end
+
+-- One button for everything: when nothing's left to do on this tab and there is on the other, the
+-- window goes there by itself, and the button rests a moment so a quick press can't do something you
+-- haven't read. Not while you look at a tab you clicked: until your next press.
+local function Advance()
+  if not (ui.auto and ahOpen) or buy.state or sell.state then return end
+  local pricing = false
+  for _, row in ipairs(sell.rows) do
+    if row.checked and row.state == "searching" and InView(row) then pricing = true end
+  end
+  local toSell = pricing or Chosen() ~= nil
+  local toBuy = buy.done < buy.total or NextOffer() ~= nil
+  local go = ui.tab == "sell" and not toSell and toBuy and "buy" or ui.tab == "buy" and not toBuy and toSell and "sell"
+  if not go then return end
+  ui.tab, ui.page, ui.follow = go, 1, true
+  ui.rest = GetTime() + FAST.pause
+  C_Timer.After(FAST.pause + 0.05, function() Refresh() end)
 end
 
 Refresh = function()
   if not frame or not frame:IsShown() then return end
+  Advance()
   local d, why = Data()
   local busy = (buy.state or sell.state) and true or false
   local newer = Newer(d)
@@ -2221,6 +2459,10 @@ Refresh = function()
   w.prev:SetEnabled(ui.page > 1)
   w.nextPage:SetEnabled(ui.page < pages)
   w.header:SetShown(selling)
+  w.keep:SetShown(not selling)
+  w.keep:SetText("Keep " .. math.floor(settings.keep / 10000) .. "g")
+  w.limit:SetShown(not selling)
+  w.limit:SetText("Limit " .. settings.limit)
   w.sort:SetShown(selling)
   w.sort:SetText(SORTS[settings.sort] or SORTS.ready)
   w.sort:SetEnabled(not sell.state)
@@ -2289,6 +2531,9 @@ Refresh = function()
       label, enabled = ("Wait %d s"):format(math.ceil(PostWait())), false
     end
   end
+  if enabled and (ui.rest or 0) > GetTime() then  -- just here from the other tab
+    label, enabled = ui.tab == "buy" and "Now buying..." or "Now selling...", false
+  end
   w.preview:SetText(text)
   w.action:SetText(label)
   w.action:SetEnabled(enabled and ahOpen and d ~= nil)
@@ -2334,7 +2579,7 @@ end
 
 
 local function ShowTab(tab)
-  ui.tab, ui.page, ui.follow = tab, 1, true
+  ui.tab, ui.page, ui.follow, ui.auto, ui.rest = tab, 1, true, false, 0  -- you're looking: stay here
   w.menu:Hide()
   if tab == "sell" and ahOpen and not sell.scanned and not sell.state and Data() then ScanBags() end
   Refresh()
@@ -2342,10 +2587,13 @@ end
 
 -- The big button, and Skip: what they do on the tab shown. A key bound to them does the same (ItemdexNext).
 function Act()
+  if (ui.rest or 0) > GetTime() then return end
+  ui.auto, ui.pressed = true, GetTime()
   if ui.tab == "buy" then BuyClick() else PostClick() end
 end
 
 function Skip()
+  ui.auto = true
   if ui.tab == "buy" then SkipBuy() else SkipSell() end
 end
 
@@ -2520,15 +2768,15 @@ function MakeWindow()
   w.info:SetWordWrap(false)
 
   w.tabs = {}
-  w.tabs.buy = Button(frame, "Buy", 62)
-  w.tabs.buy:SetPoint("TOPLEFT", 12, -46)
-  w.tabs.buy:SetScript("OnClick", Safely(function() ShowTab("buy") end))
   w.tabs.sell = Button(frame, "Sell", 62)
-  w.tabs.sell:SetPoint("LEFT", w.tabs.buy, "RIGHT", 4, 0)
+  w.tabs.sell:SetPoint("TOPLEFT", 12, -46)
   w.tabs.sell:SetScript("OnClick", Safely(function() ShowTab("sell") end))
+  w.tabs.buy = Button(frame, "Buy", 62)
+  w.tabs.buy:SetPoint("LEFT", w.tabs.sell, "RIGHT", 4, 0)
+  w.tabs.buy:SetScript("OnClick", Safely(function() ShowTab("buy") end))
 
   w.duration = Button(frame, DurationLabel(DEFAULTS.duration), 84)
-  w.duration:SetPoint("LEFT", w.tabs.sell, "RIGHT", 12, 0)
+  w.duration:SetPoint("LEFT", w.tabs.buy, "RIGHT", 12, 0)
   w.duration:SetScript("OnClick", Safely(function()
     settings.duration = settings.duration % 3 + 1
     Say("New auctions last " .. DurationLabel(settings.duration) .. ".", true)
@@ -2538,7 +2786,7 @@ function MakeWindow()
 
   -- on the Buy tab, in the same place: the list Buy buys from, and its menu
   w.list = Button(frame, "", 124)
-  w.list:SetPoint("LEFT", w.tabs.sell, "RIGHT", 12, 0)
+  w.list:SetPoint("LEFT", w.tabs.buy, "RIGHT", 12, 0)
   w.list:SetScript("OnClick", Safely(function()
     if w.menu:IsShown() then w.menu:Hide() else ListMenu() end
   end))
@@ -2642,6 +2890,29 @@ function MakeWindow()
     b:Hide()
     w.bags[i] = b
   end
+  -- on the Buy tab, in the same place: how much gold to keep, and how much to have for sale at once
+  local function Choice(name, width, choices, scale, tip)  -- a click takes the next one up, a right-click the one down
+    local b = Button(frame, "", width, 20)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetScript("OnClick", Safely(function(_, button)
+      local now = settings[name] / scale
+      local up, down = choices[1], choices[#choices]
+      for i = #choices, 1, -1 do if choices[i] > now then up = choices[i] end end
+      for _, c in ipairs(choices) do if c < now then down = c end end
+      settings[name] = (button == "RightButton" and down or up) * scale
+      ui.follow = true
+      Refresh()
+    end))
+    Tooltip(b, tip)
+    return b
+  end
+  w.keep = Choice("keep", 84, FAST.keeps, 10000, "The gold Itemdex never spends on buying, so you can pay the "
+    .. "deposits when you sell. Click for more, right-click for less, or type /itemdex keep 7.")
+  w.keep:SetPoint("BOTTOMLEFT", 116, BOTTOM - 22)
+  w.limit = Choice("limit", 84, FAST.limits, 1, "Itemdex stops buying once you have this many things to sell: "
+    .. "auctions up, what's ticked in your bags and what's in your mailbox. Click for more, right-click for less, or "
+    .. "type /itemdex limit 25.")
+  w.limit:SetPoint("LEFT", w.keep, "RIGHT", 6, 0)
   w.sort = Button(frame, SORTS.ready, 88, 20)
   w.sort:SetPoint("BOTTOMRIGHT", -12, BOTTOM - 22)
   w.sort:SetScript("OnClick", Safely(function()
@@ -2757,6 +3028,9 @@ handlers.ADDON_LOADED = function(name)
   for k, r in pairs(LIMITS) do  -- older versions took any number
     settings[k] = Clamp(math.floor(tonumber(settings[k]) or DEFAULTS[k]), r[1], r[2])
   end
+  if (tonumber(settings.rules) or 0) < 3 then  -- from an older Itemdex: 8-hour auctions cost a third of the deposit
+    settings.duration, settings.rules, settings.news = DEFAULTS.duration, 3, true
+  end
   if settings.duration ~= 1 and settings.duration ~= 2 and settings.duration ~= 3 then settings.duration = DEFAULTS.duration end
   if not SORTS[settings.sort] then settings.sort = DEFAULTS.sort end
   if type(settings.bag) ~= "number" or settings.bag < 0 or settings.bag > BAGS then settings.bag = nil end
@@ -2784,10 +3058,16 @@ handlers.AUCTION_HOUSE_SHOW = function()
   search.job = nil
   MakeAHButton()
   local d, why = Data()
-  local wanted, uncounted = ListCounts(d)
-  ui.tab, ui.page = (d and wanted == 0) and "sell" or "buy", 1  -- nothing to buy: straight to selling
+  local _, uncounted = ListCounts(d)
+  ui.tab, ui.page, ui.auto, ui.rest, My.auctions = "sell", 1, true, 0, nil  -- sell first: that makes room, and gold
   PlaceWindow()
   frame:Show()
+  if settings.news then  -- once, after 3.0 came
+    settings.news = nil
+    Print(("Now one button does it all, one thing per press: it sells what's ticked in your bags, then buys what sells fast. "
+      .. "It keeps %s of your gold for deposits, and stops buying once you have %d things to sell (both buttons on the Buy "
+      .. "tab). Give it a key: Options, Keybindings, AddOns, Itemdex."):format(Money(settings.keep), settings.limit))
+  end
   if not d then
     Say(why)
   elseif uncounted > 0 then
@@ -2796,7 +3076,9 @@ handlers.AUCTION_HOUSE_SHOW = function()
   if d and settings.autoscan then
     C_Timer.After(1, function()  -- let the game's own window send its first search
       if not ahOpen then return end
-      if ui.tab == "buy" then ScanList(true) elseif not sell.scanned then ScanBags() end
+      My.AskAuctions()
+      if not sell.scanned then ScanBags() end
+      if My.Stock() < settings.limit then ScanList(true) end  -- while you sell, it looks for what to buy
     end)
   end
   Refresh()
@@ -2805,6 +3087,7 @@ end
 handlers.AUCTION_HOUSE_CLOSED = function()
   if not ahOpen then return end  -- the game can send this twice
   ahOpen = false
+  My.SaveGold()
   local p = buy.pending
   if buy.state == "quote" or buy.state == "confirm" then
     pcall(AH.CancelCommoditiesPurchase)
@@ -2874,8 +3157,8 @@ handlers.COMMODITY_PRICE_UPDATED = function(unitPrice, totalPrice)
     why = "the price jumped from " .. Money(p.total / p.qty) .. " to " .. Money(unitPrice) .. " each (over 5%)"
   elseif totalPrice > Left() then
     why = "the final price, " .. Money(totalPrice) .. ", is more than your budget has left"
-  elseif totalPrice > GetMoney() then
-    why = "the final price, " .. Money(totalPrice) .. ", is more gold than you have"
+  elseif totalPrice > My.Purse() then
+    why = "the final price, " .. Money(totalPrice) .. ", is more gold than you can spend"
   end
   if why then
     pcall(AH.CancelCommoditiesPurchase)
@@ -2883,8 +3166,30 @@ handlers.COMMODITY_PRICE_UPDATED = function(unitPrice, totalPrice)
     ClearPurchase(p)
     Say(p.name .. ": " .. why .. ". Skipped; click Scan list to check prices again.")
   else
-    p.quote, buy.state = totalPrice, "confirm"
+    p.quote = totalPrice
+    if buy.state == "quote" and totalPrice <= p.total and not settings.twoclicks then
+      buy.Pay(p)
+    else
+      buy.state = "confirm"
+    end
   end
+  Refresh()
+end
+
+-- Should the game want a click for that last step after all: ask for one, from now on.
+local function Blocked(addon, what)
+  if addon ~= ADDON or not tostring(what):find("ConfirmCommoditiesPurchase", 1, true) then return end
+  settings.twoclicks = true
+  if buy.pending and buy.pending.commodity and buy.state == "buying" then
+    buy.state = "confirm"
+    Say("Stacks take a second click here: click Confirm to pay.")
+    Refresh()
+  end
+end
+handlers.ADDON_ACTION_BLOCKED, handlers.ADDON_ACTION_FORBIDDEN = Blocked, Blocked
+
+handlers.OWNED_AUCTIONS_UPDATED = function()
+  My.AuctionsArrived()
   Refresh()
 end
 
@@ -3014,9 +3319,10 @@ end
 
 handlers.PLAYER_ENTERING_WORLD = function()
   SaveBags()
+  My.SaveGold()
   Reloaded()
 end
-handlers.PLAYER_LOGOUT = function() SaveBags() end  -- also on /reload: the last word before the file is written
+handlers.PLAYER_LOGOUT = function() SaveBags() My.SaveGold() end  -- also on /reload: the last word before the file is written
 
 handlers.BAG_UPDATE_DELAYED = function()
   SaveBags()
@@ -3035,9 +3341,16 @@ for event in pairs(handlers) do
   pcall(events.RegisterEvent, events, event)  -- an event this game version doesn't have is skipped
 end
 
-local function Setting(name, value, text)
+local function Setting(name, value, text, scale)
   local n = tonumber(value)
   local r = LIMITS[name]
+  if scale then  -- given in gold
+    if not n or n * scale < r[1] or n * scale > r[2] then
+      return Print(("%s is %s now; pick a number of gold."):format(name, Money(settings[name])))
+    end
+    settings[name] = math.floor(n * scale + 0.5)
+    return Print(text:format(Money(settings[name])))
+  end
   if not n or n < r[1] or n > r[2] then
     return Print(("%s is %d now; pick a number from %d to %d."):format(name, settings[name], r[1], r[2]))
   end
@@ -3051,8 +3364,11 @@ Help = function()
   Print("Itemdex settings (the defaults are in brackets):")
   Print("  /itemdex - open or close the window (the Itemdex button under the auction house does the same)")
   Print("  /itemdex scan - search for your shopping list and price your bags (the Scan button)")
-  Print(("  /itemdex high %d - nobody else lists it: post at this %% of the average [150]"):format(settings.high))
-  Print(("  /itemdex band %d - don't post when someone sells within this %% above the average, or cheaper [10]"):format(settings.band))
+  Print(("  /itemdex keep %s - gold never spent on buying, for the deposits [3]"):format(settings.keep / 10000))
+  Print(("  /itemdex limit %d - stop buying with this many things to sell [40]"):format(settings.limit))
+  Print(("  /itemdex patient %s - on: hold out for more than the average, as before 3.0 [off]"):format(settings.patient and "on" or "off"))
+  Print(("  /itemdex high %d - patient: nobody else lists it, post at this %% of the average [150]"):format(settings.high))
+  Print(("  /itemdex band %d - patient: don't post when someone sells within this %% above the average, or cheaper [10]"):format(settings.band))
   Print(("  /itemdex undercut %d - post this many copper under the cheapest [1]"):format(settings.undercut))
   Print(("  /itemdex duration %s - auction length in hours: %s [%s] (the button on the Sell tab)"):format(
     tostring(DurationHours(settings.duration) or settings.duration), table.concat(hours, ", "), hours[DEFAULTS.duration] or "?"))
@@ -3072,7 +3388,7 @@ end
 -- a click: one press does what one click on the button does, at most one buy or post, and only with
 -- the auction house and this window open.
 BINDING_HEADER_ITEMDEX = "Itemdex"
-BINDING_NAME_ITEMDEX_NEXT = "Buy or post the next one (the big button)"
+BINDING_NAME_ITEMDEX_NEXT = "Sell or buy the next thing (the big button)"
 BINDING_NAME_ITEMDEX_SKIP = "Skip the next one"
 BINDING_NAME_ITEMDEX_TOGGLE = "Open or close the Itemdex window"
 
@@ -3111,6 +3427,15 @@ SlashCmdList.ITEMDEX = function(msg)
       ScanList()
       if not sell.state then ScanBags() end
     end
+  elseif cmd == "keep" then
+    Setting("keep", value, "Itemdex keeps %s of your gold for deposits, and buys with the rest.", 10000)
+  elseif cmd == "limit" then
+    Setting("limit", value, "Itemdex stops buying once you have %s things to sell.")
+  elseif cmd == "patient" and (value == "on" or value == "off") then
+    settings.patient = value == "on"
+    Print(settings.patient and "Patient: holds out for more than the average, and holds back what others sell near it. Bags fill up faster."
+      or "Prices that sell: the usual price, or just under the cheapest.")
+    if ahOpen and not sell.state then ScanBags() end
   elseif cmd == "high" then
     Setting("high", value, "Nobody else selling: post at %s%% of the average.")
   elseif cmd == "band" then

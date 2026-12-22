@@ -14,9 +14,9 @@ START IT (once)
    zip, Extract All.)
 2. Double-click "Itemdex Sync". If Windows asks whether to run it, click Run (or More info, then Run
    anyway): it isn't signed. What it does is all in ItemdexSync.ps1, which you can read in Notepad.
-3. In its window, check the game folder and your auction house. Pick what to buy (a basket made anew
-   every hour, or nothing), the most to spend a day, and your free bag slots. Every basket goes to
-   the game too, so you can switch there: the button at the top of the addon's Buy tab.
+3. In its window, check the game folder and your auction house. There's nothing else to choose: every
+   hour the newest prices, and what's worth buying, go in the game. ("More options" lets you buy from
+   another list, with a budget a day.)
 4. Tick "Start with Windows" if you like. Closing the window leaves it running, as a gold coin by the
    clock: right-click the coin to quit.
 

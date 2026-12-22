@@ -88,11 +88,11 @@ class RoundTests(unittest.TestCase):
         self.assertIn('house = "PvP · Horde",', data)  # the character's faction said which house
         self.assertIn('["2589"] = 30,', data)
         self.assertIn(" sync = true,", data)
-        self.assertIn(' pick = "best",', data)  # every ready-made list, for the game to switch between
-        for key in ("best", "sure", "clicks", "try"):
-            self.assertIn(f'  {{ key = "{key}", ', data)
+        self.assertIn(' pick = "auto",', data)  # nothing to choose: the automatic list, and no other
+        self.assertIn("budget = 0, auto = true, shopping = {", data)
+        self.assertNotIn('key = "best"', data)
         chosen = json.loads(self.settings.read_text(encoding="utf-8"))
-        self.assertEqual((chosen["basket"], chosen["budget"], Path(chosen["game"])), ("best", 10, self.game))
+        self.assertEqual((chosen["basket"], chosen["budget"], Path(chosen["game"])), ("auto", 10, self.game))
         # an older addon is replaced; a list of your own (sent from the website) is asked for again, with its id
         toc = self.files / "Itemdex.toc"
         toc.write_text(toc.read_text(encoding="utf-8").replace(addon.addon_version(), "2.7.0"), encoding="utf-8")
@@ -104,7 +104,7 @@ class RoundTests(unittest.TestCase):
         data = (self.files / "Data.lua").read_text(encoding="utf-8")
         for line in (f" list = {NOW},", " budget = 500,", "max = 25, units = 3 },", " targets = {\n },", ' pick = "own",',
                      f'name = "Your own list", text = "What you ticked on the website and sent to the game. Itemdex Sync '
-                     f'keeps its prices fresh.", budget = 500, list = {NOW}, shopping = {{', '  { key = "best", '):
+                     f'keeps its prices fresh.", budget = 500, list = {NOW}, shopping = {{', '  { key = "auto", '):
             self.assertIn(line, data)
         chosen["basket"] = "sure"  # your list comes along when you buy from a ready-made one
         self.settings.write_text(json.dumps(chosen), encoding="utf-8")
@@ -112,6 +112,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(code, 0, said)
         data = (self.files / "Data.lua").read_text(encoding="utf-8")
         self.assertIn(' pick = "sure",', data)
+        self.assertIn('  { key = "best", ', data)  # picking by hand: they all come
         self.assertIn(f'budget = 500, list = {NOW}, shopping = {{', data)
         self.assertNotIn(f" list = {NOW},\n", data)
         chosen["basket"] = "own"
@@ -122,6 +123,15 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(code, 0, said)
         data = (self.files / "Data.lua").read_text(encoding="utf-8")
         self.assertIn('["2589"] = { price = 40, floor = 28, note = "E1" },', data)
+        # settings from version 1.0, which had you pick a list: the automatic one takes over
+        old = {k: v for k, v in chosen.items() if k not in ("made", "list")}
+        self.settings.write_text(json.dumps({**old, "basket": "clicks"}), encoding="utf-8")
+        code, said = self.once()
+        self.assertEqual(code, 0, said)
+        now = json.loads(self.settings.read_text(encoding="utf-8")) if '"made"' in self.settings.read_text(encoding="utf-8") else None
+        data = (self.files / "Data.lua").read_text(encoding="utf-8")
+        self.assertIn(' pick = "auto",', data)
+        self.assertTrue(now is None or now["basket"] == "auto")
         # a website that's away leaves what's there alone
         code, said = self.once("http://127.0.0.1:9")
         self.assertEqual(code, 1, said)

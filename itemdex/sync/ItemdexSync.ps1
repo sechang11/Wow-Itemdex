@@ -20,7 +20,7 @@ param(
   [switch]$Once            # no window: get the files once, say what happened, and stop
 )
 
-$Version = '1.0.0'
+$Version = '1.1.0'
 $ErrorActionPreference = 'Stop'
 $Script = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Script
@@ -42,7 +42,7 @@ $Shared = [hashtable]::Synchronized(@{
   got = $null           # what's in the Data.lua last written, and when (written)
   have = ''             # what it was made for: another one is fetched when that changes
   state = 'start'; problem = ''; busy = $false; skew = 0
-  saved = $null; stamp = ''; nearly = ''
+  saved = $null; stamp = ''; nearly = ''; gold = $null
   kick = ''; show = $false; tell = ''; quit = $false; bridge = ''
 })
 
@@ -75,7 +75,8 @@ $Lib = {
 
   # Your choices --------------------------------------------------------------------------------
   function Read-Choices {
-    $c = @{ game = ''; house = 0; basket = 'best'; budget = 10; slots = 20; back = $null; gain = $null; tell = $true; list = $null }
+    $c = @{ game = ''; house = 0; basket = 'auto'; budget = 10; slots = 20; back = $null; gain = $null; tell = $true; list = $null
+      made = 0 }
     if (Test-Path -LiteralPath $Shared.file) {
       try {
         $saved = [IO.File]::ReadAllText($Shared.file, $Utf8) | ConvertFrom-Json
@@ -84,12 +85,16 @@ $Lib = {
         }
       } catch { Say "Couldn't read your settings, so they start over: $($_.Exception.Message)" }
     }
+    if ($c.made -lt 2) {  # from 1.0, which had you pick a list: the automatic one takes over (your own list, or none, stays)
+      if ($c.basket -notin '', 'own') { $c.basket = 'auto' }
+      $c.made = 2
+    }
     [hashtable]::Synchronized($c)
   }
 
   function Save-Choices {
     $c = [ordered]@{}
-    foreach ($k in 'game', 'house', 'basket', 'budget', 'slots', 'back', 'gain', 'tell', 'list') { $c[$k] = $Shared.set[$k] }
+    foreach ($k in 'game', 'house', 'basket', 'budget', 'slots', 'back', 'gain', 'tell', 'list', 'made') { $c[$k] = $Shared.set[$k] }
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Shared.file))
     [IO.File]::WriteAllText($Shared.file, ($c | ConvertTo-Json -Depth 6), $Utf8)
   }
@@ -259,6 +264,19 @@ $Lib = {
     } finally { $stream.Close() }
   }
 
+  # Your gold when the game last saved the addon's file, from its record of it: the latest point.
+  function Read-Gold {
+    $bytes = Read-Saved
+    if (-not $bytes) { return $null }
+    $text = $Utf8.GetString($bytes)
+    $best = $null
+    foreach ($m in [regex]::Matches($text, '\["t"\] = (?<t>\d+),\s*\["c"\] = (?<c>\d+)|\["c"\] = (?<c>\d+),\s*\["t"\] = (?<t>\d+)')) {
+      $at = [long]$m.Groups['t'].Value
+      if (-not $best -or $at -ge $best.at) { $best = @{ at = $at; copper = [long]$m.Groups['c'].Value } }
+    }
+    $best
+  }
+
   # Your characters' faction, when they all have the same one: it says which auction house is yours.
   function Get-Faction {
     try {
@@ -307,7 +325,7 @@ $Lib = {
       $answer = Invoke-Site '/api/addon/data' ($order | ConvertTo-Json -Depth 5 -Compress)
     } else {
       $basket = if ($set.basket -eq 'own') { '' } else { [string]$set.basket }
-      $ask = '/api/addon/sync?source={0}&basket={1}&budget={2}&slots={3}' -f $house.id, [Uri]::EscapeDataString($basket),
+      $ask = '/api/addon/sync?v=2&source={0}&basket={1}&budget={2}&slots={3}' -f $house.id, [Uri]::EscapeDataString($basket),
         (Format-Number $set.budget), [int]$set.slots
       if ($null -ne $set.back) { $ask += "&back=$(Format-Number $set.back)" }
       if ($null -ne $set.gain) { $ask += "&gain=$(Format-Number $set.gain)" }
@@ -326,6 +344,7 @@ $Lib = {
     $Shared.state = 'ok'
     $list = if (-not $got.basket) { 'prices for selling' }
       elseif (-not $got.lots) { "prices, and nothing worth buying right now ($($got.basket))" }
+      elseif ($set.basket -eq 'auto') { "prices and $($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' }) worth buying" }
       else { "prices and $($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' }) to buy ($($got.basket)" +
         $(if ($null -ne $got.cost) { ", $(Format-Gold $got.cost), should make $(Format-Gold $got.profit)" }) + ')' }
     Say "$(Format-Clock $got.taken) snapshot of $($got.house): $list."
@@ -345,6 +364,7 @@ $Lib = {
     $first = -not $Shared.stamp
     $Shared.stamp = $stamp
     $Shared.saved = @{ at = [DateTimeOffset]::new($file.LastWriteTimeUtc).ToUnixTimeSeconds(); size = $file.Length }
+    try { $Shared.gold = Read-Gold } catch { $Shared.gold = $null }
     if (-not $first) { Say 'The game saved your bags and auctions. The website shows them on Your bags.' }
   }
 }
@@ -587,8 +607,8 @@ $form.Text = 'Itemdex Sync'
 $form.Icon = $coin
 $form.Font = $font
 $form.BackColor = [Drawing.Color]::White
-$form.ClientSize = New-Object Drawing.Size 560, 560
-$form.MinimumSize = New-Object Drawing.Size 520, 540
+$form.ClientSize = New-Object Drawing.Size 560, 520
+$form.MinimumSize = New-Object Drawing.Size 520, 500
 $form.StartPosition = 'CenterScreen'
 
 function New-Part([string]$Type, [int]$X, [int]$Y, [int]$W, [int]$H, [string]$Text = '', [string]$Anchor = 'Top, Left') {
@@ -605,42 +625,47 @@ $now.Font = $bold
 $then = New-Part Label 16 40 528 36 '' 'Top, Left, Right'
 $then.ForeColor = $grey
 
-[void](New-Part Label 16 91 130 20 'Game folder')
-$folder = New-Part TextBox 150 88 290 24 '' 'Top, Left, Right'
+[void](New-Part Label 16 82 528 50 ("There's nothing to choose. Every hour this puts the newest prices, and what's worth buying, in the game. " +
+  "At the auction house, one button then does it all: it sells what's in your bags, and buys with the gold you have.") 'Top, Left, Right')
+
+[void](New-Part Label 16 145 130 20 'Game folder')
+$folder = New-Part TextBox 150 142 290 24 '' 'Top, Left, Right'
 $folder.ReadOnly = $true
 $folder.BackColor = [Drawing.Color]::White
-$change = New-Part Button 450 87 94 26 'Change...' 'Top, Right'
+$change = New-Part Button 450 141 94 26 'Change...' 'Top, Right'
 
-[void](New-Part Label 16 125 130 20 'Your auction house')
-$houses = New-Part ComboBox 150 122 394 24 '' 'Top, Left, Right'
+[void](New-Part Label 16 179 130 20 'Your auction house')
+$houses = New-Part ComboBox 150 176 394 24 '' 'Top, Left, Right'
 $houses.DropDownStyle = 'DropDownList'
 
-[void](New-Part Label 16 159 130 20 'What to buy')
-$lists = New-Part ComboBox 150 156 394 24 '' 'Top, Left, Right'
+# Under "More options": buying from another list than the automatic one
+$listsText = New-Part Label 16 311 130 20 'What to buy'
+$lists = New-Part ComboBox 150 308 394 24 '' 'Top, Left, Right'
 $lists.DropDownStyle = 'DropDownList'
-$about = New-Part Label 150 183 394 34 '' 'Top, Left, Right'
+$about = New-Part Label 150 335 394 34 '' 'Top, Left, Right'
 $about.ForeColor = $grey
 $tips = New-Object Windows.Forms.ToolTip
 $tips.SetToolTip($lists, 'The list the addon buys from. Every list goes to the game too: switch there with the button at the top of the Buy tab.')
 
-[void](New-Part Label 16 226 130 20 'Spend at most')
-$budget = New-Part NumericUpDown 150 223 80 24
+$spendText = New-Part Label 16 378 130 20 'Spend at most'
+$budget = New-Part NumericUpDown 150 375 80 24
 $budget.Maximum = 100000
 $budget.Minimum = 1
-$budgetText = New-Part Label 236 226 90 20 'gold a day'
-$slotsText = New-Part Label 340 226 110 20 'Free bag slots'
-$slots = New-Part NumericUpDown 450 223 94 24
+$budgetText = New-Part Label 236 378 90 20 'gold a day'
+$slotsText = New-Part Label 340 378 110 20 'Free bag slots'
+$slots = New-Part NumericUpDown 450 375 94 24
 $slots.Maximum = 1000
 $slots.Minimum = 1
 
-$tell = New-Part CheckBox 150 256 394 22 'Tell me when newer prices are in (while the game runs)'
-$start = New-Part CheckBox 150 280 394 22 'Start with Windows'
+$tell = New-Part CheckBox 150 208 394 22 'Tell me when newer prices are in (while the game runs)'
+$start = New-Part CheckBox 150 232 394 22 'Start with Windows'
 
-$refresh = New-Part Button 150 312 120 30 'Refresh now'
-$bags = New-Part Button 278 312 130 30 'Your bags online'
-$addon = New-Part Button 416 312 128 30 'Addon page'
+$refresh = New-Part Button 16 264 120 30 'Refresh now'
+$bags = New-Part Button 144 264 130 30 'Your bags online'
+$addon = New-Part Button 282 264 120 30 'Addon page'
+$more = New-Part Button 410 264 134 30 'More options'
 
-$log = New-Part TextBox 16 356 528 190 '' 'Top, Bottom, Left, Right'
+$log = New-Part TextBox 16 308 528 198 '' 'Top, Bottom, Left, Right'
 $log.Multiline = $true
 $log.ReadOnly = $true
 $log.ScrollBars = 'Vertical'
@@ -654,7 +679,16 @@ $icon.Icon = $coin
 $icon.Text = 'Itemdex Sync'
 $icon.Visible = $true
 
-$ui = @{ filling = $true; logged = -1; info = ''; hinted = $false }
+$ui = @{ filling = $true; logged = -1; info = ''; hinted = $false; more = $null }
+
+function Show-More([bool]$On) {  # the options sit between the buttons and the log, which makes room
+  if ($ui.more -eq $On) { return }
+  $ui.more = $On
+  foreach ($part in $listsText, $lists, $about, $spendText, $budget, $budgetText, $slotsText, $slots) { $part.Visible = $On }
+  $more.Text = if ($On) { 'Fewer options' } else { 'More options' }
+  $top = if ($On) { 412 } else { 308 }
+  $log.SetBounds($log.Left, $top, $log.Width, [Math]::Max(60, $form.ClientSize.Height - $top - 14))
+}
 
 function Show-Window {
   $form.Show()
@@ -688,8 +722,10 @@ function Set-Fields {
   $ui.houses = @($Shared.info.houses)
   foreach ($h in $ui.houses) { [void]$houses.Items.Add($h.name) }
   for ($n = 0; $n -lt $ui.houses.Count; $n++) { if ($ui.houses[$n].id -eq $set.house) { $houses.SelectedIndex = $n } }
-  $ui.lists = @(@{ key = ''; name = 'Nothing: prices for selling only'; text = 'Itemdex prices what is in your bags. There is nothing to buy.' })
-  $ui.lists += @($Shared.info.baskets | ForEach-Object { @{ key = $_.key; name = "$($_.name), made anew every hour"; text = $_.text } })
+  $auto = $Shared.info.baskets | Where-Object { $_.key -eq 'auto' } | Select-Object -First 1
+  $ui.lists = @(@{ key = 'auto'; name = 'Automatic: what sells fast'; text = $(if ($auto) { $auto.text } else { '' }) })
+  $ui.lists += @(@{ key = ''; name = 'Nothing: only sell'; text = 'Itemdex sells what is in your bags, and buys nothing.' })
+  $ui.lists += @($Shared.info.baskets | Where-Object { $_.key -ne 'auto' } | ForEach-Object { @{ key = $_.key; name = "$($_.name), made anew every hour"; text = $_.text } })
   if ($set.list) { $ui.lists += @{ key = 'own'; name = "Your own list, sent from the website ($(@($set.list.items).Count) items)"
       text = 'What you ticked on the website, once. Only its prices are kept fresh.' } }
   foreach ($l in $ui.lists) { [void]$lists.Items.Add($l.name) }
@@ -700,6 +736,7 @@ function Set-Fields {
   $start.Checked = Test-Path -LiteralPath $shortcut
   $ui.filling = $false
   Set-Dimmed
+  if ($set.basket -ne 'auto') { Show-More $true }  # you picked another list: that shows
 }
 
 function Set-Dimmed {  # the budget and bag space are the hourly lists'
@@ -707,11 +744,11 @@ function Set-Dimmed {  # the budget and bag space are the hourly lists'
   $key = if ($at -ge 0) { $ui.lists[$at].key } else { '' }
   $about.Text = if ($at -ge 0) { $ui.lists[$at].text } else { '' }
   $set = $Shared.set
-  if ($key -notin '', 'own' -and ($null -ne $set.back -or $null -ne $set.gain)) {  # cut-offs you set on the website
+  if ($key -notin 'auto', '', 'own' -and ($null -ne $set.back -or $null -ne $set.gain)) {  # cut-offs you set on the website
     $about.Text = 'Only what should make ' + ((@(if ($null -ne $set.back) { "$($set.back)%" }) + @(if ($null -ne $set.gain) { Format-Gold ($set.gain * 100) })) -join ' and ') +
       ' a lot or more, as you set on the website.'
   }
-  foreach ($part in $budget, $slots, $budgetText, $slotsText) { $part.Enabled = $key -notin '', 'own' }
+  foreach ($part in $budget, $slots, $budgetText, $slotsText) { $part.Enabled = $key -notin 'auto', '', 'own' }
 }
 
 function Save-Fields {
@@ -751,6 +788,8 @@ $change.Add_Click({
   $Shared.kick = 'force'
 })
 $refresh.Add_Click({ $Shared.kick = 'force' })
+$more.Add_Click({ Show-More (-not $ui.more) })
+Show-More $false
 $bags.Add_Click({ Start-Process "$($Shared.site)/#/bags" })
 $addon.Add_Click({ Start-Process "$($Shared.site)/#/addon" })
 $form.Add_FormClosing({
@@ -783,9 +822,10 @@ function Get-Words {  # the two lines at the top: how things are, and what's nex
     'empty' { 'No prices yet'; 'The website has no snapshot of that auction house yet. This keeps asking.'; return }
     'problem' { 'Trying again soon'; $Shared.problem; return }
     'ok' {
-      $list = if (-not $got.basket) { '' } elseif ($got.lots) { ", $($got.lots) to buy" } else { ', nothing worth buying' }
+      $list = if (-not $got.basket) { '' } elseif ($got.lots) { ", $($got.lots) worth buying" } else { ', nothing worth buying' }
+      $have = if ($Shared.gold) { " You had $(Format-Gold $Shared.gold.copper) when the game last saved." } else { '' }
       "Up to date: the $(Format-Clock $got.taken) prices$list"
-      "In game, click Refresh in the Itemdex window, or type /reload, to load them. $coming"
+      "In game, click Refresh in the Itemdex window to load them. $coming$have"
       return
     }
   }
