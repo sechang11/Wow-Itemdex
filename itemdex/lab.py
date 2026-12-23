@@ -304,7 +304,7 @@ def hours(conn, source_id: int, *, class_id: int | None = None) -> dict:
     47% against 41%). Over whole days every hour's failures come in too, the day before's for the
     day's. The first two days are out: auctions from before tracking began, whose hour nobody knows,
     were still running out. With no such day yet, everything counts (`listed_days` 0)."""
-    snap_hour = "((taken_at - 1800) / 3600) % 24"  # snapshots come at :32: their sales are about the hour before
+    snap_hour = "((taken_at - 1800) / 3600) % 24"  # a snapshot's sales are from the hour before it: its middle
     watched = dict(conn.execute(
         f"SELECT {snap_hour} AS h, COUNT(*) FROM snapshots WHERE source_id = ? AND sales_gap IS NOT NULL GROUP BY h",
         (source_id,)).fetchall())
@@ -377,7 +377,7 @@ def price_hours(conn, source_id: int, class_id: int | None = None) -> dict | Non
                 b += 1
             if b - a >= 18:  # most of a day around it: not at either end of what's known
                 around = sorted(p for _, p in prices[a:b])
-                found[(taken_at - 1800) // 3600 % 24].append(market / around[len(around) // 2])
+                found[taken_at // 3600 % 24].append(market / around[len(around) // 2])
                 used = 1
         items += used
     if any(len(x) < PRICE_LEAST for x in found):

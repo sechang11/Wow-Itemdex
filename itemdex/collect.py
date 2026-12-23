@@ -174,8 +174,9 @@ def _outcomes(conn, source_id: int, taken_at: int, ended: dict) -> tuple[list, l
             if age is not None:
                 counts[2] += age
                 counts[3] += 1
-            if first_seen:  # listing hour known
-                counts = per_hour.setdefault((category.get(vid, -1), first_seen // 3600 % 24, bucket), [0, 0, 0, 0])
+            if first_seen:  # listed in the hour before the first snapshot that has it: the middle of that hour
+                hour = (first_seen - 1800) // 3600 % 24
+                counts = per_hour.setdefault((category.get(vid, -1), hour, bucket), [0, 0, 0, 0])
                 counts[0] += 1
                 counts[1] += share
                 if age is not None:

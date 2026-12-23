@@ -82,10 +82,10 @@ class SalesTests(unittest.TestCase):
         # against the market price the snapshot before had (80): 100 is 1.25x (bucket 5), 80 is 1.0x (bucket 3)
         self.assertEqual([tuple(r) for r in self.conn.execute(
             "SELECT bucket, ended, sold, hours, timed FROM outcomes ORDER BY bucket")], [(3, 1, 1, 3, 1), (5, 1, 0, 0, 0)])
-        # only auctions whose listing was seen have a listing hour
+        # only auctions whose listing was seen have a listing hour: the one before the snapshot that had 3 first
         self.assertEqual([tuple(r) for r in self.conn.execute(
             "SELECT class_id, hour, bucket, ended, sold, hours FROM listing_hours")],
-            [(-1, (T0 + HOUR) // HOUR % 24, 3, 1, 1, 3)])
+            [(-1, T0 // HOUR % 24, 3, 1, 1, 3)])
 
     def test_a_stack_bought_a_few_at_a_time_counts_in_part(self):
         # 20 Silk: 5 bought, then 10, then the last 5 may have run out. 15 of 20 sold: three quarters of a
