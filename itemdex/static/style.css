@@ -185,8 +185,9 @@ a.name:hover { text-decoration: underline; }
 .tile .label { color: var(--text-2); font-size: 12.5px; }
 .tile .value { font-size: 20px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
 .tile .note { color: var(--text-2); font-size: 12px; margin-top: 2px; }
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-@media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.two-col > .panel { margin-top: 0; }  /* side by side: no .panel + .panel gap on top */
+@media (max-width: 900px) { .two-col { grid-template-columns: minmax(0, 1fr); } }
 
 /* --- chart --- */
 .chart { position: relative; padding: 14px 12px 6px; min-height: 340px; }
@@ -239,6 +240,11 @@ th button.sort:focus-visible { outline: 2px solid var(--series-1); outline-offse
 .linkbtn { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .linkbtn:hover { text-decoration: underline; }
 .badges { display: flex; gap: 4px; justify-content: flex-end; margin-top: 3px; }
+.only-sm { display: none; }
+/* which of the three ways it's cheap: a chip each */
+.ways { display: flex; flex-wrap: wrap; gap: 4px; }
+.pill.way { white-space: nowrap; font-weight: 500; }
+.pill.way.yes { color: var(--good); border-color: rgba(83, 197, 86, 0.45); background: rgba(83, 197, 86, 0.1); }
 .pill.vendor { color: var(--text); border-color: rgba(242, 201, 76, 0.55); background: rgba(242, 201, 76, 0.14); }
 tr.detail > td { padding: 0; background: var(--page); }
 .listings { padding: 10px 16px 14px 62px; }
@@ -403,6 +409,8 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
 @media (max-width: 760px) {
   .seller-list.wide .seller { grid-template-columns: 22px minmax(0, 1fr); row-gap: 2px; }
   .seller-list.wide .seller-bar { grid-column: 2; min-height: 22px; }
+  .seller-list.wide.plain .seller { grid-template-columns: minmax(0, 1fr); }
+  .seller-list.wide.plain .seller-bar { grid-column: 1; }
   .topbar-inner { flex-wrap: wrap; gap: 10px 12px; padding: 10px 16px; }
   .status { margin-left: auto; }
   .nav-toggle { display: inline-block; padding: 5px 12px; }
@@ -419,6 +427,7 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
   .notice { top: auto; bottom: 16px; left: 16px; right: 16px; max-width: none; }  /* the top bar wraps here */
   .page { padding: 20px 16px 40px; }
   .hide-sm { display: none; }
+  .only-sm { display: block; }
 }
 
 /* item tooltips, drawn like the game's */
@@ -483,6 +492,16 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
 .seller-list.wide .seller-bar { display: flex; gap: 8px; align-self: stretch; border-radius: 4px; }
 .seller-list.wide .bar { flex: none; width: calc((100% - 118px) * var(--w)); min-width: 2px; transition: background 0.1s; }
 .seller-list.wide .seller-bar:hover .bar, .seller-list.wide .seller-bar:focus-visible .bar { background: color-mix(in srgb, var(--series-1) 80%, white); }
+/* "Is it cheap?" on the item page: the cheapest one now in the chart's own color for it, what it's held against in gray */
+.ways-panel { margin-top: 16px; }
+.ways-panel .section-head { flex-wrap: wrap; }
+.ways-bars { padding: 4px 16px 10px; }
+.seller-list.plain .seller { grid-template-columns: minmax(0, 280px) minmax(0, 1fr); }
+.seller-list.plain .seller:last-child { border-bottom: 0; }
+.seller-list.plain .bar { background: var(--player-rest); }
+.seller-list.plain .bar.mine { background: var(--series-2); }
+.seller-list.plain .seller-bar:hover .bar, .seller-list.plain .seller-bar:focus-visible .bar { background: color-mix(in srgb, var(--player-rest) 80%, white); }
+.seller-list.plain .seller-bar:hover .bar.mine, .seller-list.plain .seller-bar:focus-visible .bar.mine { background: color-mix(in srgb, var(--series-2) 80%, white); }
 .seller-chart .tooltip { white-space: normal; width: max-content; max-width: min(340px, 90%); z-index: 5; }
 .lab-next { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); }
 /* the Demand heatmap: suffix rows, gear columns, 2px gaps in the surface color between cells */

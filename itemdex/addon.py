@@ -40,6 +40,10 @@ and for addon 3.0 on:
   auto      (in one of the baskets) the automatic list (buying.quick): bought from the top as far as your
             gold and the room to sell go, both of which only the game knows, so it has no budget
   gain, sells  (in a shopping entry) what the whole lot should make, and what one should sell for
+and for addon 3.3 on, in a ready-made list's entries, what it's cheap against (levels.py):
+  usual     its usual price
+  near      for a green with a suffix: the same suffix a level down and a level up: {level, what that sells for, level,
+            what that sells for}
 and for addon 3.1 on, in every file:
   worth     what a thing is usually listed at (worth), for everything whose price in `prices` is what the
             middle one of the week's sales went for: bargains sell first, so that one sits lower
@@ -354,7 +358,11 @@ def shopping_list(conn, items: list) -> list[dict]:
             hold = int(entry.get("hold") or 0)
         except (TypeError, ValueError):
             raise ValueError("the most to hold must be a whole number") from None
+        near = entry.get("near")
+        if not (isinstance(near, list) and len(near) == 4 and all(isinstance(n, int) and n >= 0 for n in near)):
+            near = None  # the levels around a green (levels.py): only the ready-made lists have them
         out.append({"gain": int(entry.get("profit") or 0), "sells": int(entry.get("sells") or 0),
+                    "usual": int(entry.get("usual") or 0), "near": near,
                     "key": price_key(row["item_id"], row["bonus_key"]), "item": row["item_id"],
                     "suffix": suffixes.suffix_id(row["bonus_key"]),
                     "name": analyze.display_name(row["name"], row["item_id"], bonus_key=row["bonus_key"]),
@@ -368,7 +376,8 @@ def _entry(e: dict) -> str:
     suffix = f", suffix = {e['suffix']}" if e["suffix"] else ""
     return (f"{{ key = {lua_string(e['key'])}, item = {e['item']}{suffix}, name = {lua_string(e['name'])}, "
             f"base = {lua_string(e['base'])}, max = {e['max']}, units = {e['units']}"
-            + "".join(f", {k} = {e[k]}" for k in ("hold", "gain", "sells") if e[k] > 0) + " }")
+            + "".join(f", {k} = {e[k]}" for k in ("hold", "gain", "sells", "usual") if e[k] > 0)
+            + (f", near = {{ {', '.join(map(str, e['near']))} }}" if e["near"] else "") + " }")
 
 
 def target_table(conn, targets: list | None) -> dict[str, dict]:

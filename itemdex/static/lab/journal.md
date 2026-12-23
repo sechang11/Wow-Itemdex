@@ -2,6 +2,20 @@
 
 What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
 
+## Day 6: Wednesday 2026-12-23
+
+**Two more ways to spot a cheap green.** You told us how you shop. **One:** look at the same suffix a level down and a level up. Way cheaper than both? Then it's cheap. **Two:** look at the others for sale. Three are up, and one costs way less than the other two? Cheap. And in both cases it has to be under our average as well.
+
+**We tried both on real prices first.** Every new cheapest listing of 2,602 Alliance greens since the 17th, 29,431 in all, set against what the middle one really sold for. We call it a *real bargain* when 30% or more is left after the auction house's cut. By themselves they're weak: of what was way under the next one for sale 24% were real, of what was way under the levels around it 49%. And when its own usual price said it wasn't cheap, 1 or 2 in 100. So your last condition is what makes them work.
+
+**Together they sort the real ones from the fakes.** Of the greens at a deal price, 31% were real when only their usual price said so. When one of your two checks agreed, 52%. When both did, **91%**.
+
+**And they find hidden ones.** Many greens could never be a deal here, because we don't trust their price: one or two are up at a time, and hardly any sell. The levels around them know more. Going by those, careful on purpose, we'd have found 51 more in those five days, among only an eighth of the house's greens. 78% were real bargains, and 14% would have lost money.
+
+**Where you see it.** [Deals](#/deals) has a tick for each way that says cheap, and the surest come first. Each item's own page answers *Is it cheap?* with bars: this one, its usual price, the same suffix a level down and a level up, the others for sale. And the list Itemdex buys from uses it by itself: a green with few sales never counts on more than the middle of the levels around it, and the hidden ones can be on it now. In the game, hover a line on the Buy tab to see what it's cheap against.
+
+**For our experiment:** what the addon buys changed a little with this, in the middle of E5. How it sells didn't, and that's what E5 measures.
+
 ## Day 5: Tuesday 2026-12-22
 
 **Bags full, mailbox half full.** You kept buying, and it didn't sell fast enough. The cause was ours. The buy list expected each thing to sell at its usual price. The addon asked 150% of that when nobody else had one, and listed nothing at all while others sold near it. On Alliance, armor sells 41% of the time just under its usual price and 8% at 1.5 to 2 times it. So things came in and hardly went out. Bought gear didn't even start ticked.

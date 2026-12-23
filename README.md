@@ -143,7 +143,9 @@ for what the code and this file call the regular price.
   buyout: auctions you can only bid on are listed, but never move a price. Click a row to see
   every auction for that item: stack size, bid, buyout each, buyout total and time left.
 - **Deals / Price spikes:** listings far below or above their regular price, on your house or across all tracked
-  houses, with the same history and sales columns.
+  houses, with the same history and sales columns. Each deal has a tick for each of
+  [three ways](#how-deals-are-found) that says it's cheap (its usual price, the same suffix a level down and a level
+  up, the others for sale). The more ticks, the surer: those come first.
 - **Best sellers:** what sells on one house, estimated over the last week, in six views, each a chart of
   bars (25 of up to 100; hover one for its numbers):
   - **Most gold** and **Most sold:** single items by gold or units a day, of everything or one category.
@@ -185,7 +187,8 @@ for what the code and this file call the regular price.
 
   The documents are Markdown files in `itemdex/static/lab/`.
 - **Item pages:** price chart (lowest and market price, regular-price band, flagged deals), the
-  long-term average price, estimated sales, the cheapest listings, and deal history.
+  long-term average price, estimated sales, the cheapest listings, and deal history. *Is it cheap?* sets the cheapest
+  one beside its usual price, the same suffix a level down and a level up, and the others for sale, as bars.
 - **Check now:** the top bar shows how old the snapshot is and when Blizzard's next one is due
   ("Prices from 6:32 PM · next ~7:32 PM"). *Check now* asks Blizzard right away instead of waiting for
   the collector, and redraws the page if there's a newer snapshot; otherwise it says when the next
@@ -208,7 +211,7 @@ for what the code and this file call the regular price.
 | `collect` | Fetches the latest snapshots once, fills in new items, prints top deals |
 | `watch [--every 10]` | Repeats `collect` forever |
 | `items [--all]` | Fills in item details and icons. `--all` loads **every item** via the search API |
-| `deals` | Prints current deals. Options: `--sigma 3 --discount 25 --min-value 1g --search lotus --sort profit --source alliance` |
+| `deals` | Prints current deals. Options: `--sigma 3 --discount 25 --min-value 1g --search lotus --sort sure --agree 2 --source alliance` |
 | `deals --spikes` | Items priced far *above* normal (sell signals) |
 | `deals --html` | Also writes an HTML report with item icons (to `data/reports/`) |
 | `deals --csv out.csv` / `--json` | Machine-readable output |
@@ -282,7 +285,9 @@ has it (`/downloads/ItemdexSync.zip`, with the site's address in `site.txt`), `I
   clock, whatever the number of files, and what was bought from a snapshot counts however often it's
   fetched. Each entry says the most worth `hold`ing at once (a quarter of a week's sales; one of a piece
   of gear): the addon doesn't buy more while what it bought in the last 14 days is unsold. Your own list
-  has an id (`list`), so what was bought from it counts until you send another.
+  has an id (`list`), so what was bought from it counts until you send another. For the Buy tab's tooltip an entry also
+  says what the lot should make (`gain`) and what one should sell for (`sells`), and since 3.3 what it's cheap against:
+  its usual price (`usual`), and for a green `near = {level, price, level, price}`, the same suffix a level down and a level up.
 - **Your browser** can reach it, on that PC only, at `http://127.0.0.1:47815`: `GET /status`,
   `GET /saved` (the addon's saved file, for Your bags), `POST /settings`, `POST /list`, `POST /refresh` and, since 1.3,
   `POST /journey` (`{"on": true, "name"}` or `{"on": false}`: join or leave [Who's getting rich](#whos-getting-rich)). It answers only pages of the site in `site.txt` (by their `Origin`, and the `Host`
@@ -509,7 +514,9 @@ Horde buyers never meet, so a plan compares a house with itself. `sell` makes it
 buy on `source`, resell on Blackwater (or from Blackwater, on a faction's house), with the selling
 house's price, sales, sell chance, cut and deposits; Alliance to Horde is refused. It looks at every
 item listed under its resale price after the cut (the usual sale price over the week, the median, when at
-least 5 sold, else a regular price backed by a market or by sales) and gives each a verdict:
+least 5 sold, else a regular price backed by a market or by sales) and gives each a verdict. With under 5 sales a green
+never counts on more than the (geometric) middle of [the levels around it](#how-deals-are-found), and one without a price
+of its own to trust goes by those levels, carefully (`resale_basis` `"levels"`). The verdicts:
 - **doesn't sell:** a fairly priced listing (0.9–1.1× the regular price) of it is bought less than
   20% of the time. That's its own share of the fairly priced auctions that ended over two weeks,
   pulled toward its group's: gear with a random suffix (nearly always greens) groups by suffix
@@ -517,7 +524,7 @@ least 5 sold, else a regular price backed by a market or by sales) and gives eac
   slot, type, quality and bracket (blue leather chests at 40–49); anything else stands alone. The
   group is pulled toward the category, and the category toward the house.
 - **unproven price:** gear with fewer than 5 sales in the week whose price can't be checked: fewer
-  than 3 similar items (its group, as above) have a price. One "sale" at an asking price, or a
+  than 3 similar items (its group, as above) have a price, and it doesn't have both levels around it. One "sale" at an asking price, or a
   cancel that looked like one, proves little. With 3 or more, its price is capped at 1.5× their
   median.
 - **margin too thin:** the expected net per unit, resold after the cut if one of three listings
@@ -537,7 +544,8 @@ Deposits use Classic's rates (`buying.DEPOSIT`: 5/20/60% of the vendor price for
 come in buying order, by expected profit for their share of the budget plus their share of the
 bag space, with `take`, the units of the lots that fit both in that order, whole lots only
 (**Tick the best** ticks those). Each row says why its resale price is lower than usual, if it
-is: `capped` is `"rival"` (the listing at `rival` sells first) or `"similar"`.
+is: `capped` is `"rival"` (the listing at `rival` sells first), `"levels"`, `"similar"` or `"vendor"` (one pays nearly
+as much). `ways` says which of the three ways it's cheap.
 
 **The cut-offs** are the page's two filters: `back` (the least a unit must return, in %, 30 by
 default) and `gain` (the least a lot must make, in silver, 25 by default). They're in `buying.py`
@@ -600,18 +608,33 @@ per unit: commodities report a unit price, and item auctions are buyout ÷ stack
 - **Deviation (σ)** = (ln(lowest price) − ln(regular price)) ÷ spread.
 - A **deal** is a listing at least **3σ** *and* **25%** below a proven regular price, on an item
   normally worth at least **1g**.
-- A **gap** deal is for items too new to have a regular price (that takes 12 hourly snapshots):
+- A **levels** deal is for a green that no regular price can flag, because it's unproven or the item is too new to have
+  one. Its *levels* are the same suffix stats on the same slot, armor or weapon type and quality, at the nearest
+  required level under its own and the nearest over it (10 levels away at most). Each is worth what the middle one of the
+  week's sales went for (3 or more), else 95% of its proven regular price. With both known, the green counts as worth
+  the least of 75% of the cheaper level, 60% of its own unproven price, and what its few sales fetched; when
+  that's **1g** or more, a listing **25%** under it is a deal.
+- A **gap** deal is for items too new to have a regular price (that takes 12 hourly snapshots), without two such levels:
   the cheapest listing is at least **50%** below where the rest of the current listings sit. New
   installs and newly listed items get results from the very first snapshot. When most units are
   listed at the cheapest price, that price is the market and there's no gap: 67,000 arrows at 1c
   and one stack at 28g isn't a 99.99% deal.
+- **Three ways to see that it's cheap** (`levels.py`; `ways` and `agree` in the API, the ticks on the site): 25% or
+  more under its regular price; 30% or more under the cheaper of the levels around it; and 30% or more under what the
+  others for sale ask (with two auctions the other one's price, with more where the rest of them start, as in a gap
+  deal). The last two are how players shop. They were tried first on every new cheapest listing of 2,602 Alliance greens,
+  17 to 22 December 2026: 29,431 of them, against the middle sale of the week. *Real* is 30% or more left after the cut.
+  - Alone they find mostly fakes: 27%, 49% and 24% were real. Without the first, the other two are worth nothing: 2% and 1%.
+  - On top of the first they tell which deals are real: 31% when only that one said cheap, 52% with one of the others,
+    91% with both. Hence *Surest first* (`sort=sure`), and `agree=2` to leave out the rest.
+  - Of the levels deals 78% were real, and 14% lost money.
 - **Spikes** are the mirror image: lowest price ≥ 3σ and 25% *above* a proven regular price.
 - **Est. profit** = (resale price − AH cut − deal price) for the cheapest units under the deal
   cutoff, but no more of them than sold over the last week: units nobody buys aren't profit, and
   an item not seen selling earns nothing. The resale price is the usual (median) sale price when at least
   5 sold over the last 7 days; with fewer sales, the regular price or what they sold for,
-  whichever is lower; with none, the regular price. The addon's shopping list stops at the same
-  number of units.
+  whichever is lower; with none, the regular price; and for a green with fewer sales never more than the middle of the
+  levels around it. The addon's shopping list stops at the same number of units.
 - **Long-term average** (item pages only; deals don't use it) = an average of each day's median
   market price since tracking began, in which recent days count more: a day counts half as much
   after 60 days (`DEX_LONGTERM_HALF_LIFE_DAYS`). It averages ln(price), so a few days of silly
@@ -838,6 +861,7 @@ itemdex/collect.py   fetch snapshots, group auctions into variants, store stats 
 itemdex/stats.py     price math: market price, robust baseline, deviations
 itemdex/categories.py the in-game auction house's categories: order, names, what goes where
 itemdex/analyze.py   regular prices, deal/spike queries, daily rollups
+itemdex/levels.py    three ways to see that it's cheap: its usual price, the same suffix a level down and up, the others
 itemdex/sales.py     estimated sales: what changed between two snapshots, and how auctions ended
 itemdex/lab.py       the Lab's market statistics: best sellers, hours, sell-through by price
 itemdex/buying.py    buying to resell: sell chance (pooled with similar gear), fees, the margin,

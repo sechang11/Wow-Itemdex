@@ -422,6 +422,7 @@ async function renderHome(params, seq) {
       <div><dt>The cut</dt><dd>What the auction house keeps of every sale: 5%, or 15% at Blackwater, the neutral one.</dd></div>
       <div><dt>Deposit</dt><dd>What posting costs you. You get it back if the auction sells.</dd></div>
       <div><dt>Suffix</dt><dd>The <i>of the Eagle</i> in a green's name: the random stats it adds. Nearly always on greens, and on a few blues.</dd></div>
+      <div><dt>Levels around it</dt><dd>For a green with a suffix: the same suffix on the same kind of gear, a level down and a level up. Is it far cheaper than both? Then it's a surer bargain.</dd></div>
       <div><dt>Snapshot</dt><dd>The auction house at one moment. Blizzard publishes one an hour, so every price here is up to an hour old.</dd></div>
     </dl></section>`;
   $('#home-search').addEventListener('submit', (e) => {
@@ -446,8 +447,8 @@ async function renderHome(params, seq) {
   const line = (r, right) => `<div class="home-line"${tipAttr(r)}>${icon(r.icon, r.quality, 26)}<a class="name ${qClass(r.quality)}" href="${esc(itemHref({ ...r, source_id: source }))}">${esc(r.name)}</a><span>${right}</span></div>`;
   const d = status.defaults;
   fill('home-deals', async () => {
-    const { deals } = await api('deals', { direction: 'low', source, signal: 'any', sigma: d.sigma, discount: Math.round(d.discount * 100),
-      gap: Math.round(d.gap * 100), min_value: d.min_value, sort: 'profit', limit: 3 });
+    const { deals } = await api('deals', { direction: 'low', source, sigma: d.sigma, discount: Math.round(d.discount * 100),
+      gap: Math.round(d.gap * 100), min_value: d.min_value, sort: 'sure', limit: 3 });
     return deals.map((r) => line(r, `${money(r.price)} <span class="down">${pct(r.change)}</span>`)).join('') || '<span class="muted">Nothing right now. Look again in an hour.</span>';
   });
   fill('home-sellers', async () => {
@@ -463,24 +464,40 @@ async function renderHome(params, seq) {
 
 // ------------------------------------------------------------------------------ deals & spikes
 
+// Three ways to tell that something is cheap (levels.py). For each: its name on a chip, and what the cheapest one was
+// held against, in a sentence. A row's `ways` has null for one with nothing to compare with: that one isn't shown.
+const WAYS = {
+  usual: ['usual price', (w) => `Its usual price is ${moneyText(w.price)}${w.proven ? '' : ', which is unproven'}`],
+  levels: ['levels around it', (w) => `The same suffix goes for ${moneyText(w.below.price)} at level ${w.below.level} and ${moneyText(w.above.price)} at level ${w.above.level}`],
+  others: ['others for sale', (w) => (w.listed === 1 ? `The only other one for sale asks ${moneyText(w.price)}` : `The cheaper ones of the others for sale ask about ${moneyText(w.price)}`)],
+};
+const TICKS_HELP = 'A tick: far under it. The more ticks, the surer. In our test on five days of greens, 31% of those with one tick were real bargains, 52% with two, 91% with all three.';
+
+function wayText(key, w) {
+  const off = Math.round(Math.abs(w.off) * 100);
+  return `${WAYS[key][1](w)}: this one ${off ? `is ${off}% ${w.off > 0 ? 'under' : 'over'} ${key === 'levels' ? 'the cheaper of them' : 'that'}` : 'costs the same'}.`;
+}
+
+const wayChips = (ways) => Object.keys(WAYS).filter((key) => ways && ways[key]).map((key) => [key, ways[key]]).map(([key, w]) => `<span class="pill way${w.cheap ? ' yes' : ''}" title="${esc(wayText(key, w))}">${w.cheap ? '✓' : '✗'} ${WAYS[key][0]}</span>`).join('');
+
 async function renderDeals(params, direction, seq) {
   const [status, classes] = await Promise.all([getStatus(), getClasses()]);
   if (stale(seq)) return;
   const d = status.defaults;
   const low = direction === 'low';
   const f = {
-    source: params.source === 'all' ? 'all' : pickHouse(status, params.source), signal: params.signal ?? 'any', sigma: params.sigma ?? d.sigma,
+    source: params.source === 'all' ? 'all' : pickHouse(status, params.source), agree: params.agree ?? 1, sigma: params.sigma ?? d.sigma,
     discount: params.discount ?? Math.round(d.discount * 100), gap: params.gap ?? Math.round(d.gap * 100),
-    min_gold: params.min_gold ?? d.min_value / 10000, class: params.class ?? '', q: params.q ?? '', sort: params.sort ?? (low ? 'profit' : 'value'),
+    min_gold: params.min_gold ?? d.min_value / 10000, class: params.class ?? '', q: params.q ?? '', sort: params.sort ?? (low ? 'sure' : 'value'),
   };
   const sorts = low
-    ? [['profit', 'What it could make'], ['discount', 'Biggest discount'], ['value', 'Worth the most'], ['sigma', 'Most unusual price']]
+    ? [['sure', 'Surest first'], ['profit', 'What it could make'], ['discount', 'Biggest discount'], ['value', 'Worth the most'], ['sigma', 'Most unusual price']]
     : [['value', 'Worth the most'], ['discount', 'Biggest jump'], ['sigma', 'Most unusual price']];
-  const finer = low && f.signal !== 'any' || String(f.sigma) !== String(d.sigma) || low && String(f.gap) !== String(Math.round(d.gap * 100));
+  const finer = String(f.sigma) !== String(d.sigma) || low && String(f.gap) !== String(Math.round(d.gap * 100));
   app.innerHTML = `
     <h1>${low ? 'Deals' : 'Price spikes'}</h1>
     <p class="lede">${low
-      ? 'Listed far under what it usually goes for, right now. Click one to see its price history.'
+      ? 'Listed far under what it usually goes for, right now. The more ticks, the surer it is a real bargain. Click one to see why.'
       : 'The cheap ones are gone: the cheapest left is far over the usual price. If you have one, it is a good moment to sell.'}</p>
     <form class="filters" id="filters" autocomplete="off">
       ${selectField('source', 'Auction house', [...status.sources.map((s) => [s.id, s.name]), ['all', 'All of them']], f.source)}
@@ -488,11 +505,11 @@ async function renderDeals(params, direction, seq) {
       ${textField('q', 'Name', f.q)}
       ${numberField('discount', low ? 'At least % off' : 'At least % over', f.discount, 5, 0)}
       ${numberField('min_gold', 'Worth at least (gold)', f.min_gold, 1, 0)}
+      ${low ? selectField('agree', 'How sure', [[1, 'Any deal'], [2, 'Two ticks or more'], [3, 'All three ticks (greens)']], f.agree) : ''}
       ${selectField('sort', 'Sort by', sorts, f.sort)}
       <details class="more-filters"${finer ? ' open' : ''}><summary>Finer filters</summary><div>
         <label class="field" title="How far outside its normal ups and downs a price has to be, in standard deviations: 3 is rare, 6 is very rare."><span>How unusual (σ)</span><input type="number" name="sigma" value="${esc(f.sigma)}" step="0.5" min="0"></label>
-        ${low ? `<label class="field" title="Its own price history, or, for an item too new to have one, how far it sits under the other listings."><span>Compared with</span><select name="signal">${[['any', 'Its history, or the other listings'], ['history', 'Its price history only'], ['gap', 'The other listings only']].map(([v, t]) => `<option value="${v}"${v === f.signal ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-        <label class="field" title="For items too new to have a price history: how far under the other listings the cheapest has to be."><span>% under other listings</span><input type="number" name="gap" value="${esc(f.gap)}" step="5" min="0"></label>` : ''}
+        ${low ? `<label class="field" title="For items too new to have a price history: how far under the other listings the cheapest has to be."><span>% under other listings</span><input type="number" name="gap" value="${esc(f.gap)}" step="5" min="0"></label>` : ''}
       </div></details>
     </form>
     <div id="results" class="panel"></div>
@@ -515,7 +532,7 @@ async function loadDeals(form, direction, status) {
   const minGold = parseFloat(fd.min_gold);
   try {
     const data = await api('deals', {
-      direction, source: fd.source === 'all' ? '' : fd.source, signal: fd.signal, sigma: fd.sigma, discount: fd.discount, gap: fd.gap,
+      direction, source: fd.source === 'all' ? '' : fd.source, agree: fd.agree, sigma: fd.sigma, discount: fd.discount, gap: fd.gap,
       min_value: Number.isFinite(minGold) ? Math.round(minGold * 10000) : '', class: fd.class, q: fd.q, sort: fd.sort, limit: 300,
     });
     if (seq !== dealsSeq || !results.isConnected) return;
@@ -537,14 +554,17 @@ function dealsTable({ deals, total }, direction, status, everywhere) {
     const href = itemHref(d);
     const variant = d.variant && d.variant !== 'battle pet' ? ` · ${esc(d.variant)}` : '';
     const rare = d.signal === 'gap' ? 'No price history yet: compared with the other listings right now'
+      : d.signal === 'levels' ? LEVELS_HELP
       : `${sigma(d.z).replace(/[+−]/, '')} outside how much its price normally moves`;
     return `<tr class="link" data-href="${esc(href)}">
       <td><div class="itemcell"${tipAttr(d)}>${icon(d.icon, d.quality)}<div class="meta">
         <a class="name ${qClass(d.quality)}" href="${esc(href)}">${esc(d.name)}</a>
-        <div class="sub">${everywhere ? esc(d.source) : esc([d.subclass_name || d.class_name || '', d.required_level > 1 ? `level ${d.required_level}` : ''].filter(Boolean).join(' · '))}${variant}</div></div></div></td>
+        <div class="sub">${everywhere ? esc(d.source) : esc([d.subclass_name || d.class_name || '', d.required_level > 1 ? `level ${d.required_level}` : ''].filter(Boolean).join(' · '))}${variant}</div>
+        ${low ? `<div class="sub only-sm down">${pct(d.change)} ${'✓'.repeat(d.agree)}</div>` : ''}</div></div></td>
       <td class="num">${money(d.price)}</td>
       <td class="num">${regularCell(d)}</td>
       <td class="num ${low ? 'down' : 'up'}" title="${esc(rare)}">${pct(d.change)}</td>
+      ${low ? `<td><div class="ways">${wayChips(d.ways)}</div></td>` : ''}
       <td class="num">${salesCell(d)}</td>
       ${low ? `<td class="num">${fmtInt(d.deal_qty)}</td><td class="num">${d.profit ? money(d.profit) : '–'}</td>` : `<td class="num">${fmtInt(d.quantity)}</td>`}</tr>`;
   }).join('');
@@ -555,7 +575,7 @@ function dealsTable({ deals, total }, direction, status, everywhere) {
   return `<div class="results-head">${fmtInt(total)} ${noun}${total > deals.length ? `, showing the first ${deals.length}` : ''}</div>
     <div class="table-scroll"><table class="grid">
       <thead><tr><th>Item</th><th class="num" title="The cheapest one listed, each">Cheapest now</th><th class="num" title="What it normally goes for: the middle of its hourly prices over the last two weeks. ${HISTORY_HELP}">Usual price</th>
-        <th class="num" title="Against the usual price">${low ? 'Off' : 'Over'}</th><th class="num" title="${SALE_HELP}">Sold a day</th>${tail}</tr></thead>
+        <th class="num" title="Against the usual price">${low ? 'Off' : 'Over'}</th>${low ? `<th title="${esc(TICKS_HELP)}">Cheaper than</th>` : ''}<th class="num" title="${SALE_HELP}">Sold a day</th>${tail}</tr></thead>
       <tbody>${rows}</tbody></table></div>`;
 }
 
@@ -577,7 +597,13 @@ function howItWorks(d) {
       the cheapest 15% listed). It counts once a real market backs it: three or more listings at a time, or sales close to it. Until
       then it says <i>unproven</i>, as one seller's asking price that nobody pays proves nothing.</li>
     <li><b>A deal</b> is at least ${Math.round(d.discount * 100)}% under that, and far outside the item's normal ups and downs (${d.sigma}σ, under <i>Finer filters</i>).</li>
-    <li><b>New items</b>, with under ${d.min_samples} hours of prices, are compared with the other listings instead: at least ${Math.round(d.gap * 100)}% under them.</li>
+    <li><b>The ticks</b> are three ways to see that something is cheap: against <i>its usual price</i>; for a green with a suffix, against
+      <i>the same suffix a level down and a level up</i>; and against <i>the others for sale</i> (these two: 30% or more under). The more ticks,
+      the surer. In our test on five days of real greens, 31% of the deals with one tick were real bargains, 52% of those with two and
+      91% of those with all three. Without the first tick the other two mean little: 1 or 2 in 100.</li>
+    <li><b>Greens nobody could price</b>, too new or with a usual price that's unproven, go by the levels around them: a deal is at least
+      ${Math.round(d.discount * 100)}% under a careful guess, which is three quarters of what the cheaper of the two goes for, or less. 78% of those were real.</li>
+    <li><b>Other new items</b>, with under ${d.min_samples} hours of prices, are compared with the other listings: at least ${Math.round(d.gap * 100)}% under them.</li>
     <li><b>Sold a day</b> is an estimate, as Blizzard doesn't publish sales: what's gone from one hourly snapshot to the next, unless it could
       have run out, or a cheaper one was still there (then it was probably taken down).</li>
     <li><b>Could make</b>: buy the ones at a deal price and sell them for what they usually sell for, after the auction house's cut. It never
@@ -848,7 +874,7 @@ function sortHeads(columns) {
 
 function dealBadges(r) {
   return [
-    r.deal ? `<span class="pill deal" title="${r.deal === 'gap' ? 'Far under the other listings' : 'Far under its usual price'}">deal</span>` : '',
+    r.deal ? `<span class="pill deal" title="${{ gap: 'Far under the other listings', levels: 'Far under the same suffix a level down and a level up' }[r.deal] || 'Far under its usual price'}">deal</span>` : '',
     r.below_vendor ? `<span class="pill vendor" title="A vendor pays ${esc(moneyText(r.sell_price, false))} each">under vendor</span>` : '',
   ].join('');
 }
@@ -1106,11 +1132,12 @@ async function loadQuick() {
   const row = (r) => `<tr><td><div class="itemcell">${icon(r.icon, r.quality, 24)}<div class="meta"><a class="name ${qClass(r.quality)}"
       href="#/item/${r.item_id}?source=${esc(source)}&variant=${r.variant_id}">${r.units > 1 ? `${fmtInt(r.units)} × ` : ''}${esc(r.name)}</a>
       <div class="sub">${esc(gearText(r) || r.class_name || '')}</div></div></div></td>
+    <td><div class="ways">${wayChips(r.ways)}</div></td>
     <td class="num">${money(Math.round(r.cost / r.units))}</td><td class="num">${money(r.resale)}</td><td class="num">${share(r.chance)}</td></tr>`;
   const first = 8;
   el.innerHTML = `<p class="hist-finding"><b>${fmtInt(d.rows.length)} ${d.rows.length === 1 ? 'thing' : 'things'} for ${money(d.cost)} in all,
       which should bring about ${money(d.profit)} more than they cost.</b> It buys from the top, as far as your gold goes.</p>
-    <div class="table-scroll"><table class="grid compact"><thead><tr><th>Item</th><th class="num">Buy at</th><th class="num">Sells for</th>
+    <div class="table-scroll"><table class="grid compact"><thead><tr><th>Item</th><th title="${esc(TICKS_HELP)}">Cheaper than</th><th class="num">Buy at</th><th class="num">Sells for</th>
       <th class="num" title="${esc(CHANCE_HELP)}">How often it sells</th></tr></thead><tbody>${d.rows.slice(0, first).map(row).join('')}</tbody></table></div>
     ${d.rows.length > first ? `<button type="button" class="ghost more-bars">Show ${fmtInt(d.rows.length - first)} more</button>` : ''}
     <p class="sub">${esc(d.text)} Only things that sell at least 4 times in 10, for at least 30% more than they cost after all fees.</p>`;
@@ -1545,7 +1572,7 @@ const VERDICTS = {
   "doesn't sell": 'Sells too rarely: a fairly priced one is bought less often than the rule asks, however cheap it is.',
   'margin too thin': "After the cut, the deposits, the chance it doesn't sell and the cheaper listings you'd have to undercut, nothing is listed cheap enough to clear the margin.",
   'too small': 'Clears the margin, but the whole lot makes too little for the clicks it takes.',
-  'unproven price': 'Fewer than 5 sales this week, and too few similar items to check its price against: it may be an asking price nobody pays.',
+  'unproven price': 'Fewer than 5 sales this week, and nothing to check its price against: too few similar items, and not the same suffix a level down and a level up. It may be an asking price nobody pays.',
 };
 
 // What a lot's sell chance rests on, in words: its own auctions, or similar ones (gear with a random
@@ -1565,6 +1592,7 @@ function chanceText(r) {
 const shopColumns = () => [
   ['', 'Tick to have the addon buy it. Tick the best ticks what fits your budget and bags, in the best order.', false],
   ['Item', 'The item, and for gear with a random suffix, the similar gear its sell chance leans on', false],
+  ['Cheaper than', TICKS_HELP, false],
   ['Max price', 'The most the addon pays for one: above it, the expected profit falls under the margin. It buys '
     + 'the cheapest first and leaves anything above this alone.', true],
   ['Units', "How many to buy: what's listed at or under the max price, no more than a quarter of what sells here "
@@ -1575,8 +1603,9 @@ const shopColumns = () => [
     + "ended over the last two weeks: a stack bought a few at a time counts for the share of it that sold. With little "
     + "history of its own, similar items' count too.", true],
   ['Resells at', 'What you can sell it for: what the middle one sold for over the last week when enough sold, else its '
-    + 'usual price. Never above the cheapest listing left once you buy (that one sells first), and for gear with '
-    + 'few sales of its own, never over 1.5× what similar gear goes for. ' + SALE_HELP, true],
+    + 'usual price. Never above the cheapest listing left once you buy (that one sells first). Gear with few sales of '
+    + 'its own never counts on more than 1.5× what similar gear goes for, and a green never on more than the middle of the '
+    + 'same suffix a level down and a level up. ' + SALE_HELP, true],
   ['Exp. profit', "What the lot should make: resold at that price after the auction house's cut, minus the "
     + "deposits of listings that don't sell, with a vendor's price for what never sells. Under it: the return on "
     + 'its cost.', true],
@@ -1623,6 +1652,7 @@ function drawShop() {
     const why = r.capped === 'rival' ? `<span title="Its usual price is higher, but a listing at ${esc(moneyText(r.rival, false))} would sell first: you'd post 1c under it">under ${money(r.rival)} listed</span>`
       : r.capped === 'similar' ? '<span title="Few sales of its own: never more than 1.5× what similar gear goes for">capped by similar gear</span>'
         : r.capped === 'vendor' ? '<span title="A vendor pays nearly as much as the auction house, which would leave you less after its fees and the wait">what a vendor pays</span>'
+          : r.capped === 'levels' || r.resale_basis === 'levels' ? `<span title="${esc(r.capped ? 'Its usual price is higher, but few of them sold: never more than the middle of what the same suffix goes for a level down and a level up' : LEVELS_HELP)}">by the levels around it</span>`
           : r.resale_basis === 'sales' ? `${soldText(r.sold_day || 0)} sell a day` : 'its usual price';
     const resale = `${money(r.resale)}<div class="sub">${why}</div>`
       + (away && r.capped !== 'rival' ? `<div class="sub" title="The cheapest listing on ${esc(shop.plan.sell_name)} now">there now ${money(r.there_low)}</div>` : '');
@@ -1633,6 +1663,7 @@ function drawShop() {
       <td><div class="itemcell"${tipAttr(r)}>${icon(r.icon, r.quality)}<div class="meta">
         <a class="name ${qClass(r.quality)}" href="${esc(itemHref({ ...r, source_id: shop.source }))}">${esc(r.name)}</a>
         <div class="sub">${esc(what.filter(Boolean).join(' · '))}</div></div></div></td>
+      <td><div class="ways">${wayChips(r.ways)}</div></td>
       <td class="num">${ok || r.units ? money(r.max, false) : `<span class="muted" title="Under the cheapest listing (${esc(moneyText(r.price, false))})">${money(r.max, false)}</span>`}</td>
       <td class="num">${unitsCell}</td>
       <td class="num">${picked ? money(r.pay) : r.units ? money(r.cost) : '<span class="muted">–</span>'}</td>
@@ -3020,6 +3051,7 @@ async function renderItem(id, params, seq) {
       <div id="tiles" class="tiles"></div>
       <div class="panel"><div class="chart" id="chart"></div>
         <details class="tableview"><summary>Show the chart as a table</summary><div id="table"></div></details></div>
+      <div class="panel ways-panel" id="ways" hidden></div>
       <div class="two-col" style="margin-top:16px">
         <div class="panel"><div class="section-head"><h2>The cheapest ones now</h2><span class="sub" id="cutoff-note"></span></div><div id="ladder"></div></div>
         <div class="panel"><div class="section-head"><h2>When it was a deal</h2><span class="sub">in this time</span></div><div id="flagged"></div></div>
@@ -3055,6 +3087,7 @@ async function loadMarket(item, m, range) {
     renderTiles(m, h);
     drawChart(chartEl, h);
     renderTable(h);
+    renderWays(item, m, h);
     renderLadder(h);
     renderFlagged(h);
   } catch (err) {
@@ -3074,13 +3107,16 @@ function historyText(seen) {
 }
 
 const UNPROVEN_HELP = 'Not sure yet: only one or two listed at a time, and none sold near this price this week. It may be a price nobody pays.';
+const LEVELS_HELP = 'It has no usual price of its own that we trust, so this is a careful guess: three quarters of what the same suffix goes for a level down or a level up (the cheaper of the two), or less.';
 
 // The usual price (the hourly prices' middle), and under it how much history it stands on. A price taken from the other
-// listings has under a day of history by definition, so it says that instead; one that isn't
-// proven yet says so, since no deals come from it.
+// listings, or from the levels around a green, says that instead; one that isn't proven yet says so, since no deals
+// come from it.
 function regularCell(r) {
-  const unproven = r.normal && r.ref_kind !== 'listings' && r.proven === false;
-  const sub = r.normal && r.ref_kind === 'listings' ? 'vs other listings' : unproven ? 'unproven' : (r.seen ? historyText(r.seen) : '');
+  const other = r.normal && { listings: ['vs other listings', ''], levels: ['by the levels around it', LEVELS_HELP] }[r.ref_kind];
+  if (other) return `${money(r.normal)}<div class="sub"${other[1] ? ` title="${esc(other[1])}"` : ''}>${other[0]}</div>`;
+  const unproven = r.normal && r.proven === false;
+  const sub = unproven ? 'unproven' : (r.seen ? historyText(r.seen) : '');
   const help = unproven ? UNPROVEN_HELP : r.seen ? `Listed in ${fmtInt(r.seen)} of the hours watched over the last two weeks` : '';
   return `${money(r.normal)}${sub ? `<div class="sub"${help ? ` title="${esc(help)}"` : ''}>${sub}</div>` : ''}`;
 }
@@ -3141,19 +3177,56 @@ function renderTiles(m, h) {
   ].join('');
 }
 
+// "Is it cheap?" as bars: the cheapest one now, and all that we can hold it against.
+function renderWays(item, m, h) {
+  const box = $('#ways');
+  const c = h.current;
+  const { usual, levels, others } = (c && c.ways) || {};
+  box.hidden = !levels && !others;
+  if (box.hidden) return;
+  const text = (name, note = '') => `<div class="meta"><span class="name">${name}</span>${note ? `<div class="sub">${note}</div>` : ''}</div>`;
+  const level = (side, way) => ({
+    head: text(`<a href="${esc(itemHref({ item_id: side.item_id, variant_id: side.variant_id, source_id: m.source_id }))}">${esc(side.name)}</a>`, `level ${side.level}, the next one ${way}`),
+    value: side.price, say: `${side.name}, level ${side.level}: ${moneyText(side.price)}`,
+    tip: `<div class="t">${esc(side.name)}</div>goes for ${money(side.price)}<div class="sub">what a typical one sold for this week, or a little under its usual price if few sold</div>`,
+  });
+  const plain = (name, note, price, tip) => ({ head: text(name, note), value: price, say: `${name}: ${moneyText(price)}`, tip: esc(tip) });
+  const rows = [
+    { ...plain('The cheapest one now', levels ? `level ${item.required_level}` : '', c.min_price, `The cheapest one for sale: ${moneyText(c.min_price)}`), tone: 'mine' },
+    usual && plain('Its usual price', usual.proven ? '' : 'unproven', usual.price, wayText('usual', usual)),
+    levels && level(levels.below, 'down'), levels && level(levels.above, 'up'),
+    others && plain(others.listed === 1 ? 'The other one for sale' : 'The others for sale', others.listed === 1 ? '' : 'about what the cheaper ones ask', others.price, wayText('others', others)),
+  ].filter(Boolean).map((r) => ({ ...r, text: money(r.value) }));
+  box.innerHTML = `<div class="section-head"><h2>Is it cheap?</h2><div class="ways" aria-label="Cheaper than">${wayChips(c.ways)}</div></div><div class="ways-bars"></div>`;
+  barList($('.ways-bars', box), rows, { ranked: false });
+}
+
+// What the other ways to tell add to "it's far under its usual price".
+function waysText({ levels, others }) {
+  if (levels && levels.cheap) return ` It's also far under the same suffix a level down and a level up${others && others.cheap ? ' and under the others for sale: as sure as it gets' : ''}.`;
+  if (levels) return ` But it isn't far under the same suffix (${money(levels.below.price)} at level ${levels.below.level}, ${money(levels.above.price)} at level ${levels.above.level}), so it's less sure.`;
+  if (others) return others.cheap ? " It's also far under the others for sale." : ` But others for sale ask ${money(others.price)}, not much more.`;
+  return '';
+}
+
 // The page's answer in a sentence or two: is now a good time to buy it, or to sell it?
 function verdictText(c, h) {
   if (!c) return 'Nobody is selling it right now.';
   const sold = c.sold_day ? ` About ${soldText(c.sold_day)} sell a day${c.sale_price ? `, a typical one for ${money(c.sale_price)}` : ''}.` : c.sold_day === 0 ? ' None sold this week, as far as we can tell.' : '';
-  if (!c.normal) return `Too new to know its usual price: that takes ${h.min_samples} hours of prices.${sold}`;
+  const ways = c.ways || {};
+  const around = !c.proven && ways.levels ? `the same suffix goes for ${money(ways.levels.below.price)} at level ${ways.levels.below.level} and ${money(ways.levels.above.price)} at level ${ways.levels.above.level}` : '';
+  const own = c.normal ? 'Its own usual price is unproven: too few listed or sold to be sure.' : `It's too new to have a usual price: that takes ${h.min_samples} hours of prices.`;
+  if (around && h.cutoff && c.min_price <= h.cutoff) return `<b class="down">Cheap right now:</b> ${around}. ${own}${sold}`;
+  if (!c.normal) return `Too new to know its usual price: that takes ${h.min_samples} hours of prices.${around ? ` T${around.slice(1)}.` : ''}${sold}`;
   const x = c.min_price / c.normal - 1;
   const by = `${Math.abs(Math.round(x * 100))}%`;
-  const now = x <= -0.25 ? `<b class="down">Cheap right now:</b> ${by} under its usual price.`
+  const now = x <= -0.25 ? `<b class="down">${c.proven ? 'Cheap' : 'Maybe cheap'} right now:</b> ${by} under its usual price.`
     : x < -0.05 ? `<b>A little cheap right now:</b> ${by} under its usual price.`
       : x <= 0.05 ? '<b>About its usual price right now.</b>'
         : x < 0.25 ? `<b>A little dear right now:</b> ${by} over its usual price.`
           : `<b class="up">Dear right now:</b> ${by} over its usual price. If you have one, it's a good moment to sell.`;
-  return `${now}${c.proven ? '' : ' That usual price is unproven, though: too few listed or sold to be sure.'}${sold}`;
+  const also = c.proven ? (x <= -0.25 ? waysText(ways) : '') : ` That usual price is unproven, though: too few listed or sold to be sure.${around ? ` T${around.slice(1)}.` : ''}`;
+  return `${now}${also}${sold}`;
 }
 
 function renderTable(h) {
@@ -3556,13 +3629,14 @@ const MEASURES = {
 
 // Rows as bars, the longest first (dataviz: one hue, thin bars rounded at the data end, the value at the
 // bar's end, a readout per bar on hover and focus). rows: [{head: its icon and name, value, text, say: the
-// text for screen readers, tip, pick}]. onPick: a click on a row picks it; `picked` is the one picked.
-function barList(el, rows, { shown = BARS_SHOWN, picked = '', onPick = null } = {}) {
+// text for screen readers, tip, pick, tone: a class for its bar}]. onPick: a click on a row picks it; `picked` is the one
+// picked. ranked: number them.
+function barList(el, rows, { shown = BARS_SHOWN, picked = '', onPick = null, ranked = true } = {}) {
   const most = Math.max(...rows.map((r) => r.value), 1e-9);
   const line = (r, n) => `<li class="seller${onPick ? ' pickable' : ''}${picked && r.pick === picked ? ' picked' : ''}"${onPick ? ` data-pick="${esc(r.pick)}"` : ''}>
-    <span class="sub num">${n + 1}</span>${r.head}
-    <div class="seller-bar" tabindex="0" data-n="${n}" aria-label="${esc(r.say)}"><span class="bar" style="--w:${(r.value / most).toFixed(4)}"></span><span class="val">${r.text}</span></div></li>`;
-  el.innerHTML = `<div class="seller-chart"><ol class="seller-list wide">${rows.slice(0, shown).map(line).join('')}</ol><div class="tooltip" hidden></div></div>
+    ${ranked ? `<span class="sub num">${n + 1}</span>` : ''}${r.head}
+    <div class="seller-bar" tabindex="0" data-n="${n}" aria-label="${esc(r.say)}"><span class="bar${r.tone ? ` ${r.tone}` : ''}" style="--w:${(r.value / most).toFixed(4)}"></span><span class="val">${r.text}</span></div></li>`;
+  el.innerHTML = `<div class="seller-chart"><ol class="seller-list wide${ranked ? '' : ' plain'}">${rows.slice(0, shown).map(line).join('')}</ol><div class="tooltip" hidden></div></div>
     ${rows.length > shown ? `<button type="button" class="ghost more-bars">Show ${fmtInt(rows.length - shown)} more</button>` : ''}`;
   const chart = $('.seller-chart', el);
   const tip = $('.tooltip', chart);

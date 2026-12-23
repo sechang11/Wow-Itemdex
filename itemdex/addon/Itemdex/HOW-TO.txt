@@ -188,9 +188,10 @@ BUYING (Buy tab)
 - What it buys: things that sell at least 4 times in 10, for at least 30% more than they cost, after the
   auction house's cut and the deposits. A little of each: one of a piece of gear, and of cloth or ore no
   more than sells in half a day. The list is made anew every hour.
-- The most profit for your gold comes first; hover a line to see why it's worth it. It never pays more than its
-  price for each thing, never buys your own auctions, and buys no more of something while what it bought before is
-  unsold.
+- The most profit for your gold comes first. Hover a line to see why it's worth it: what it should sell for, and what
+  it's cheap against (its usual price, the same suffix a level down and a level up, the next one for sale).
+- It never pays more than its price for each thing, never buys your own auctions, and buys no more of something while
+  what it bought before is unsold.
 - One press buys. For stacks (cloth, ore, herbs) the game works out the final price first: when that's
   what the button said, or less, it's bought; when it's more, the button asks "Confirm" with the new
   price, and your next press pays it.

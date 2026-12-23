@@ -237,6 +237,7 @@ def _deal_args(args, s: Settings, conn):
         text=args.search,
         sort=args.sort,
         limit=args.limit,
+        agree=args.agree,
     )
 
 
@@ -356,10 +357,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--discount", type=float, help="minimum %% below (or above) regular price (default 25)")
     p.add_argument("--gap", type=float, help="gap signal: minimum %% below the other listings (default 50)")
     p.add_argument("--min-value", help="ignore items normally worth less than this, e.g. 1g, 50s (default 1g)")
-    p.add_argument("--signal", choices=["any", "history", "gap"], default="any")
+    p.add_argument("--signal", choices=["any", "history", "levels", "gap"], default="any")
+    p.add_argument("--agree", type=int, choices=[1, 2, 3], default=1,
+                   help="only what's cheap at least this many ways: against its usual price, the same suffix a level "
+                        "down and up, the others for sale (default 1)")
     p.add_argument("--source", help="source id or part of its name (default: all)")
     p.add_argument("--search", help="only items whose name contains this")
-    p.add_argument("--sort", choices=["sigma", "discount", "profit", "value"], default="sigma")
+    p.add_argument("--sort", choices=["sigma", "discount", "profit", "value", "sure"], default="sigma")
     p.add_argument("--limit", type=int, default=40)
     p.add_argument("--html", nargs="?", const="", metavar="PATH", help="also write an HTML report with icons")
     p.add_argument("--csv", metavar="PATH", help="also write the list as CSV")

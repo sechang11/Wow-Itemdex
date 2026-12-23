@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, buying, categories, collect, db, journeys, lab, retention, suffixes
+from . import addon, analyze, buying, categories, collect, db, journeys, lab, levels, retention, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -195,15 +195,16 @@ class Api:
             conn, self.settings,
             source_id=_int(q, "source"),
             direction=_choice(q, "direction", ("low", "high"), "low"),
-            signal=_choice(q, "signal", ("any", "history", "gap"), "any"),
+            signal=_choice(q, "signal", ("any", "history", "levels", "gap"), "any"),
             sigma=_float(q, "sigma"),
             discount=None if discount is None else discount / 100,
             gap=None if gap is None else gap / 100,
             min_value=_int(q, "min_value", None, 0),
             class_id=_int(q, "class"),
             text=(q.get("q") or "").strip() or None,
-            sort=_choice(q, "sort", ("sigma", "discount", "profit", "value"), "sigma"),
+            sort=_choice(q, "sort", ("sigma", "discount", "profit", "value", "sure"), "sigma"),
             limit=_int(q, "limit", 200, 1, 1000),
+            agree=_int(q, "agree", 1, 1, 3),  # cheap at least this many of the three ways (levels.ways)
         )
         return {"total": total, "deals": deals}
 
@@ -343,7 +344,10 @@ class Api:
                                 (sid, vid)).fetchone()
         s = self.settings
         cutoff = cur["cut"] if cur is not None else None  # set when refreshing `current` (analyze.deal_cutoff)
-        return {"points": daily + hourly, "deals": deals, "current": dict(cur) if cur else None,
+        if cur:  # which of the three ways the cheapest one is cheap, with the levels around it by name
+            cur = {**dict(cur), "ways": levels.ways(cur, s.deal_discount)}
+            levels.name_levels(conn, [cur])
+        return {"points": daily + hourly, "deals": deals, "current": cur or None,
                 "ladder": ladder, "cutoff": cutoff, "start": start, "end": end,
                 "min_samples": s.min_samples, "longterm": dict(longterm) if longterm else None,
                 "longterm_half_life": s.longterm_half_life}
@@ -756,14 +760,19 @@ class Api:
         """The lists a file for Itemdex Sync carries: the automatic one, and the others only for who
         picks lists by hand, so the game asks nobody else to choose."""
         got = buying.quick(conn, source)
+        levels.name_levels(conn, got["rows"])
         auto = {**buying.QUICK, "auto": True, "budget": 0, "items": [self._order(r) for r in got["rows"]]}
         return [auto] + (self._baskets(conn, source, args) if pick not in ("auto", "own") else [])
 
     @staticmethod
     def _order(r: dict) -> dict:
-        """A lot of a plan as an entry for the addon's shopping list."""
+        """A lot of a plan as an entry for the addon's shopping list, with what it's cheap against (levels.ways): its
+        usual price, and the same suffix a level down and a level up."""
+        ways = r["ways"] or {}
+        usual, around = ways.get("usual"), ways.get("levels")
         return {"variant_id": r["variant_id"], "max": r["max"], "units": r["units"], "hold": r["cap"],
-                "cost": r["cost"], "profit": r["profit"], "sells": r["resale"]}
+                "cost": r["cost"], "profit": r["profit"], "sells": r["resale"], "usual": usual["price"] if usual else 0,
+                "near": [around[side][k] for side in ("below", "above") for k in ("level", "price")] if around else None}
 
     @staticmethod
     def _basket_args(q: dict) -> dict:
@@ -789,6 +798,7 @@ class Api:
         out = []
         for kind in buying.BASKETS:
             got = buying.basket(rows, kind["key"], budget, slots)
+            levels.name_levels(conn, got["rows"])
             out.append({"key": kind["key"], "name": kind["name"], "text": kind["text"], "daily": True,
                         "budget": min(budget or buying.BASKET_BUDGET, kind.get("gold", math.inf)),  # First try stays small
                         "items": [Api._order(r) for r in got["rows"]]})
@@ -952,11 +962,14 @@ class Api:
                               min_gain=None if gain is None else round(gain * 100), compare=q.get("compare") == "1")
         except ValueError as e:
             raise BadRequest(str(e)) from None
+        levels.name_levels(conn, out["rows"])
         return self._name_slots(out)
 
     def get_quick(self, conn, q):
         """The automatic list (buying.quick) for one house, as the game gets it: what Itemdex would buy now."""
-        return self._name_slots(buying.quick(conn, self._source_id(conn, q)))
+        out = buying.quick(conn, self._source_id(conn, q))
+        levels.name_levels(conn, out["rows"])
+        return self._name_slots(out)
 
     @staticmethod
     def _name_slots(out: dict) -> dict:

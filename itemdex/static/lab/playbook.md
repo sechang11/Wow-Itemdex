@@ -157,8 +157,20 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 - **Still open:** weekdays against weekends, and whether this holds after the holidays. That takes two more weeks.
 
 ### 9. Deal sniping
-- **How:** the site's deals: listings 3σ and 25% under a proven regular price.
-- **Now:** nothing is proven yet. Today's 430 deals are mostly lone cheap gear with no sales. From 3 days on, use only proven items with sales.
+- **How:** the site's deals: listings 3σ and 25% under a proven regular price, and since 23 December greens that only the levels around them can price.
+- **Which ones: count the ticks (added 2026-12-23).** The player shops with two checks of their own: the same suffix a level down and a level up, and the others for sale, always under our average too. We tried them on every new cheapest listing of 2,602 Alliance greens, 17 to 22 December: 29,431 that we could hold against 3 or more sales. *Real* means 30% or more left after the cut.
+
+  | Greens at a deal price, cheap against | Real | Lose money | Made per gold spent |
+  |---|---|---|---|
+  | their usual price only | 31% | 44% | +9% |
+  | that and one of the two | 52% | 32% | +43% |
+  | all three | 91% | 6% | +120% |
+  | the levels, for greens we couldn't price before | 78% | 14% | +78% |
+
+  - **Alone the two are weak.** 30% or more under the levels around it was real 49% of the time, under the next one for sale 24%. And when its own usual price didn't agree, 2% and 1%. So the player's condition makes them work.
+  - **Two for sale is enough** for the second check. It counted for as much as with three.
+  - **How careful:** a green nobody could price counts as worth three quarters of the cheaper level at most, and never more than 60% of what it's listed at. What looks cheapest is what we're most wrong about.
+- **What it can't tell:** it's five days on paper, against what the middle one sold for, as if each listing had been ours to buy in the hour it showed up.
 - **Stop-loss:** as in strategy 1.
 
 ### 10. Disenchant floor
@@ -204,7 +216,7 @@ What the addon does with one button, since the bags of its only player filled up
 The Addon page's shopping list applies this to every item listed under its usual price after the cut. It replaces "3σ and 25% under", which said nothing about fees or demand.
 
 1. **It sells.** Of the auctions like it that ended while fairly priced (0.9–1.1× the regular price) over two weeks, at least **20%** were bought; a stack counts for the share of its units bought (since 2026-12-21: before, only stacks bought whole counted). Thin items lean on similar ones: gear with a random suffix (nearly always greens) on the same suffix stats, slot, armor or weapon type and 10-level bracket; other gear, which is just the item, on the same slot, type, quality and bracket (blue leather chests at 40–49); then everything on its category. Each level is pulled toward the one above it, so five auctions can't make or break an item. At 20% per listing, three tries sell half the time; under it, most of what you buy ends at a vendor after eating deposits.
-2. **It pays.** Expected net per unit = resale × (1 − cut) × P(sold within 3 listings) − deposit × (expected unsold listings) + vendor × P(never sold). Buy only where that beats the price by **30%**, and only lots worth **25 silver** or more (the page lets you change both; until 2026-12-19 they were 15% and 10s). From the live Alliance list that day: lots returning 15% to 30% tied up half the gold for under a quarter of the profit, and a resale price 10% lower than expected eats most of a 15% margin; lots under 25s were 44% of the clicks for 15% of the profit. The resale price is the usual (median) sale price (5+ sales a week) or a backed regular price, but never above the cheapest listing left once the lot is bought, and for gear with under 5 sales never over **1.5×** the median of similar gear (3+ priced, else the price is *unproven*). Buying out a whole market of 3+ auctions resells at most at its dearest ask: that's strategy 6, a reset, and needs a human call.
+2. **It pays.** Expected net per unit = resale × (1 − cut) × P(sold within 3 listings) − deposit × (expected unsold listings) + vendor × P(never sold). Buy only where that beats the price by **30%**, and only lots worth **25 silver** or more (the page lets you change both; until 2026-12-19 they were 15% and 10s). From the live Alliance list that day: lots returning 15% to 30% tied up half the gold for under a quarter of the profit, and a resale price 10% lower than expected eats most of a 15% margin; lots under 25s were 44% of the clicks for 15% of the profit. The resale price is the usual (median) sale price (5+ sales a week) or a backed regular price, but never above the cheapest listing left once the lot is bought, and for gear with under 5 sales never over **1.5×** the median of similar gear (3+ priced, or both levels around a green, else the price is *unproven*). Since 2026-12-23 such a green also never counts on more than the middle of what the same suffix goes for a level down and a level up. By their own price 40% of those on the list were real bargains and 42% lost money; with that cap it's 66% and 17%. Buying out a whole market of 3+ auctions resells at most at its dearest ask: that's strategy 6, a reset, and needs a human call.
 3. **Best first.** Lots go by expected profit ÷ (their share of the budget + their share of the bag space). With only gold short, that's the best return on cost; with only bags short, the most profit per slot. A lot is at most **a quarter** of a week's sales, gear one at a time, and it's bought whole or not at all.
 
 **Three markets, never mixed.** Alliance, Horde and Blackwater each have their own buyers, so every number above is one house's: an Alliance buy is judged by Alliance sales, even when Horde wants the item more. Alliance and Horde can't trade. Blackwater, which both reach, is only for arbitrage (strategy 4, E3): the shopping list's **Sell on** runs the same rule with Blackwater's price, demand, 15% cut and deposits.
@@ -254,6 +266,7 @@ Run E1 to E3 on **one bank character that holds only experiment gold.** Start it
 - **Question:** does the player's price rule sell in the game the way it does on paper, and does your gold grow?
 - **Your part, about twice a day, at any time:** empty the mailbox, press the button until it says *All done*, and sell what it marks *to a vendor* to one. Let the X's wait. Leave **+10%** and **-10%** and the settings alone this week if you can. Prices you set yourself, and X's you post anyway, are counted apart, and so are auctions of 8 or 2 hours.
 - **It keeps its own notes.** The addon writes down every auction: its price, the usual price and the average, how many others were up and at what, how fast it sells, how often it came back, since when you had it, what it cost you, and what became of it. And, since 3.3, what you're worth, by the hour: your gold, and about what your things would bring. [Your bags](#/bags) sets it against what we expect, and **Copy results** copies it for our chat.
+- **The buying changed a little on 23 December:** the list knows two more ways to see that a green is cheap (strategy 9). How it sells didn't change, and that's what this experiment measures.
 - **It started over with 3.2.** What went up with 3.1's prices counts as *before*. What we expect was written down on 22 December, before the first auction with the new rule:
 
   | Price | Sold, of the auctions that ended | What sold went at (usual price = 100%) |

@@ -162,7 +162,8 @@ class SalesTests(unittest.TestCase):
     def test_an_older_database_gets_the_new_columns(self):
         path = Path(self.tmp.name) / "old.db"
         older = "\n".join(line for line in db.SCHEMA.splitlines()
-                           if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price|proven|cut|signal|sales_gap|bought) ",
+                           if not re.match(r"\s*(tooltip|seen|sold7|sold_day|sale_price|proven|cut|signal|sales_gap|bought"
+                                           r"|below_id|above_id|others|level_ref) ",
                                            line) and "what the middle one cost" not in line)
         raw = sqlite3.connect(path)
         raw.executescript(older)
@@ -176,7 +177,7 @@ class SalesTests(unittest.TestCase):
         raw.close()
         conn = db.connect(path)
         columns = {r[1] for r in conn.execute("PRAGMA table_info(current)")}
-        row = conn.execute("SELECT seen, sold7, sold_day, sale_price, proven, cut, signal FROM current").fetchone()
+        row = conn.execute("SELECT seen, sold7, sold_day, sale_price, proven, cut, signal, below, level_ref FROM current").fetchone()
         has_tooltip = "tooltip" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}
         gaps = [r[0] for r in conn.execute("SELECT sales_gap FROM snapshots ORDER BY taken_at")]
         sale = conn.execute("SELECT price FROM sales").fetchone()[0]
@@ -185,8 +186,9 @@ class SalesTests(unittest.TestCase):
         conn.close()
         self.assertIsNone(sale)  # the hour's average stands in for its median
         self.assertEqual(typical, {1: (1, 5, 5)})
-        self.assertLessEqual({"seen", "sold7", "sold_day", "sale_price", "proven", "cut", "signal"}, columns)
-        self.assertEqual(tuple(row), (0, None, None, None, 0, None, None))
+        self.assertLessEqual({"seen", "sold7", "sold_day", "sale_price", "proven", "cut", "signal", "below_id", "below", "above_id",
+                              "above", "others", "level_ref"}, columns)
+        self.assertEqual(tuple(row), (0, None, None, None, 0, None, None, None, None))
         self.assertTrue(has_tooltip)
         self.assertEqual(gaps, [None, None, HOUR])  # filled in where sales were stored
 

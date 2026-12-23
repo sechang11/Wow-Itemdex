@@ -43,8 +43,8 @@ def _pct(change) -> str:
 
 
 def _dev(d: dict) -> str:
-    if d["signal"] == "gap" or d["z"] is None:
-        return "gap"
+    if d["signal"] in ("gap", "levels") or d["z"] is None:
+        return "levels" if d["signal"] == "levels" else "gap"
     return f"{d['z']:+.1f}sd"
 
 

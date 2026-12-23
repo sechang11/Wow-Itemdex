@@ -17,6 +17,9 @@ the clicks? Then, when the list is longer than the budget or the bags allow, wha
                 few sales of its own resells at most at GROUP_CAP times what similar gear goes for,
                 and with too few similar items to check against, its price is unproven: one sale
                 (or a cancel that looked like one) at an asking price proves little.
+  the levels    a green with few sales of its own is also held against the same suffix a level down and
+                a level up (levels.py): it never counts on more than the middle of the two. And one
+                without any price to trust, which this list used to skip, gets a careful one from them.
   expected net  what one unit brings back: its resale price after the cut if it sells within TRIES
                 listings, each unsold listing losing its deposit, else what a vendor pays for it. What
                 the addon sends straight to a vendor (addon.to_vendor) is worth what one pays.
@@ -31,7 +34,7 @@ from __future__ import annotations
 import math
 import statistics
 
-from . import addon, analyze, categories, sales, suffixes
+from . import addon, analyze, categories, levels, sales, suffixes
 
 FAIR = (2, 3)        # price buckets 0.9-1.0x and 1.0-1.1x the regular price: what a fair listing does
 TRIES = 3            # listings before giving up and selling to a vendor
@@ -81,7 +84,7 @@ QUICK_LOTS = 40       # the most lots on it
 QUICK_HOURS = 24      # the auctions it counts on, as the addon posts them since 3.1: with a visit or two a day
                       # six in ten of these sell, of 8-hour ones four in ten
 # ...and nothing the addon would hold back as soon as it's bought (addon.would_wait): with the next cheapest one listed
-# under its average, it would only fill the bags (3 of 29 lots on 22 December 2026).
+# under its average, or no average to go by yet, it would only fill the bags (3 of 29 lots on 22 December 2026).
 QUICK = {"key": "auto", "name": "Fast money",
          "text": "What sells often, a little of each, so your gold keeps coming back. Made anew every hour."}
 BASKET_BUDGET, BASKET_SLOTS = 100_000, 20  # what a basket is fitted to until you give your own: 10g, 20 slots
@@ -286,8 +289,9 @@ def _market(conn, source_id: int, sell_source: int | None, hours: int, least: fl
     """What plan needs of the two houses, gathered once: {"sell": the selling house, "cut", "rate"
     (deposits), "same", "looks": everything listed under its resale price after the cut by `least`
     or more, each with its listing (r), the selling house's prices (there), its resale price before
-    any cap (usual, basis), its sell chance (demand), what similar gear resells for (similar: median,
-    how many have a price) and the buying house's price ladder}."""
+    any cap but the levels around it (usual, basis: "sales", "regular" or "levels"), its sell chance
+    (demand), what similar gear resells for (similar: median, how many have a price) and the buying
+    house's price ladder}."""
     buy_house = _house(conn, source_id)
     sell_house = _house(conn, sell_source) if sell_source not in (None, source_id) else buy_house
     if sell_house["id"] != buy_house["id"]:
@@ -300,7 +304,8 @@ def _market(conn, source_id: int, sell_source: int | None, hours: int, least: fl
     rate = deposit_rate(hours, sell_house["faction"] == "blackwater")
     same = sell_house["id"] == buy_house["id"]
     columns = """c.variant_id, c.item_id, c.min_price, c.normal, c.sale_price, c.sold7, c.sold_day, c.proven,
-               c.quantity, c.auctions, v.bonus_key, i.name, i.icon, i.quality, i.class_id, i.class_name, i.subclass_id,
+               c.quantity, c.auctions, c.below_id, c.below, c.above_id, c.above, c.others, c.level_ref,
+               v.bonus_key, i.name, i.icon, i.quality, i.class_id, i.class_name, i.subclass_id,
                i.subclass_name, i.inventory_type, i.required_level, i.sell_price, i.stackable, i.max_count"""
     query = (f"SELECT {columns} FROM current c JOIN variants v ON v.id = c.variant_id LEFT JOIN items i ON i.id = c.item_id "
              "WHERE c.source_id = ? AND v.pet_species = 0 AND i.name IS NOT NULL")
@@ -325,8 +330,14 @@ def _market(conn, source_id: int, sell_source: int | None, hours: int, least: fl
         there = market.get(r["variant_id"])
         usual, basis = resale(there["normal"], there["sale_price"], there["sold7"], there["proven"]) if there \
             else (None, None)
+        own = usual
+        if basis == "regular":
+            usual = levels.capped(usual, there["below"], there["above"])
+        elif basis is None and there and there["level_ref"]:
+            usual, basis = there["level_ref"], "levels"
         if usual and r["min_price"] <= usual * (1 - cut) / (1 + least):
             looks.append({"r": r, "there": there, "usual": usual, "basis": basis,
+                          "capped": "levels" if own and usual < own else None,
                           "similar": medians.get(key_of(r), (None, 0))})
     chances = sell_chances(conn, sell_house["id"], [look["r"]["variant_id"] for look in looks])
     for look in looks:
@@ -361,15 +372,15 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
     cut, rate, same = market["cut"], market["rate"], market["same"]
     out = []
     for look in market["looks"]:
-        r, there, usual, basis, demand, ladder = (look[k] for k in ("r", "there", "usual", "basis", "demand", "ladder"))
+        r, there, usual, basis, demand, ladder, capped = (
+            look[k] for k in ("r", "there", "usual", "basis", "demand", "ladder", "capped"))
         vid = r["variant_id"]
         gear = demand["kind"] in ("suffix", "kind")
-        capped = None
         unproven = False
         if basis == "regular" and gear:  # few sales of its own: check its price against similar gear's
             median, n = look["similar"]
             if n < GROUP_MIN:
-                unproven = True
+                unproven = not (there["below"] and there["above"])  # (the levels around it are a check too)
             elif usual > GROUP_CAP * median:
                 usual, capped = int(GROUP_CAP * median), "similar"
         vendor = r["sell_price"] or 0
@@ -422,8 +433,10 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
                 break
             price, capped = lower, "rival"
         profit = round(net * units - cost)
-        waits = capped == "rival" and addon.would_wait(price, usual if basis == "sales" else there["normal"] or usual,
-                                                       basis == "sales", demand["kind"] == "suffix", stackable)
+        # would the addon hold it back once it's yours? What it goes by: the sales' average, else a share of the usual price
+        average = there["sale_price"] if basis == "sales" else there["normal"]
+        waits = not to_vendor and (not average or rival is not None and addon.would_wait(
+            rival - 1, average, basis == "sales", demand["kind"] == "suffix", stackable))
         if demand["p"] < MIN_SELL:
             verdict = "doesn't sell"
         elif unproven:
@@ -444,9 +457,11 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
             "icon": r["icon"], "quality": r["quality"], "class_id": categories.ah_class(r["class_id"]),
             "class_name": r["class_name"], "subclass_name": r["subclass_name"],
             "required_level": r["required_level"], "price": r["min_price"], "listed": r["quantity"],
-            # the resale price used, and why it's lower than the usual one if it is: the cheapest listing
-            # left ("rival", at `rival`), similar gear's prices ("similar"), or a vendor gets it ("vendor")
+            # the resale price used, and why it's lower than the usual one if it is: the cheapest listing left
+            # ("rival", at `rival`), the levels around it ("levels"), similar gear's prices ("similar"), or a vendor
+            # gets it ("vendor"). `resale_basis` "levels": it has no price of its own to trust, so it's theirs
             "resale": price, "resale_basis": basis, "capped": capped, "rival": rival,
+            "ways": levels.ways(r) if same else None,  # which of the three ways it's cheap (levels.py)
             "sold_day": there["sold_day"], "sold7": there["sold7"],
             "there_low": there["min_price"], "there_listed": there["quantity"],  # on the selling house now
             # sold: auctions' worth, a partly bought stack counting in part (rounded to show)

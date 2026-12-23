@@ -495,7 +495,8 @@ class BuyingTests(unittest.TestCase):
                 with urllib.request.urlopen(ask_, timeout=10) as r:
                     self.assertIn(f' pick = "{pick}",', r.read().decode("utf-8"))
             top = quick["rows"][0]
-            self.assertIn(f"hold = {top['cap']}, gain = {top['profit']}, sells = {top['resale']} }},", text)
+            self.assertIn(f"hold = {top['cap']}, gain = {top['profit']}, sells = {top['resale']}, "
+                          f"usual = {top['ways']['usual']['price']} }},", text)
             with urllib.request.urlopen(f"{base}quick?source={self.source}", timeout=10) as r:  # the Addon page's preview
                 shown = json.loads(r.read())
             self.assertEqual([r["name"] for r in shown["rows"]], [r["name"] for r in quick["rows"]])

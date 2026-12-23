@@ -1482,9 +1482,12 @@ local function Plan(entry, offers, st)
     end
     return
   end
+  local last
   for _, o in ipairs(offers) do
     -- a listing whose suffix doesn't match (or can't be told) is never bought for a suffix entry
     if o.others > 0 and o.suffix == entry.suffix then
+      if last then last.next = o.price end  -- what the next one for sale asks, for ui.BuyTooltip
+      last = o
       st.cheapest = math.min(st.cheapest or math.huge, o.price)
       if o.price <= entry.max and o.qty <= want then
         o.entry = entry
@@ -2995,6 +2998,14 @@ function ui.BuyTooltip(o)
   if gain and gain > 0 then
     TipLine("That's about: ", Money(gain * qty / math.max(1, tonumber(e.units) or 1)) .. " for you, after the auction house's cut and what doesn't sell")
   end
+  -- what it's cheap against: its usual price, the same suffix a level down and a level up, the next one for sale
+  local usual, near = tonumber(e.usual), type(e.near) == "table" and e.near or {}
+  if usual and usual > 0 then TipLine("Usually listed at: ", Money(usual)) end
+  for i = 1, 3, 2 do
+    local level, price = tonumber(near[i]), tonumber(near[i + 1])
+    if level and price then TipLine(("Same suffix, level %d, sells for: "):format(level), Money(price)) end
+  end
+  if o.next then TipLine("The next one for sale asks: ", Money(o.next)) end
 end
 
 -- The legend above the Sell list, on hover: the marks, the columns, and the selling rules' numbers.

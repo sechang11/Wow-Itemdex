@@ -178,7 +178,12 @@ CREATE TABLE IF NOT EXISTS current (
   sale_price INTEGER,               -- typical (median) price those sold at, per unit: analyze.sales_by_variant
   proven INTEGER NOT NULL DEFAULT 0, -- the regular price has a market behind it (analyze.DEEP_MARKET) or sales near it
   cut REAL,                         -- a listing at or under this price is a deal (default thresholds), else NULL
-  signal TEXT,                      -- which test set `cut`: history or gap
+  signal TEXT,                      -- which test set `cut`: history, levels or gap
+  -- the other two ways to see that it's cheap (levels.py):
+  below_id INTEGER, below INTEGER,  -- greens with a suffix: the same suffix a level down (a variant), and what that sells for
+  above_id INTEGER, above INTEGER,  -- the same a level up
+  others INTEGER,                   -- what the others for sale ask: the next cheapest one
+  level_ref INTEGER,                -- for a green without a price of its own to trust: what to count on, by those levels
   PRIMARY KEY (source_id, variant_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS current_item ON current(item_id);
@@ -282,7 +287,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
              ("current", "sold_day REAL"), ("current", "sale_price INTEGER"),
              ("current", "proven INTEGER NOT NULL DEFAULT 0"), ("current", "cut REAL"), ("current", "signal TEXT"),
              ("snapshots", "sales_gap INTEGER"), ("auctions", "first_seen INTEGER"), ("sales", "price INTEGER"),
-             ("auctions", "bought INTEGER NOT NULL DEFAULT 0"), ("sold_week", "normal INTEGER")]
+             ("auctions", "bought INTEGER NOT NULL DEFAULT 0"), ("sold_week", "normal INTEGER"),
+             *(("current", f"{column} INTEGER") for column in ("below_id", "below", "above_id", "above", "others", "level_ref"))]
     with conn:
         for table, column in added:
             if column.split()[0] in columns[table]:
