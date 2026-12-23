@@ -183,6 +183,9 @@ for what the code and this file call the regular price.
     - It posts 1c under the cheapest listing left, never above the wall.
     - Pick items and a budget, then download the plan as `Data.lua`: the addon's shopping list, with a
       post target for each item.
+  - **Corner:** the playbook's E6, the player's idea: buy every cheap green of one suffix, then put them all up for double.
+    Whether it's on, how your corners went, and which suffixes look best right now; see
+    [Cornering a suffix](#cornering-a-suffix).
   - **Journal** and **Guide:** what we did and how to run an experiment.
 
   The documents are Markdown files in `itemdex/static/lab/`.
@@ -254,7 +257,7 @@ list instead, and the game reads it on `/reload`.
 
 ### Itemdex Sync
 
-Itemdex Sync (`itemdex/sync`, version 1.3, for Windows 10 and 11) does the file work, so nothing needs
+Itemdex Sync (`itemdex/sync`, version 1.4, for Windows 10 and 11) does the file work, so nothing needs
 downloading, unzipping or uploading by hand. It's a PowerShell script with a window drawn like one of the
 game's (WPF: a quest card that says what to do now, a check for everything that's in place, a bar to the next
 prices, what you're worth, and a tooltip on every part) and an icon by the clock, with nothing to install: the Addon page
@@ -290,7 +293,8 @@ has it (`/downloads/ItemdexSync.zip`, with the site's address in `site.txt`), `I
   its usual price (`usual`), and for a green `near = {level, price, level, price}`, the same suffix a level down and a level up.
 - **Your browser** can reach it, on that PC only, at `http://127.0.0.1:47815`: `GET /status`,
   `GET /saved` (the addon's saved file, for Your bags), `POST /settings`, `POST /list`, `POST /refresh` and, since 1.3,
-  `POST /journey` (`{"on": true, "name"}` or `{"on": false}`: join or leave [Who's getting rich](#whos-getting-rich)). It answers only pages of the site in `site.txt` (by their `Origin`, and the `Host`
+  `POST /journey` (`{"on": true, "name"}` or `{"on": false}`: join or leave [Who's getting rich](#whos-getting-rich)), and since 1.4
+  `POST /corner` (`{"on": true}` or `false`: [cornering a suffix](#cornering-a-suffix)). It answers only pages of the site in `site.txt` (by their `Origin`, and the `Host`
   must be this PC). The pages ask only after you click **Connect**, since browsers ask you whether a
   website may reach apps on your device (Chrome's *Local Network Access*), and from then on by themselves.
 - It finds the game by the running process, the registry, Battle.net's records and the usual folders, or
@@ -561,6 +565,31 @@ slots until you type yours): **Most profit** (the buying order above), **Surest 
 in the week, and 60% or more of its own fairly priced auctions sold, of 5 or more), **Fewest
 clicks** (the biggest profit per lot) and **First try** (up to five of the surest for at most 1g,
 to learn the addon). The page works them out in the browser from the same rows.
+
+### Cornering a suffix
+
+Experiment E6 of the playbook, since addon 3.4 and Itemdex Sync 1.4, off until it's switched on there (*Options*, *Corner a
+suffix*) or on the Lab's Corner page. It shares nothing with the buy list, the selling rule or E5.
+
+- **A shelf** (`corner.py`) is one suffix, one armor type and ten levels, every slot: what one kind of buyer looks through.
+  Its *usual price* for each green is what the middle one of its unmistakable sales went for over the last 96 snapshots, by required level
+  (a sale is unmistakable when the green was the only one up, was seen going up, and was gone at an age at which no auction
+  runs out). With it comes its pace, how many an hour go at that price, and how many buyers are left at a multiple of it (`LEFT`).
+- **Which one:** `corner.rank` looks at every shelf with 5 or more listings under their usual price that 10g can buy up, and plays
+  two corners on paper (`corner.play`): one begun two days ago on what was really up, and one begun now. The best by both together
+  go first, and no two players get the same one within 104 hours (`corner.choose`). It takes 10 seconds or more, so it's done once a
+  snapshot, in the background, when somebody asks.
+- **How it's given:** `GET /api/addon/sync?...&corner=auto` picks one, and `&corner=<key>&corner_at=<when it was given>` brings the
+  same one with fresh listings (`POST /api/addon/data` takes both in its body). It comes as `corner` in `Data.lua` (`key`, `name`,
+  `at`, `purse`, `hours`, `asks` and the items with their usual prices as of `at`: the corner's own sales mustn't push
+  them up), and the answer's header says how many cheap ones are up and how many of those are new, for the program's pop-ups.
+- **In the game** it's a tab of its own. It buys what's under its usual price for 48 hours from the first buy, with never more
+  than the purse in it, asks 2, 1.5 and then 1 times the usual price for 24 hours each, searches again every minute while the
+  tab is open, and is over when all is sold or after 5 days. `settings.corners` in the saved file keeps each one, its auctions in the
+  ledger carry `corner` (so E5 skips them), and `settings.cornerline` tells Itemdex Sync how it stands.
+- **The Lab's Corner page** (`GET /api/lab/corner?source=`, and with `&key=&at=` one shelf and what's on it) works out the books in
+  the browser from the saved file, as Your bags does; nothing of it is sent. The forecast (`CORNER` in `app.js`) was fixed on 23
+  December 2026, before the first one.
 
 ### Who's getting rich
 
@@ -866,6 +895,7 @@ itemdex/sales.py     estimated sales: what changed between two snapshots, and ho
 itemdex/lab.py       the Lab's market statistics: best sellers, hours, sell-through by price
 itemdex/buying.py    buying to resell: sell chance (pooled with similar gear), fees, the margin,
                      the buying order; the numbers of the map under Greens by suffix
+itemdex/corner.py    cornering a suffix (E6): which shelf, what its greens usually sell for, a corner played on paper
 itemdex/static/lab/  the Lab's documents: playbook, journal, guide (Markdown)
 itemdex/retention.py the 30-day limit from Blizzard's API terms
 itemdex/longterm.py  long-term average price: one number per item and house, recalculated daily

@@ -44,6 +44,11 @@ and for addon 3.3 on, in a ready-made list's entries, what it's cheap against (l
   usual     its usual price
   near      for a green with a suffix: the same suffix a level down and a level up: {level, what that sells for, level,
             what that sells for}
+and for addon 3.4 on, for who corners a suffix (corner.py, the Lab's experiment E6; off unless switched on in Itemdex Sync):
+  corner    the shelf: key, name, suffix (its name), type (the armor type's number), low and high (levels), at (when it
+            was given: its prices are that time's), purse (the experiment's own gold), hours (how long it buys), asks (times
+            the usual price at each try), and items, every green known on it: item, suffix (its bonus ID), name (without
+            the suffix), level, usual (what it usually sells for)
 and for addon 3.1 on, in every file:
   worth     what a thing is usually listed at (worth), for everything whose price in `prices` is what the
             middle one of the week's sales went for: bargains sell first, so that one sits lower
@@ -67,7 +72,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import analyze, sales, stats, suffixes
+from . import analyze, corner, sales, stats, suffixes
 
 ADDON_DIR = Path(__file__).with_name("addon") / "Itemdex"
 SYNC_DIR = Path(__file__).with_name("sync")  # Itemdex Sync: the program for the player's PC
@@ -380,6 +385,17 @@ def _entry(e: dict) -> str:
             + (f", near = {{ {', '.join(map(str, e['near']))} }}" if e["near"] else "") + " }")
 
 
+def _corner_lines(shelf: dict) -> list[str]:
+    """The shelf to corner (corner.shelf), as Lua."""
+    head = ", ".join([f"{k} = {lua_string(shelf[k])}" for k in ("key", "name", "suffix")]
+                     + [f"type = {corner.parse_key(shelf['key'])[1]}", f"low = {shelf['low']}", f"high = {shelf['high']}",
+                        f"at = {int(shelf['at'])}", f"purse = {corner.PURSE}", f"hours = {corner.BUY_HOURS}",
+                        f"asks = {{ {', '.join(f'{a:g}' for a in corner.ASKS)} }}"])
+    return [f" corner = {{ {head}, items = {{",
+            *(f"  {{ item = {i['item']}, suffix = {i['bonus']}, name = {lua_string(i['name'])}, level = {i['level']}, "
+              f"usual = {i['usual']} }}," for i in shelf["items"] if i["bonus"]), " } },"]
+
+
 def target_table(conn, targets: list | None) -> dict[str, dict]:
     """The sell plan: {key: {"price": copper each, "floor": copper each or None, "note": why}} from
     [{"variant_id", "price", "floor" (optional), "note"}], validated like the shopping list. Several
@@ -416,7 +432,7 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     """Data.lua for one auction house: its prices, plus a shopping list and a sell plan (either
     may be empty). `sync`, for the files Itemdex Sync fetches: {"due": when the next snapshot should
     be out, "daily": is the budget a day's, "basket": the ready-made list's name or None, "list":
-    your own list's id or None}."""
+    your own list's id or None, "corner": corner.shelf's with "at", or None}."""
     src = conn.execute("SELECT name, faction, last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
     if src is None:
         raise LookupError("unknown auction house")
@@ -460,6 +476,8 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
                 lines += [f"   {_entry(e)}," for e in shopping_list(conn, b["items"])]
                 lines.append("  } },")
             lines.append(" },")
+        if sync.get("corner"):
+            lines += _corner_lines(sync["corner"])
     lines.append(" suffixes = {")
     lines += [f"  [{bonus}] = {lua_string(name)}," for bonus, name in sorted(suffixes.names().items(), key=lambda kv: int(kv[0]))]
     lines += [" },", " shopping = {"]

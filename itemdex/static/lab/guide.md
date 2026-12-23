@@ -83,6 +83,19 @@ What you set: the **auction length** you'll post for (longer ones risk bigger de
 
 **Deposits are an estimate.** The site uses Classic's rates: 5%, 20% or 60% of the vendor price for 2, 8 or 24 hours, and 75%, 150% or 300% at Blackwater. The addon shows the real deposit before every post: tell us if it differs.
 
+## Cornering a suffix
+
+Your own idea, as an [experiment](#/lab?tab=playbook&at=E6) with 10g of its own: buy every cheap green of one suffix, and put them all up for double. Your buy list, your prices and the other experiment don't notice it.
+
+1. **Switch it on:** in Itemdex Sync under **Options**, tick **Corner a suffix**. Or do it on the [Corner](#/lab?tab=corner) page. A minute later it says which suffix it picked for you.
+2. **In the game,** click **Refresh** in the Itemdex window, then open the auction house and the **Corner** tab.
+3. **Buy:** press the button, one press per green. Your first buy starts it, and from then on it buys for 48 hours. Leave the tab open if you like: it looks again every minute, and you hear it when a cheap one comes in.
+4. **Sell:** empty your mailbox and press on. Everything goes up for double. What comes back unsold goes up for less.
+5. **Look in twice a day or more, for two days.** More often makes more, as its 10g buys again sooner. While you're away, Itemdex Sync looks every hour, and pops up when cheaper ones came in.
+6. **It's over** when all is sold, or after 5 days. The addon says so in chat, with what it made. The [Corner](#/lab?tab=corner) page has the rest: click **Copy results** there and paste them in our chat. The next one comes by itself.
+
+Had enough? Untick it, and it buys nothing new. `/itemdex corner stop` in the game ends the one that's on: what's left goes to your Sell tab.
+
 ## Keeping score
 
 **The addon keeps score by itself now** (since 3.3). Its **Wealth** tab, and [Your bags](#/bags), show what you're worth over time: your gold, and about what your things would bring. What Itemdex bought counts at what you paid until it sells, so the line goes up when you earn, not when you buy. Want to compare? [Who's getting rich?](#/rich) shows everyone who joined in.

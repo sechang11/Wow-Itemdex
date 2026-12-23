@@ -199,6 +199,24 @@ BUYING (Buy tab)
 - Your own list, picked on the website: a button at the top of the Buy tab switches between the lists.
 
 
+CORNER A SUFFIX (Corner tab, an experiment)
+- Buy every cheap green of one suffix, one armor type and ten levels, then put them all up for double. It's off, and
+  the tab isn't there, until you switch it on: in Itemdex Sync, under Options, "Corner a suffix". It picks one for you.
+- It has 10 gold of its own and never buys with more than that. Everything else stays as it is: your buy list, the
+  prices on the Sell tab, what's in your bags.
+- The same big button, one thing per press. It puts up what you have first, then it buys what's up for less than it
+  usually sells for, the furthest under first. What you buy comes by mail: empty the mailbox, then come back to this tab.
+- Leave the tab open and it looks again every minute. You hear it when a cheap one comes in.
+- Your first buy starts it. It buys for 48 hours. Look in twice a day or more: more often makes more, as its 10 gold
+  buys again sooner.
+- What it asks: double the usual price. What comes back goes up for half more than usual, and after that for the usual
+  price. Somebody asks less than that? Then 1 copper under them, but never under the usual price.
+- The tab lists what's to sell, what's to buy, what's up (with the time left) and what sold. Hover a line for more.
+- It's over when it buys no more and all is sold, or after 5 days. Chat says what it made, and what's left goes to
+  your Sell tab. The website shows it all: Lab, Corner. The next one comes by itself while the switch is on.
+- /itemdex corner opens the tab, /itemdex corner stop ends the one that's on.
+
+
 THE WINDOW'S OTHER BUTTONS
   Scan bags / Scan list     Checks the prices again. It never buys or posts.
   Save / Refresh            Same as /reload: the game saves what Itemdex noted (your bags, auctions and
@@ -223,6 +241,8 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex tidy            put what's ready to sell together in your bags, then the X's
   /itemdex unsold          what hasn't sold yet, and how long you've had it
   /itemdex worth           what you're worth, and how it grows
+  /itemdex corner          the Corner tab, for the experiment you switch on in Itemdex Sync. /itemdex corner stop ends the
+                           one that's on
   /itemdex patient on      hold out for more, as before version 3: 150% of the average when nobody else
                            sells one, and nothing at all while others sell within 10% of it. Bags fill
                            up faster [off]. /itemdex high 150 and /itemdex band 10 are its numbers
@@ -257,6 +277,12 @@ MESSAGES
         An old Data.lua. Download a fresh one.
   "No answer from the auction house..."
         Itemdex checked your gold (or bags) and says whether it counted the purchase (or post).
+  "Corner: 3 came in, 1g 20s for all."
+        Cheaper ones of the suffix you're cornering were just put up. Press to buy them, one at a time.
+  "The cheapest one is 1g 38s, and it can spend 31s now. When something sells, it buys on."
+        Most of the corner's 10 gold is in it. There's more to spend once something has sold.
+  "The corner (...) is over: ..."
+        It buys no more, and says what it paid and what came back. What's left is on your Sell tab.
   "Posted 20 x Thorium Ore at 1g 99s each"    Done.
   "Sell to this vendor: ..."                  You opened a vendor with things in your bags that they pay
                                               well for, next to what the auction house would leave you.
@@ -308,7 +334,8 @@ open the mailbox, and taking the gold or the items out doesn't undo it. Mail abo
 posted some other way (the auction house's own Sell tab) goes on the list too. It keeps 30 days,
 and nobody else's name, not even a buyer's. Under "held" (since 3.2) it keeps what hasn't sold, and since
 when you've had it: the Unsold tab. And under "gold" and "journeys" (since 3.3) what each character was worth over
-time, by the hour at most: the Wealth tab. That file stays on your PC. Only what you're worth ever goes further, and
+time, by the hour at most: the Wealth tab. Under "corners" (since 3.4) the suffixes you cornered, with what you
+paid. That file stays on your PC. Only what you're worth ever goes further, and
 only if you join in on Who's getting rich? with Itemdex Sync.
 
 To see them on the website:

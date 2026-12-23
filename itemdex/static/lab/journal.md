@@ -16,6 +16,16 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **For our experiment:** what the addon buys changed a little with this, in the middle of E5. How it sells didn't, and that's what E5 measures.
 
+**Can you corner a whole suffix?** You asked: buy out one suffix within a level bracket, put everything up for more, and camp it. We played it on real prices first, 47,563 greens from the 17th to today. Pick a suffix at random and it loses 16%: too many of them have too few buyers, and each one that comes back costs its listing fee. But pick well, and it made 45% on paper. Pick well means: many are up under what they really sell for, 10g can buy them all, and one begun two days ago would have worked. It also needs a price that comes down: double first, then half more, then the usual price. Asking the usual price right away made less.
+
+**So it's a feature and an experiment of its own, as you wanted: [Corner](#/lab?tab=corner), E6 in the [playbook](#/lab?tab=playbook&at=E6).** It's off until you switch it on, in Itemdex Sync under Options or on that page. Then the program picks a suffix and tells you when it's ready, and every hour when cheaper ones came in. In the game it has a tab of its own (addon 3.4): one click buys one, one click puts one up, and while you stand at the auction house it looks every minute and you hear it when a cheap one comes in. It has 10g of its own and books of its own, so your buy list, your selling prices and E5 stay as they are.
+
+**Do you have to camp it?** You thought so, and on paper it pays: the same 10g buys again sooner. One of the ten best made 9g with two looks a day, 12g with four, and 20g with one every hour of the day, for as many more clicks.
+
+**What we expect, before the first one:** 10g or a little more in four days, looking in twice a day, with some 70 clicks, and 1 in 8 loses gold. Fast money makes about twice as much per click. So this one is for finding out whether you're right, and we know after three.
+
+**Blizzard's clock moved.** Since 22 December, 16:15 UTC, new prices come at about :16 past the hour, not :32. The site follows by itself. Only *When to sell* counted some of them in the hour next to the right one; that's fixed.
+
 ## Day 5: Tuesday 2026-12-22
 
 **Bags full, mailbox half full.** You kept buying, and it didn't sell fast enough. The cause was ours. The buy list expected each thing to sell at its usual price. The addon asked 150% of that when nobody else had one, and listed nothing at all while others sold near it. On Alliance, armor sells 41% of the time just under its usual price and 8% at 1.5 to 2 times it. So things came in and hardly went out. Bought gear didn't even start ticked.

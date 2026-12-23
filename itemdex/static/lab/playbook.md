@@ -96,6 +96,7 @@ Commodities (stackable mats and consumables) cost 2 clicks to buy any quantity a
 - **Success:** sell-through within 48 hours; profit after deposits.
 
 ### 6. Our own reset
+**A small one can run since 23 December:** your idea, one suffix within a level bracket, with 10g. That's experiment E6 below, and it has its own page: [Corner](#/lab?tab=corner). The rest of this strategy is about whole markets, like bars and ore.
 - **How:** buy every unit under a target price and relist at the target.
 - **Why it can work here:** our budget is large against these markets. Today's reset cost its owner about 240g for Bronze Bar.
 - **Pick targets with:** supply that can't be farmed fast (cooldowns, rare drops); steady demand, with daily sales at or above what's listed; a float under 100g; not sold by vendors (Rune Thread is, so its ceiling is the vendor's price); and no cheap stock on Blackwater.
@@ -229,7 +230,7 @@ The Addon page's shopping list applies this to every item listed under its usual
 
 ## 3. The experiment program
 
-Run E1 to E3 on **one bank character that holds only experiment gold.** Start it with exactly 250g. E4 is on paper, and E5 runs on the character you play.
+Run E1 to E3 on **one bank character that holds only experiment gold.** Start it with exactly 250g. E4 is on paper. E5 and E6 run on the character you play: the addon keeps E6's gold and things apart by itself.
 
 ### E1. Gap flip (150g, 7 days)
 - **Hypothesis:** cheap units under a wall can be relisted just under the wall and sell within 24 hours, for 10% or more net.
@@ -287,6 +288,34 @@ Run E1 to E3 on **one bank character that holds only experiment gold.** Start it
 - **Stop early** if 22 or fewer of the first 50 have sold: luck alone rarely does that. Then we look at once, not on the 29th.
 - **What it can't tell:** small steps. Asking 5% more or less changes the gold per item by about 1%, and no week of one player's auctions can show that. So everything follows one rule, instead of half of it trying another.
 - **Look in** around the 26th, then on the 29th.
+
+### E6. Corner a suffix (10g, from 23 December, off until you switch it on)
+- **Question:** your idea. Buy every cheap green of one suffix, put them all up for more. Does it make gold?
+- **It's apart from everything else.** It has a switch of its own (Itemdex Sync, *Options*, **Corner a suffix**, or the [Corner](#/lab?tab=corner) page), a tab of its own in the game, 10g of its own and books of its own. The buy list, the prices on your Sell tab and E5 don't see its things, and it doesn't see theirs.
+- **What you corner:** one suffix, one armor type, ten levels, every slot. Say, *of the Owl*, cloth, levels 20 to 29: what one kind of player looks through. Itemdex picks it: at least 5 are up under their usual price, 10g can buy them all, and one begun two days ago would have made gold. Two players get different ones.
+- **Usual price** here is what greens like it really sold for in the last four days: the same suffix, armor type and slot, the nearer in level the more it counts. It's fixed on the day you get the suffix, so your own sales can't push it up.
+- **Buy** everything under its usual price, the furthest under first, for 48 hours from your first buy. It never buys with more than 10g. When something sells, it buys on.
+- **Sell** for 24 hours at double. What comes back goes up for half more than usual, and after that for the usual price. Somebody asks less than that? Then yours goes 1 copper under theirs, but never under the usual price.
+- **Over** when it buys no more and all is sold, or after 5 days. What's left goes to your Sell tab. The next one comes by itself while the switch is on.
+- **Your part, twice a day or more, for two days:** empty the mailbox, open the Corner tab, press the button until it has nothing left to do. Leave the tab open if you like: it looks every minute, and you hear it when a cheap one comes in. While you're away, Itemdex Sync looks every hour and tells you.
+- **Camping pays here,** as you thought: the same 10g buys again sooner. Of the ten best on paper, one made 5g with one look a day, 9g with two, 12g with four and 20g with one every hour of the day. It takes that many more clicks, so per click it's about the same.
+- **What we expect,** written down before the first one:
+
+  | It asks | Sold, of the auctions that ended |
+  |---|---|
+  | Double the usual price | 38% |
+  | Half more: it came back once | 41% |
+  | The usual price, from then on | 48% |
+
+  Over four days, looking in twice a day, it pays some 22 to 25g for greens, with never more than 10g at a time, and makes about half more than that: 10g or a little more. That's some 70 clicks, about 20 silver each. Fast money makes about twice as much per click.
+- **Where that's from:** replays on real prices, 47,563 Alliance greens from 17 to 23 December. Any shelf at random *lost* 16% of its gold. The ten Itemdex likes best made 45%, the three best 62%, and even of those about 1 in 8 lost gold. The page shows three quarters of what a replay promises, because that's how much came true. One slot instead of all of them did worse, and so did asking the usual price right away.
+- **How we'll judge it,** after three corners, or on 2 January:
+  - **A quarter more than it paid, or better:** it works, and it stays.
+  - **Less than it paid:** it doesn't, and it goes.
+  - **In between:** it makes a little. Then it's for fun, as Fast money makes more for the same clicks.
+- **It can't lose more than its 10g,** listing fees aside, however many you begin: what one corner lost makes the next one's purse smaller, and what one made doesn't make it bigger.
+- **What could go wrong:** somebody else goes 1 copper under your double; sellers see the high prices and bring more; and it's only five days of prices. One corner is mostly luck, so don't judge by the first.
+- **Send back:** **Copy results** on the [Corner](#/lab?tab=corner) page, when one is over.
 
 ### What to log
 One row per lot: experiment, item, house, buy time, units, total cost, post time, post price, duration, deposit, relists, end time, units sold, revenue after the cut, deposits lost, units unsold.

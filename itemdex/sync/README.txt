@@ -8,6 +8,7 @@ Keeps Itemdex in your game fresh, by itself. There's nothing to choose, and noth
   - It shows what you're worth. When the game saves your bags and auctions, the website's Your bags page can
     show them by itself.
   - Want to see who of your friends is getting rich? Join in, with two clicks.
+  - Want to corner a suffix? That's an experiment: one tick under Options, and it picks one for you.
 
 
 START IT (once)
@@ -40,6 +41,19 @@ WHEN YOU PLAY
   opened your mailbox in the game with the addon 3.3 and the game has saved.
 
 
+CORNER A SUFFIX (an experiment, off until you tick it)
+------------------------------------------------------
+Buy every cheap green of one suffix, then put them all up for double. With 10 gold of its own, and apart from your buy
+list and your prices.
+- Tick "Corner a suffix" under Options. It picks the suffix that looks best on your auction house, puts it in the game and
+  pops up when it's ready. Then click Refresh in the game, and open the Corner tab of the Itemdex window.
+- Every hour it looks for you, and pops up when cheaper ones came in. Not at night, though (from midnight to 8), unless
+  you're playing.
+- When one is over, it picks the next. Don't begin with one within half a day, and it picks a fresh one.
+- Untick it any time: then it buys nothing new, and what you have left still gets sold on the Corner tab.
+- How it goes, and what we expect of it: on the website, Lab, Corner.
+
+
 WHO'S GETTING RICH?
 -------------------
 A page on the website where you and your friends see how everyone is doing. You're only on it if you join in:
@@ -60,8 +74,8 @@ WHAT IT TOUCHES
 It writes in World of Warcraft\_forever_\Interface\AddOns\Itemdex, and reads the file the game saves for the
 addon (WTF\Account\...\SavedVariables\Itemdex.lua). It never touches the game while it runs: no clicks, no keys.
 It asks the website in site.txt for prices and tells it which auction house you sell at (and which list you
-picked there). Your bags and your auctions go from this PC to your browser, never to the website. Your characters'
-names and what they're worth go to the website only if you join in on Who's getting rich?
+picked there, and which suffix you corner). Your bags and your auctions go from this PC to your browser, never to the
+website. Your characters' names and what they're worth go to the website only if you join in on Who's getting rich?
 Your choices are kept in %APPDATA%\Itemdex Sync\settings.json.
 
 It keeps itself up to date: when the website has a newer version, it gets it, checks that it works on this PC, puts

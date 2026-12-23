@@ -11,7 +11,8 @@
 #           "update": false in the settings turns it off)
 #   reads   <game>\WTF\Account\*\SavedVariables\Itemdex.lua   your bags and auctions, for your browser
 #   asks    the website in site.txt for the files. It tells it which auction house, list, budget and bag
-#           space you picked: never your bags or your auctions.
+#           space you picked (and which suffix you corner, with that experiment switched on): never your bags or
+#           your auctions.
 #   sends   your journey, only if you join in on the website's page Who's getting rich? (Send-Journey): the name you
 #           pick there, and your characters' names, class, level, side and what they were worth over time. Everybody
 #           who opens the website sees that. Not your realm or your account. Leave, and it's deleted there.
@@ -27,7 +28,7 @@ param(
   [string]$Next            # the version before this one, which has just updated itself and is on its way out
 )
 
-$Version = '1.3.0'
+$Version = '1.4.0'
 $ErrorActionPreference = 'Stop'
 $Script = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Script
@@ -53,13 +54,17 @@ $Shared = [hashtable]::Synchronized(@{
   set = $null           # your choices: game, house, tell, update; and from the website basket (which list), budget (gold
                         # a day), slots, back and gain, the least a unit (%) and a lot (silver) must make, and list, your own;
                         # share: whether you joined in on Who's getting rich? (nothing: not asked yet), under what name, the
-                        # secret that makes you you there (shareKey), and what the website knows you by (shareId)
+                        # secret that makes you you there (shareKey), and what the website knows you by (shareId);
+                        # corner: is that experiment on, with the shelf you were given (cornerKey, cornerName), when
+                        # (cornerAt) and for which house (cornerHouse)
   info = $null          # what the website last said: the houses and their snapshots, the lists to pick from
   got = $null           # what's in the Data.lua last written, and when (written)
   have = ''             # what it was made for: another one is fetched when that changes
   state = 'start'; problem = ''; busy = $false; skew = 0
   saved = $null; stamp = ''; nearly = ''; gold = $null
   worth = $null         # what your characters are worth together, and which of their names fits you best
+  corner = $null        # your corner, as the game last saved it (Read-Corner)
+  waits = 0             # how often the website has said since the last prices that it's still looking for one
   # your journey: send it now, it's on its way, what went wrong, when to try again and how long to wait after that
   send = $false; sending = $false; trouble = ''; resend = 0; pause = 30
   playing = $false; since = 0  # is the game on, and since when
@@ -101,7 +106,8 @@ $Lib = {
   function Read-Choices {
     $c = @{ game = ''; house = 0; basket = 'auto'; budget = 10; slots = 20; back = $null; gain = $null; tell = $true; list = $null
       made = 0; update = $true; left = $null; top = $null; have = ''; got = $null; written = 0
-      share = $null; shareName = ''; shareKey = ''; shareId = ''; shareSent = 0; shareFor = ''; leave = $false }
+      share = $null; shareName = ''; shareKey = ''; shareId = ''; shareSent = 0; shareFor = ''; leave = $false
+      corner = $false; cornerKey = ''; cornerName = ''; cornerAt = 0; cornerHouse = 0 }
     if (Test-Path -LiteralPath $Shared.file) {
       try {
         $saved = [IO.File]::ReadAllText($Shared.file, $Utf8) | ConvertFrom-Json
@@ -120,7 +126,8 @@ $Lib = {
   function Save-Choices {
     $c = [ordered]@{}
     foreach ($k in 'game', 'house', 'basket', 'budget', 'slots', 'back', 'gain', 'tell', 'update', 'list', 'made', 'left', 'top',
-      'have', 'got', 'written', 'share', 'shareName', 'shareKey', 'shareId', 'shareSent', 'shareFor', 'leave') { $c[$k] = $Shared.set[$k] }
+      'have', 'got', 'written', 'share', 'shareName', 'shareKey', 'shareId', 'shareSent', 'shareFor', 'leave',
+      'corner', 'cornerKey', 'cornerName', 'cornerAt', 'cornerHouse') { $c[$k] = $Shared.set[$k] }
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Shared.file))
     [Threading.Monitor]::Enter($Shared.lock)  # the window and the worker both save
     try { [IO.File]::WriteAllText($Shared.file, ($c | ConvertTo-Json -Depth 6), $Utf8) } finally { [Threading.Monitor]::Exit($Shared.lock) }
@@ -450,6 +457,66 @@ $Lib = {
     $Shared.trouble, $Shared.sending, $Shared.resend, $Shared.pause = '', $false, 0, 30
   }
 
+  # Cornering a suffix: the Lab's experiment E6, off until you tick it under Options. The website picks a shelf (one suffix, one
+  # armor type, ten levels) and what's cheap on it goes in the game's file every hour; buying and selling it is yours, in the game.
+  # How your corner stands, as the addon noted it down when the game last saved (corner.Save in Itemdex.lua): the last one you began.
+  function Read-Corner {
+    $bytes = Read-Saved
+    $one = '\["cornerline"\]\s*=\s*"1;(\d+);([^;"]+);(buying|selling|over);(\d+);(\d+);(\d+);(\d+);(\d+);(\d+)"'
+    if (-not $bytes -or $Utf8.GetString($bytes) -notmatch $one) { return $null }
+    @{ at = [long]$Matches[1]; key = $Matches[2]; how = $Matches[3]; since = [long]$Matches[4]; spent = [long]$Matches[5]
+       lost = [long]$Matches[6]; back = [long]$Matches[7]; bought = [int]$Matches[8]; sold = [int]$Matches[9] }
+  }
+
+  # What to ask the website for: nothing with it switched off; the shelf of the corner you're on until that's over, or the one it
+  # gave you last; 'auto' for a new one, also when you didn't begin that one within half a day (what was cheap on it is gone by then).
+  function Get-Corner([int]$House) {
+    $set, $mine, $now = $Shared.set, $Shared.corner, ((Get-Unix) + $Shared.skew)
+    if (-not $set.corner) { return '' }
+    if ($mine -and $mine.how -ne 'over' -and $now -lt $mine.since + 6 * 86400) {  # (the addon ends them after five days)
+      if ($set.cornerAt -ne $mine.at) { $set.cornerKey, $set.cornerAt, $set.cornerName, $set.cornerHouse = $mine.key, $mine.at, '', $House }
+    } elseif ($set.cornerKey) {
+      $age = $now - [long]$set.cornerAt
+      if (($mine -and $mine.at -eq $set.cornerAt) -or $set.cornerHouse -ne $House -or $age -gt 86400 -or ($age -gt 43200 -and -not $Shared.playing)) {
+        $set.cornerKey, $set.cornerAt, $set.cornerName = '', 0, ''
+      }
+    }
+    if ($set.cornerKey) { "$($set.cornerKey)@$($set.cornerAt)" } else { 'auto' }
+  }
+
+  function Set-CornerOn([bool]$On) {
+    $Shared.set.corner = $On
+    Save-Choices
+    $Shared.kick = 'changed'
+  }
+
+  # What the website said about it with the new file: noted down, in the diary, and worth a message by the clock when there's a new
+  # shelf, or when cheaper ones came in on yours and its purse can still pay for one. With the game off it's silent at night.
+  function Set-Corner($Got, [int]$House, [bool]$New) {
+    $set, $its, $mine = $Shared.set, $Got.corner, $Shared.corner
+    if (-not $its.key) {
+      if ($its.none) { Say 'No suffix is worth cornering right now. It looks again with the next prices.' }
+      return
+    }
+    $another = $set.cornerKey -ne $its.key -or [long]$set.cornerAt -ne [long]$its.at
+    $set.cornerKey, $set.cornerAt, $set.cornerName, $set.cornerHouse = [string]$its.key, [long]$its.at, [string]$its.name, $House
+    $tell = $null
+    if ($another) {
+      $tell = @{ title = 'Your corner is ready'
+        text = "$($its.name): $($its.up) up for less than usual, $(Format-Gold $its.cost) for all. In the game, click Refresh in the Itemdex window, then open the Corner tab." }
+      Say "A corner for you: $($its.name). $($its.up) are up for less than they usually sell for, $(Format-Gold $its.cost) for all."
+    } elseif ($New -and $its.new -and $mine -and $mine.at -eq $its.at -and $mine.how -eq 'buying' -and
+        (Get-Unix) + $Shared.skew -lt $mine.since + $its.hours * 3600) {
+      $what = if ($its.new -eq 1) { 'A cheaper one' } else { "$($its.new) cheaper ones" }
+      $cost = "$(Format-Gold $its.new_cost)$(if ($its.new -gt 1) { ' for all' })"
+      Say "Your corner, $($its.name): $($what.ToLower()) came in, $cost."
+      if ($its.purse - ($mine.spent + $mine.lost - $mine.back) -ge $its.new_cost / $its.new) {
+        $tell = @{ title = "$what came in for your corner"; text = "$($its.name): $cost. At the auction house, open the Corner tab: it finds them by itself." }
+      }
+    }
+    if ($tell -and ((Test-GameRunning) -or (Get-Date).Hour -ge 8)) { $tell }
+  }
+
   # Your characters' faction, when they all have the same one: it says which auction house is yours.
   function Get-Faction {
     try {
@@ -503,8 +570,11 @@ $Lib = {
     Update-Addon $info
     if (-not $house.taken) { $Shared.state = 'empty'; return }  # the website has no snapshot of it yet
     $own = [bool]$set.list  # your own list from the website comes too, whichever list you buy from
-    $want = ($house.id, $house.taken, $set.basket, $set.budget, $set.slots, $set.back, $set.gain,
+    $for = ($house.id, $house.taken, $set.basket, $set.budget, $set.slots, $set.back, $set.gain,
       $(if ($own) { $set.list.id })) -join '|'
+    if ($set.corner) { try { $Shared.corner = Read-Corner } catch { } }  # (the game may be writing it: then what it said before)
+    $corner = Get-Corner $house.id
+    $want = $for + $(if ($corner) { "|$corner" })
     $path = Join-Path (Get-AddonDir) 'Data.lua'
     if (-not $Force -and $want -eq $Shared.have -and (Test-Path -LiteralPath $path)) { $Shared.state = 'ok'; return }
     if ($own) {  # yours, sent from the website, with this snapshot's prices, and every ready-made list to switch to
@@ -512,6 +582,7 @@ $Lib = {
         baskets = @{ pick = [string]$set.basket; budget = $set.budget; slots = $set.slots; back = $set.back; gain = $set.gain } }
       $targets = @($set.list.targets | Where-Object { $_ })  # a plan that says where to post, too
       if ($targets.Count) { $order.targets = $targets }
+      if ($corner) { $order.corner, $order.corner_at = $(if ($set.cornerKey) { $set.cornerKey } else { 'auto' }), [long]$set.cornerAt }
       $answer = Invoke-Site '/api/addon/data' ($order | ConvertTo-Json -Depth 5 -Compress)
     } else {
       $basket = if ($set.basket -eq 'own') { '' } else { [string]$set.basket }
@@ -519,6 +590,7 @@ $Lib = {
         (Format-Number $set.budget), [int]$set.slots
       if ($null -ne $set.back) { $ask += "&back=$(Format-Number $set.back)" }
       if ($null -ne $set.gain) { $ask += "&gain=$(Format-Number $set.gain)" }
+      if ($corner) { $ask += if ($set.cornerKey) { "&corner=$([Uri]::EscapeDataString($set.cornerKey))&corner_at=$($set.cornerAt)" } else { '&corner=auto' } }
       $answer = Invoke-Site $ask
     }
     $text = $Utf8.GetString($answer.bytes)
@@ -530,20 +602,27 @@ $Lib = {
     $new = $Shared.got -and [long]$got.taken -gt [long]$Shared.got.taken
     $Shared.got = $got
     $Shared.written = Get-FileTime $path
-    $Shared.have = $want
-    $Shared.state = 'ok'
-    $set.have, $set.got, $set.written = $want, $got, $Shared.written
-    Save-Choices
     $things = "$($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' })"
     $list = if (-not $got.basket) { 'for selling only' }
       elseif (-not $got.lots) { 'nothing worth buying right now' }
       elseif ($set.basket -eq 'auto') { "$things worth buying" }
       else { "$things to buy ($($got.basket)" + $(if ($null -ne $got.cost) { ", $(Format-Gold $got.cost), should make $(Format-Gold $got.profit)" }) + ')' }
     Say "New prices went in your game: $($got.house) at $(Format-Clock $got.taken), $list."
+    if ($new) { $Shared.waits = 0 }
+    $tell = if ($corner -and $got.corner) { Set-Corner $got $house.id $new }
+    if ($got.corner.wait -and $Shared.waits -lt 5) { $Shared.waits++; $want = '' }  # the website is still looking for one: again in a minute
+    elseif ($corner -and $set.cornerKey) { $want = "$for|$($set.cornerKey)@$($set.cornerAt)" }
+    $Shared.have = $want
+    $Shared.state = 'ok'
+    $set.have, $set.got, $set.written = $want, $got, $Shared.written
+    Save-Choices
     if ($new -and $set.tell -and (Test-GameRunning)) {
-      $Shared.tell = $(if ($got.lots) { "And $($got.lots) $(if ($got.lots -eq 1) { 'thing' } else { 'things' }) worth buying. " }) +
-        'In the game, click Refresh in the Itemdex window.'
+      if ($tell) { $tell.text += ' New prices are in, too.' }
+      else {
+        $tell = @{ title = 'New prices are in'; text = $(if ($got.lots) { "And $things worth buying. " }) + 'In the game, click Refresh in the Itemdex window.' }
+      }
     }
+    if ($tell) { $Shared.tell = $tell }
   }
 
   # Did the game save the addon's file (on /reload and logout)? Only once it's done writing it.
@@ -559,6 +638,7 @@ $Lib = {
     try { $Shared.gold = Read-Gold } catch { $Shared.gold = $null }
     try { $Shared.worth = Get-Worth } catch { $Shared.worth = $null }
     if (-not $first) { Say 'The game saved: your bags, your auctions and your gold are up to date here and on the website.' }
+    if ($Shared.set.corner) { $Shared.kick = 'changed' }  # how does your corner stand? When it's over, the next one can come
   }
 }
 
@@ -568,6 +648,7 @@ $Worker = {
   $look = 0
   $wait = 60
   try { Restore-Got } catch { }
+  try { $Shared.corner = Read-Corner } catch { }
   while (-not $Shared.quit) {
     if ((Get-Unix) -ge $look) {
       $look = (Get-Unix) + 6
@@ -585,7 +666,7 @@ $Worker = {
         # then on ask every minute, until then now and then
         $now = Get-Unix
         $due = if ($Shared.info -and $Shared.info.due) { [long]$Shared.info.due - $Shared.skew + 60 } else { 0 }
-        $next = if ($due -gt $now + 60) { [Math]::Min($due, $now + 900) } else { $now + 60 }
+        $next = if ($due -gt $now + 60 -and $Shared.have) { [Math]::Min($due, $now + 900) } else { $now + 60 }
       } catch {
         $Shared.problem = $_.Exception.Message
         $Shared.state = 'problem'
@@ -647,6 +728,7 @@ $Bridge = {
        house = $set.house; basket = $set.basket; budget = $set.budget; slots = $set.slots; back = $set.back; gain = $set.gain
        got = $Shared.got; written = $Shared.written; saved = $(if ($Shared.saved) { $Shared.saved.at } else { $null })
        addon = $(if ($set.game) { Get-AddonVersion } else { '' })
+       corner = @{ on = [bool]$set.corner; key = $set.cornerKey; at = $set.cornerAt; name = $set.cornerName }
        journey = @{ on = [bool]$set.share; id = $set.shareId; sent = $set.shareSent; busy = [bool]$Shared.sending; trouble = $Shared.trouble
          name = $(if ($set.shareName) { $set.shareName } elseif ($Shared.worth) { $Shared.worth.name } else { '' }) } }
   }
@@ -693,6 +775,10 @@ $Bridge = {
       'POST /journey' {  # Who's getting rich?: you join in there under a name, or you leave
         $in = $Request.body | ConvertFrom-Json
         if ($in.on) { Join-Journey ([string]$in.name) } else { Exit-Journey }
+        return New-JsonAnswer 200 (Get-Status) $cors
+      }
+      'POST /corner' {  # cornering a suffix (the Lab's page Corner): on or off
+        Set-CornerOn ([bool]($Request.body | ConvertFrom-Json).on)
         return New-JsonAnswer 200 (Get-Status) $cors
       }
       'POST /settings' {  # the hourly list: which house, basket, budget a day (gold), bag slots, cut-offs
@@ -1114,6 +1200,7 @@ $Look = @'
                       <ContentControl x:Name="StepAddon" Style="{StaticResource Step}" Tag="Addon" IsEnabled="False"/>
                       <ContentControl x:Name="StepHouse" Style="{StaticResource Step}" Tag="Auction house" IsEnabled="False"/>
                       <ContentControl x:Name="StepPrices" Style="{StaticResource Step}" Tag="Prices" IsEnabled="False"/>
+                      <ContentControl x:Name="StepCorner" Style="{StaticResource Step}" Tag="Corner" IsEnabled="False" Visibility="Collapsed"/>
                     </StackPanel>
                     <StackPanel x:Name="Sides" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                     <Button x:Name="Find" Style="{StaticResource RedButton}" Content="Show me the folder" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
@@ -1170,21 +1257,22 @@ $Look = @'
             <TextBlock x:Name="Hint" Grid.Row="4" Foreground="{StaticResource Dim}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" Margin="6,8,6,0" Cursor="Hand"/>
           </Grid>
 
-          <StackPanel x:Name="Options" Grid.Row="1" Margin="22,20,22,14" Visibility="Collapsed">
+          <StackPanel x:Name="Options" Grid.Row="1" Margin="22,18,22,10" Visibility="Collapsed">
             <TextBlock Style="{StaticResource Heading}" Text="Your auction house"/>
             <StackPanel x:Name="Houses" Orientation="Horizontal" Margin="0,8,0,0"/>
-            <TextBlock Style="{StaticResource Heading}" Text="Your game" Margin="0,18,0,0"/>
+            <TextBlock Style="{StaticResource Heading}" Text="Your game" Margin="0,14,0,0"/>
             <Grid Margin="0,6,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBlock x:Name="Folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" Background="Transparent"/>
               <Button x:Name="Change" Grid.Column="1" Style="{StaticResource SmallRed}" Content="Change"/>
             </Grid>
-            <TextBlock Style="{StaticResource Heading}" Text="This program" Margin="0,18,0,4"/>
+            <TextBlock Style="{StaticResource Heading}" Text="This program" Margin="0,14,0,4"/>
             <CheckBox x:Name="Tell" Style="{StaticResource Tick}" Content="Tell me when new prices are in, while I play"/>
             <CheckBox x:Name="Boot" Style="{StaticResource Tick}" Content="Start with Windows"/>
             <CheckBox x:Name="Self" Style="{StaticResource Tick}" Content="Keep itself up to date"/>
             <CheckBox x:Name="Share" Style="{StaticResource Tick}" Content="Show my journey on Who's getting rich?"/>
-            <Grid x:Name="Listed" Margin="0,14,0,0" Visibility="Collapsed">
+            <CheckBox x:Name="CornerOn" Style="{StaticResource Tick}" Content="Corner a suffix (an experiment, up to 10g)"/>
+            <Grid x:Name="Listed" Margin="0,10,0,0" Visibility="Collapsed">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBlock x:Name="ListName" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
               <Button x:Name="ListAuto" Grid.Column="1" Style="{StaticResource SmallRed}" Content="Automatic again"/>
@@ -1332,6 +1420,7 @@ Set-Tip $w.Tell 'New prices' 'A small message by the clock, once an hour at most
 Set-Tip $w.Boot 'Start with Windows' "It starts with your PC, as a coin by the clock. Then you never have to think of it."
 Set-Tip $w.Self 'Keep itself up to date' "When the website has a newer version of this program, it gets it, checks that it works, and goes on with that one. The addon in your game is always kept up to date."
 Set-Tip $w.Share "Who's getting rich?" 'On: everyone who opens the website sees the name you picked, your characters, and how their gold and things grow. Off: that is deleted from the website.'
+Set-Tip $w.CornerOn 'Corner a suffix' "An experiment with 10g of its own. It picks one suffix, you buy every cheap green of it and put them all up for double: on a tab of its own in the game, one click each. It tells you when cheaper ones come in. Your buy list and your prices stay as they are."
 Set-Tip $w.ListAuto 'Automatic again' 'Back to the list made anew every hour: things that sell fast, a little of each.'
 
 $Hints = @(
@@ -1432,7 +1521,7 @@ function Set-Options {
   Set-Text $w.Folder $(if ($set.game) { $set.game } else { 'Not found yet' })
   Set-Tip $w.Folder 'Your game folder' $(if ($set.game) { $set.game } else { 'Click Change to show me where it is.' })
   $w.Tell.IsChecked, $w.Self.IsChecked, $w.Boot.IsChecked = [bool]$set.tell, [bool]$set.update, (Test-Path -LiteralPath $shortcut)
-  $w.Share.IsChecked = [bool]$set.share
+  $w.Share.IsChecked, $w.CornerOn.IsChecked = [bool]$set.share, [bool]$set.corner
   $w.Share.Content = "Show my journey on the website$(if ($set.share) { ", as $($set.shareName)" })"
   # another list than the automatic one, picked on the website: that shows, with the way back
   Set-Seen $w.Listed ($set.basket -ne 'auto')
@@ -1496,6 +1585,21 @@ function Show-State {
   $count = if ($got) { [int]$got.lots } else { 0 }
   $things = if (-not $got -or -not $got.basket) { '' } elseif ($count) { ", $count $(if ($count -eq 1) { 'thing' } else { 'things' }) to buy" } else { ', nothing to buy' }
   Set-Step $w.StepPrices ([bool]$got) $(if ($got) { "From $(Format-Day $got.taken)$things" } else { 'On their way' }) 'What everything sells for, and what is cheap enough to buy and sell again. Made anew every hour.'
+
+  # the corner, with that experiment switched on
+  Set-Seen $w.StepCorner ([bool]$set.corner)
+  if ($set.corner) {
+    $mine, $name = $Shared.corner, (([string]$set.cornerName) -split ', levels')[0]
+    $on = [bool]($mine -and $mine.at -eq $set.cornerAt -and $mine.how -ne 'over')
+    $text = if ($set.cornerKey -and -not $name) { 'One moment...' }
+      elseif ($on) { "${name}: $($mine.sold) of $($mine.bought) sold" }
+      elseif ($set.cornerKey) { "${name}: ready to buy" }
+      elseif ($got.corner.none) { 'Nothing worth it right now' } else { 'Looking for the best one...' }
+    Set-Step $w.StepCorner ([bool]$set.cornerKey) $text $(
+      if ($on) { "$($set.cornerName). $($mine.bought) bought for $(Format-Gold $mine.spent), $($mine.sold) sold for $(Format-Gold $mine.back), when the game last saved. The Corner tab in the game says what's next." }
+      elseif ($set.cornerKey) { "$($set.cornerName). Your first buy starts it: in the game, on the Corner tab of the Itemdex window. If you don't begin it within half a day, it picks a fresh one." }
+      else { 'The website looks through every suffix, once an hour, for one that 10g can buy up and that people want.' })
+  }
 
   # the bar to the next prices
   $due = if ($info -and $info.due) { [long]$info.due - $Shared.skew + 180 } else { 0 }
@@ -1593,6 +1697,7 @@ $w.JoinName.Add_KeyDown({ if ($_.Key -eq 'Return') { $w.JoinYes.RaiseEvent((New-
 $w.Share.Add_Click({
   if ($Shared.set.share) { Exit-Journey } else { $w.Share.IsChecked = $false; Show-Join }  # nothing is sent before you've read what others see
 })
+$w.CornerOn.Add_Click({ Set-CornerOn ([bool]$w.CornerOn.IsChecked) })
 $w.ListAuto.Add_Click({ $Shared.set.basket = 'auto'; Save-Choices; $Shared.kick = 'changed' })
 $window.Add_KeyDown({ if ($_.Key -eq 'Escape') { $window.Close() } })
 $window.Add_Closing({
@@ -1629,6 +1734,9 @@ if ($Check) {  # every page and every state, laid out but not shown: anything wr
   Set-Options
   foreach ($page in 'Home', 'Options', 'Diary', 'Journey', 'Home') {
     Show-Page $page
+    if ($page -eq 'Options') { $Shared.set.corner = $true; Set-Options }
+    if ($page -eq 'Diary') { $Shared.set.cornerKey, $Shared.set.cornerName, $Shared.set.cornerAt = 'of the Owl:1:10', 'of the Owl, cloth, levels 10 to 19', 1 }
+    if ($page -eq 'Journey') { $Shared.corner = @{ at = 1; key = 'of the Owl:1:10'; how = 'buying'; since = 1; spent = 64643; lost = 0; back = 17480; bought = 6; sold = 1 } }
     if ($page -eq 'Diary') { $Shared.gold = @{ at = 1; copper = 1234567 } }
     if ($page -eq 'Journey') { $Shared.worth = @{ at = 1; gold = 1234567; things = 765432; count = 2; name = 'Somebody' }; Show-Join }
     foreach ($state in 'start', 'game', 'house', 'empty', 'problem', 'ok') {
@@ -1652,15 +1760,15 @@ $timer.Add_Tick({
   $ui.turns++
   if (-not $Shared.open -and $ui.turns % 8 -and -not $Shared.tell) { return }  # nobody sees it: every four seconds will do
   if ($Shared.tell) {
-    $text, $Shared.tell = $Shared.tell, ''
-    $icon.ShowBalloonTip(8000, 'New prices are in', $text, 'None')
+    $tell, $Shared.tell = $Shared.tell, ''
+    $icon.ShowBalloonTip(8000, $tell.title, $tell.text, 'None')
   }
   if ($Shared.info) {
     $sign = "$(@($Shared.info.houses | ForEach-Object { "$($_.id) $($_.name)" }) -join '|')"
     if ($sign -ne $ui.houses) { $ui.houses = $sign; Set-Houses; $ui.options = '' }
   }
   $set = $Shared.set
-  $sign = "$($set.house)|$($set.basket)|$($set.game)|$($set.tell)|$($set.update)|$($set.share)|$($set.shareName)|$(if ($set.list) { $set.list.id })"
+  $sign = "$($set.house)|$($set.basket)|$($set.game)|$($set.tell)|$($set.update)|$($set.share)|$($set.shareName)|$($set.corner)|$(if ($set.list) { $set.list.id })"
   if ($sign -ne $ui.options) { $ui.options = $sign; Set-Options }
   Show-State
   if ($ui.logged -ne $Shared.logged) {

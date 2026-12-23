@@ -30,6 +30,8 @@
 -- The Wealth tab shows what you're worth (My.Count: your gold, and about what your things would bring) and how it grows. The
 -- same goes in the saved file, under the id the game gives each character: Itemdex Sync can put it on the website, next to
 -- your friends', but only when you join in there.
+-- The Corner tab is an experiment, there only when you switch it on in Itemdex Sync: it buys up every cheap green of one suffix, one
+-- armor type and ten levels, and puts them up for double, with a purse, prices and books of its own (`corner`).
 -- Until 3.0 it held out for 150% whatever the item, and held back
 -- whatever others sold near the average: bags filled up. /itemdex patient on brings that back:
 --
@@ -83,7 +85,7 @@ local FAST = { scarce = 1.5,         -- nobody else sells one: ask this much of 
                pause = 1.5,          -- seconds the button rests when it goes from selling to buying, or back
                keeps = { 0, 1, 3, 5, 10, 20, 50, 100 },           -- the Keep button's choices, in gold
                limits = { 10, 20, 30, 40, 60, 80, 100, 150 } }    -- the Limit button's
-local My = { version = "3.3.0" }  -- what you have: gold to spend, things to sell already (helpers). (The version: as in the .toc)
+local My = { version = "3.4.0" }  -- what you have: gold to spend, things to sell already (helpers). (The version: as in the .toc)
 local WAIT = 10                   -- seconds to wait for the auction house to answer
 local STALE = 600                 -- a sell price older than this is checked again before posting
 local MORE_PAGES = 3              -- extra pages of results to ask for when an item is busy
@@ -130,6 +132,8 @@ local ui = { tab = "buy", page = 1, message = "", rows = 8 }
 local visit = { spent = 0, bought = 0, posted = 0 }       -- this visit to the auction house
 local buy = { offers = {}, notes = {}, total = 0, done = 0, unsold = {} } -- state, pending, recent, token
 local sell = { rows = {}, scanned = false, gap = POST_GAP, readyAt = 0, bagList = {} } -- state, pending, token, chosen
+local corner = { rows = {}, offers = {}, books = {}, seen = {}, skipped = {}, -- cornering a suffix (helpers). looking, lookedAt, token
+                 every = 60, life = 5 * 86400, pages = 12, steps = 150 }      -- a look a minute; five days; what one look may take
 local frame, ahButton
 local w = {}                      -- the window's parts
 local Refresh                     -- defined with the window
@@ -502,12 +506,12 @@ function Wanted(entry)
   return math.max(0, units)
 end
 
--- A record of what was bought and posted, for your notes (saved with the settings).
-function Log(kind, name, key, qty, each, total)
+-- A record of what was bought and posted, for your notes (saved with the settings). `at`: the corner it's for (corner.Of).
+function Log(kind, name, key, qty, each, total, at)
   local d = Data()
   local log = settings.log
   log[#log + 1] = { t = time(), kind = kind, house = d and d.house, list = d and d.generated, name = name,
-                    key = key, qty = qty, each = math.floor(each + 0.5), total = math.floor(total + 0.5) }
+                    key = key, qty = qty, each = math.floor(each + 0.5), total = math.floor(total + 0.5), corner = at }
   while #log > LOG_MAX do table.remove(log, 1) end
 end
 
@@ -560,9 +564,9 @@ local function Up()
 end
 
 -- Everything you have to sell already: auctions up, what's ticked in your bags (the X's too: they take up room
--- just the same), what's in your mailbox. Not what goes to a vendor.
+-- just the same), what's in your mailbox. Not what goes to a vendor, nor what a corner holds: that has a purse of its own.
 function My.Stock()
-  local n = (My.auctions or Up()) + My.Waiting()
+  local n = math.max(0, (My.auctions or Up()) + My.Waiting() - corner.Away())
   for _, row in ipairs(sell.rows) do
     if row.checked and not row.vendor and (row.state == "searching" or row.state == "skipped" or row.state == "ready") then
       n = n + 1
@@ -966,20 +970,199 @@ function My.Journey()
   settings.journeys[me.id] = table.concat(parts, ";")
 end
 
+-- Cornering a suffix: an experiment of its own (the Lab's E6), off unless it's switched on in Itemdex Sync. The website picks a shelf:
+-- one suffix, one armor type, ten levels. For two days Itemdex buys every green on it that's up under its usual price, with a
+-- purse of its own (10g), and puts them up for double; what comes back unsold goes up for half more than usual, then for its usual
+-- price. It has a tab and books of its own: what it holds isn't on the Sell tab, doesn't count as things to sell, and doesn't
+-- follow the selling rules. settings.corners has a record of each: the shelf as it was given, with that day's usual prices (its
+-- own sales, at double, mustn't push them up), since when it's on (t), until when it was (over), and what it bought. Its auctions are in
+-- the ledger with the others, marked (a.corner: when the shelf was given, which says which one).
+local function FromFile(f)
+  if type(f) ~= "table" or type(f.items) ~= "table" or type(f.key) ~= "string" or not tonumber(f.at) then return nil end
+  if corner.file and corner.file.at == f.at then return corner.file end
+  local c = { at = f.at, key = f.key, name = tostring(f.name or f.key), suffix = tostring(f.suffix or ""), type = tonumber(f.type), low = tonumber(f.low),
+              high = tonumber(f.high), purse = tonumber(f.purse) or 0, hours = tonumber(f.hours) or 48, asks = {}, usual = {}, names = {} }
+  for i, times in ipairs(type(f.asks) == "table" and f.asks or { 2, 1.5, 1 }) do c.asks[i] = tonumber(times) or 1 end
+  for _, i in ipairs(f.items) do
+    if type(i) == "table" and tonumber(i.item) and tonumber(i.suffix) and (tonumber(i.usual) or 0) > 0 then
+      local key = Key(i.item, i.suffix)
+      c.usual[key], c.names[key] = i.usual, tostring(i.name or "")
+    end
+  end
+  corner.file = c
+  return c
+end
+
+-- This character's corner, from its first buy on until it's over.
+function corner.Now()
+  local c = settings.corners[#settings.corners]
+  return c and not c.over and c.who == Who() and c or nil
+end
+
+-- The shelf the Corner tab is about: the one that's on, else the one in the file, unless that one has been.
+function corner.Shelf()
+  local c, d = corner.Now(), Data()
+  if c or not d then return c end
+  c = FromFile(d.corner)
+  for _, old in ipairs(settings.corners) do
+    if c and old.at == c.at then return nil end
+  end
+  return c
+end
+
+-- Does it buy? For so many hours from its first buy on, and as long as it's switched on in Itemdex Sync: then its shelf is in the file.
+function corner.Buying(c)
+  local d = Data()
+  return c ~= nil and d ~= nil and type(d.corner) == "table" and d.corner.at == c.at and (not c.t or time() < c.t + c.hours * 3600)
+end
+
+-- A corner's books: what it paid, the deposits it lost, what came back after the auction house's cut, and of each green how many
+-- it still has, how many came back unsold and what one cost. Emptied (corner.books) when something's bought, posted or in the mail.
+function corner.Books(c)
+  local b = corner.books[c.at]
+  if b then return b end
+  b = { spent = 0, lost = 0, back = 0, n = 0, sold = 0, left = {}, over = {}, paid = {}, links = {} }
+  for _, x in ipairs(type(c.buys) == "table" and c.buys or {}) do
+    b.spent, b.n, b.left[x.key], b.paid[x.key], b.links[x.key] = b.spent + x.each, b.n + 1, (b.left[x.key] or 0) + 1, x.each, x.link
+  end
+  for _, l in pairs(settings.auctions) do
+    for _, a in ipairs(type(l) == "table" and type(l.list) == "table" and l.list or {}) do
+      local n = a.corner == c.at and (tonumber(a.sold) or 0) or nil
+      if n and n > 0 then
+        b.back, b.sold, b.left[a.key] = b.back + (tonumber(a.got) or 0), b.sold + n, math.max(0, (b.left[a.key] or 0) - n)
+      elseif n and (a.expired or a.canceled) then
+        b.lost, b.over[a.key] = b.lost + (tonumber(a.deposit) or 0), (b.over[a.key] or 0) + (a.expired and 1 or 0)
+      end
+    end
+  end
+  corner.books[c.at] = b
+  return b
+end
+
+-- What's in it now: of each corner, what it paid and hasn't got back. It never buys past the purse with that, so all of them together
+-- can't lose more; and what one earned doesn't make the next one's purse any bigger.
+function corner.In()
+  local sum = 0
+  for _, c in ipairs(settings.corners) do
+    local b = corner.Books(c)
+    sum = sum + math.max(0, b.spent + b.lost - b.back)
+  end
+  return sum
+end
+
+function corner.Left(c)
+  return math.max(0, c.purse - corner.In())
+end
+
+-- Your gold that's set aside for it: what it may still spend, while it buys. The Buy tab spends what's over (My.Spare).
+function corner.Aside()
+  local c = corner.Now()
+  return c and corner.Buying(c) and math.min(corner.Left(c), My.Purse()) or 0
+end
+
+function My.Spare()
+  return math.max(0, My.Purse() - corner.Aside())
+end
+
+-- Of your auctions and your mail, how many things are the corner's: they don't count as things to sell (My.Stock).
+function corner.Away()
+  local c, n = corner.Now(), 0
+  for key, left in pairs(c and corner.Books(c).left or {}) do
+    local e = My.HeldList().items[key]
+    n = n + math.max(0, left - (type(e) == "table" and tonumber(e.bag) or 0))
+  end
+  return n
+end
+
+-- Is a green the corner's to buy? Then the Buy tab leaves it alone.
+function corner.Has(key)
+  local c = corner.Now()
+  return c ~= nil and c.usual[key] ~= nil and corner.Buying(c)
+end
+
+-- The corner that left a thing over, if any: it's back on the Sell tab, but what it brings still goes in that one's books.
+function corner.Of(key)
+  for i = #settings.corners, 1, -1 do
+    local c = settings.corners[i]
+    if c.over and (corner.Books(c).left[key] or 0) > 0 then return c end
+  end
+  return nil
+end
+
+-- Its auctions, with how each stands: "up", "over" (look in the mailbox), "sold", or "back".
+function corner.Auctions(c)
+  local out = {}
+  for _, a in ipairs(Ledger().list) do
+    if a.corner == c.at then
+      local ends = (tonumber(a.t) or 0) + (tonumber(a.hours) or 24) * 3600
+      out[#out + 1] = { a = a, ends = ends, how = (tonumber(a.sold) or 0) > 0 and "sold" or (a.expired or a.canceled) and "back"
+        or time() < ends and "up" or "over" }
+    end
+  end
+  return out
+end
+
+-- Another visit to the auction house: it looks anew. Corners as old as the ledger's oldest auctions are forgotten with them.
+function corner.Reset()
+  corner.token = NewToken(corner.token)
+  corner.looking, corner.lookedAt, corner.scanned, corner.offers = false, nil, nil, {}
+  for _, t in ipairs({ corner.rows, corner.seen, corner.skipped, corner.books }) do wipe(t) end
+  local keep = {}
+  for _, c in ipairs(settings.corners) do
+    if type(c) == "table" and type(c.usual) == "table" and type(c.names) == "table" and type(c.asks) == "table" and tonumber(c.at)
+      and (tonumber(c.t) or 0) >= time() - LEDGER_DAYS * 86400 then keep[#keep + 1] = c end
+  end
+  settings.corners = keep
+end
+
+-- It begins with its first buy.
+function corner.Begin(c)
+  if not c.t then
+    c.t, c.who, c.buys = time(), Who(), {}
+    settings.corners[#settings.corners + 1] = c
+  end
+  return c
+end
+
+-- It's over when it buys no more and nothing's left to sell, or after five days: what's left then goes back to the Sell tab.
+function corner.Check(stop)
+  local c, left = corner.Now(), 0
+  if not c or not Data() then return end
+  local b = corner.Books(c)
+  for _, n in pairs(b.left) do left = left + n end
+  if not stop and (left > 0 or corner.Buying(c)) and time() < c.t + corner.life then return end
+  c.over = time()
+  local made = b.back - b.spent - b.lost
+  Print(("The corner (%s) is over: %s paid for %d, %s back for %d that sold, so %s %s so far%s. See how it went on the website, Lab, Corner."):format(
+    c.name, Money(b.spent + b.lost), b.n, Money(b.back), b.sold, Money(math.abs(made)), made >= 0 and "earned" or "lost",
+    left > 0 and (" (%d left: they're on your Sell tab now)"):format(left) or ""))
+end
+
+-- One line about it for Itemdex Sync, which asks the website for the same shelf every hour, and for another one when this one is over: the
+-- format's number, when it was given, its key, how it stands, since when, what it paid, lost and got back, how many it bought and sold.
+function corner.Save()
+  local c = settings.corners[#settings.corners]
+  local b = c and corner.Books(c)
+  settings.cornerline = c and table.concat({ "1", c.at, (c.key:gsub("[;\"\\\n]", "")), c.over and "over" or corner.Buying(c) and "buying" or "selling",
+    c.t, b.spent, b.lost, b.back, b.n, b.sold }, ";") or nil
+end
+
 -- What was posted, and what its price was based on, so the results can say which prices sell: `how` it was
--- set (FastPrice's word for it, "plan", "patient", or "anyway": yours), your own touch (`mine`), its usual
+-- set (FastPrice's word for it, "plan", "patient", "corner", or "anyway": yours), your own touch (`mine`), its usual
 -- price and its average, how many others were up and the cheapest of them, how many sell a day, how often it had
--- come back (row.note), what Itemdex paid for it, and since when you had it.
+-- come back (row.note), what Itemdex paid for it, since when you had it, and the corner it's from, with which try it is.
 function RecordPost(p)
   local d, row = Data(), p.row
-  local n, list, paid = row.note or {}, Ledger().list, My.Paid(row.key)
+  local n, list, paid, from = row.note or {}, Ledger().list, My.Paid(row.key), row.corner or corner.Of(row.key)
   list[#list + 1] = { t = time(), id = row.itemID, link = row.link, name = LinkName(row.link) or ItemName(row.itemID),
                       qty = p.qty, each = p.price, hours = DurationHours(p.duration), deposit = p.deposit,
                       house = d and d.house or nil, anyway = p.anyway or nil, rules = settings.rules,
                       how = p.anyway and "anyway" or row.planned and "plan" or n.how or "patient", mine = n.mine,
                       usual = n.usual or My.Worth(row.itemID, row.suffix), up = n.up, low = n.low, pace = n.pace,
                       back = n.back, stack = row.commodity or nil, paid = paid and math.floor(paid + 0.5) or nil,
-                      key = row.key, avg = n.avg or My.Avg(row.itemID, row.suffix) or nil, had = My.Since(row.key) }
+                      key = row.key, avg = n.avg or My.Avg(row.itemID, row.suffix) or nil, had = My.Since(row.key),
+                      corner = from and from.at or nil, try = n.try }
+  wipe(corner.books)
 end
 
 -- Forget auctions posted over LEDGER_DAYS ago, and mail that has gone.
@@ -1105,12 +1288,14 @@ function ReadMail()
   if (tonumber(total) or 0) <= (tonumber(shown) or 0) then held.looked = now end  -- all of it was there to see
   if sold > 0 then wipe(buy.unsold) end
   if sold > 0 or back > 0 then
+    wipe(corner.books)
     local news = {}
     if sold > 0 then news[#news + 1] = ("%d sold, %s to you after the cut"):format(sold, Money(got)) end
     if back > 0 then news[#news + 1] = ("%d came back (expired or canceled)"):format(back) end
     Print("Your auctions, from the mail: " .. table.concat(news, "; ")
       .. ". Log out or /reload to save them for the website's Your bags page.")
   end
+  corner.Check()
 end
 
 -- Every scan gets a token; starting a new scan retires the old one and drops its searches.
@@ -1200,7 +1385,7 @@ Next = function()
 end
 
 local function Enqueue(job)
-  table.insert(search.queue, job)
+  table.insert(search.queue, job.first and 1 or #search.queue + 1, job)
   Next()
 end
 
@@ -1268,10 +1453,28 @@ function Browse(name, itemID, token, done)
   Enqueue(job)
 end
 
+-- Browse a shelf (corner): the greens of one armor type and ten levels, with `text` in their name if it's given, the cheapest
+-- first, until they cost more than anything on it sells for.
+function corner.Browse(text, c, most, token, done)
+  local job = { kind = "browse", token = token, results = {}, done = done, most = corner.pages, first = text == "" }  -- (the second try)
+  job.send = function()
+    job.results = {}
+    AH.SendBrowseQuery({ searchString = text, sorts = BROWSE_SORTS, minLevel = c.low, maxLevel = c.high,
+                         filters = FILTER.UncommonQuality and { FILTER.UncommonQuality } or QUALITIES,
+                         itemClassFilters = { { classID = 4, subClassID = c.type } } })
+  end
+  job.read = function() return job.results end
+  job.found = function()
+    local last = job.results[#job.results]
+    return type(last) == "table" and (tonumber(last.minPrice) or 0) >= most
+  end
+  Enqueue(job)
+end
+
 -- Every auction for one item key. opts.commodity says which kind it is when known;
 -- opts.enough(offers) says when the pages so far are enough (results come cheapest first).
 function Search(itemKey, token, opts, done)
-  local job = { kind = "search", token = token, key = itemKey, itemID = itemKey.itemID, resultKey = itemKey,
+  local job = { kind = "search", token = token, key = itemKey, itemID = itemKey.itemID, resultKey = itemKey, first = opts.first,
                 isCommodity = opts.commodity, enough = opts.enough, done = done }
   job.send = function()
     if job.isCommodity == nil then
@@ -1337,7 +1540,7 @@ function BrowseArrived(added)
   else
     job.results = AH.GetBrowseResults() or {}
   end
-  if job.found() or AH.HasFullBrowseResults() or job.pages >= MORE_PAGES then return Finish(job, job.results) end
+  if job.found() or AH.HasFullBrowseResults() or job.pages >= (job.most or MORE_PAGES) then return Finish(job, job.results) end
   job.pages = job.pages + 1
   search.sending = true
   local ok = pcall(AH.RequestMoreBrowseResults)
@@ -1349,6 +1552,7 @@ end
 local function ForeignBrowse()
   if search.sending then return end
   local job = search.job
+  search.foreign = GetTime()
   if job and job.kind == "browse" then job.clobbered = true end
 end
 
@@ -1371,6 +1575,12 @@ function DropOffer(o)
       return
     end
   end
+  for i, x in ipairs(corner.offers) do  -- (it may have looked again since: the same auction, not the same table)
+    if x.auctionID == o.auctionID then
+      table.remove(corner.offers, i)
+      return
+    end
+  end
 end
 
 function OfferName(o)
@@ -1381,7 +1591,7 @@ end
 -- gold you have. Commodities are cut to fit; a single auction is all or nothing.
 -- Returns units, cost and, when it's less than the offer, why.
 function Fit(o)
-  local left, money = Left(), My.Purse()
+  local left, money = Left(), My.Spare()
   local cap = math.min(left, money)
   local capWhy = left <= money and "over budget" or "not enough gold"
   local want = Wanted(o.entry)
@@ -1431,8 +1641,10 @@ function NothingToBuy()
     if why == "over budget" then
       return "What's left on your list costs more than your budget has left (" .. Money(Left()) .. ")."
     elseif why == "not enough gold" then
-      return settings.keep > 0 and ("What's left costs more than the %s you can spend (Itemdex keeps %s for deposits)."):format(
-        Money(My.Purse()), Money(settings.keep)) or "You don't have enough gold for what's left on your list."
+      local aside = corner.Aside()
+      return (settings.keep > 0 or aside > 0) and ("What's left costs more than the %s you can spend (Itemdex keeps %s for deposits%s)."):format(
+        Money(My.Spare()), Money(settings.keep), aside > 0 and (" and " .. Money(aside) .. " for the corner") or "")
+        or "You don't have enough gold for what's left on your list."
     end
   end
   return "Nothing to buy at or under your prices right now."
@@ -1440,7 +1652,7 @@ end
 
 local function SortOffers()
   if Picked(Data()).auto then  -- the most profit for the gold and the room to sell each takes, first
-    local gold, room = math.max(1, My.Purse()), math.max(1, settings.limit - My.Stock())
+    local gold, room = math.max(1, My.Spare()), math.max(1, settings.limit - My.Stock())
     for _, o in ipairs(buy.offers) do
       local gain = (tonumber(o.entry.gain) or 0) * o.qty / math.max(1, tonumber(o.entry.units) or 1)
       o.score = gain / (o.total / gold + 1 / room)
@@ -1611,6 +1823,8 @@ function ScanList(auto)
       entry.index = i
       if (tonumber(entry.units) or 0) < 1 then
         uncounted = uncounted + 1
+      elseif corner.Has(Key(entry.item, entry.suffix)) then
+        buy.notes[#buy.notes + 1] = { entry = entry, text = "on your corner's shelf: the Corner tab buys it" }
       elseif Wanted(entry) > 0 then
         buy.total = buy.total + 1
         ScanEntry(entry, buy.token)
@@ -1655,11 +1869,17 @@ function Bought(p, cost, note)
   coming[p.key] = coming[p.key] or { id = p.entry.item, link = p.offer.link, n = 0 }
   coming[p.key].n = coming[p.key].n + p.qty
   My.TrackSoon()
-  settings.spent[p.list] = (settings.spent[p.list] or 0) + cost
-  settings.got[p.gotKey] = (settings.got[p.gotKey] or 0) + p.qty
+  if p.corner then  -- its own books, and its first buy begins it
+    local c = corner.Begin(p.corner)
+    c.buys[#c.buys + 1] = { t = time(), key = p.key, each = cost, link = p.offer.link }
+    wipe(corner.books)
+  else
+    settings.spent[p.list] = (settings.spent[p.list] or 0) + cost
+    settings.got[p.gotKey] = (settings.got[p.gotKey] or 0) + p.qty
+  end
   wipe(buy.unsold)
   visit.spent, visit.bought = visit.spent + cost, visit.bought + p.qty
-  Log("buy", p.name, p.key, p.qty, cost / p.qty, cost)
+  Log("buy", p.name, p.key, p.qty, cost / p.qty, cost, p.corner and p.corner.at or nil)
   if buy.pending == p then ClearPurchase(p) end
   local o = p.offer
   if o.commodity then  -- the cheapest units are gone now
@@ -1727,7 +1947,7 @@ function BuyClick()  -- runs from your click: at most one buy per click
       Say("The price quote ran out. Click Buy for a fresh one.")
       return Refresh()
     end
-    if p.quote > Left() or p.quote > My.Purse() then
+    if p.quote > Left() or p.quote > My.Spare() then
       pcall(AH.CancelCommoditiesPurchase)
       ClearPurchase(p)
       Say("You can't pay " .. Money(p.quote) .. " for " .. p.name .. " any more (budget or gold). Cancelled.")
@@ -1760,6 +1980,171 @@ function BuyClick()  -- runs from your click: at most one buy per click
   Refresh()
 end
 
+-- Cornering: what's up of the shelf. By item: its name without the suffix, and what each size of the suffix sells for.
+function corner.Index(c)
+  local x = corner.index
+  if x and x.at == c.at then return x end
+  x = { at = c.at, items = {}, most = 0 }
+  for key, usual in pairs(c.usual) do
+    local item, suffix = strsplit(":", key)
+    item, suffix = tonumber(item), tonumber(suffix)
+    local e = x.items[item] or { base = c.names[key], sizes = {}, most = 0 }
+    x.items[item], e.sizes[suffix], e.most, x.most = e, usual, math.max(e.most, usual), math.max(x.most, usual)
+  end
+  corner.index = x
+  return x
+end
+
+-- Is a line of the auction house's list one of the shelf's? true, false, or nil: only its auctions can tell. The game has a number
+-- of its own for every suffix (itemSuffix): which one is which, Itemdex learns from the auctions it sees. The second result: the
+-- game is still looking its name up.
+function corner.Which(c, k)
+  local e = type(k) == "table" and corner.Index(c).items[tonumber(k.itemID)]
+  if not e then return false end
+  local known = (tonumber(k.itemSuffix) or 0) ~= 0 and settings.suffixIDs[k.itemSuffix]
+  if known then return known == c.suffix end
+  local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(k)
+  local name, base = info and info.itemName, C_Item.GetItemNameByID(k.itemID) or e.base
+  if type(name) == "string" and type(base) == "string" and #name > #base + 1 and name:sub(1, #base) == base then
+    return name:sub(#base + 2) == c.suffix
+  end
+  return nil, info == nil
+end
+
+-- Looks for everything of the shelf that's up under its usual price: by the suffix's name first. Should the game not find
+-- anything by a suffix's name, then through all greens of that armor type and those levels, the cheapest first. After that a look at
+-- each one's auctions, one by one. `again`: it looks by itself, for what came in since.
+function corner.Scan(again)
+  local c = corner.Shelf()
+  if not (ahOpen and corner.Buying(c)) or corner.looking and GetTime() - corner.began < 300 then return end
+  local token, x, found, todo, steps = NewToken(corner.token), corner.Index(c), {}, {}, 0
+  corner.token, corner.looking, corner.began, corner.scanned = token, true, GetTime(), true
+  local function Step()
+    local r = table.remove(todo, 1)
+    while r and corner.Which(c, r.itemKey) == false do r = table.remove(todo, 1) end  -- it knows that one by now
+    steps = steps + 1
+    if not r or steps > corner.steps then
+      corner.looking, corner.lookedAt = false, GetTime()
+      return corner.Take(found, again)
+    end
+    local e = x.items[tonumber(r.itemKey.itemID)]
+    Search(r.itemKey, token, { commodity = false, first = true, enough = function(offers)
+      return #offers > 0 and offers[#offers].price >= e.most
+    end }, function(offers)
+      for _, o in ipairs(offers or {}) do
+        local usual = o.suffix and e.sizes[o.suffix]
+        local name = usual and c.suffix or o.suffix and Data() and type(Data().suffixes) == "table" and Data().suffixes[o.suffix]
+        if name and (tonumber(r.itemKey.itemSuffix) or 0) ~= 0 then settings.suffixIDs[r.itemKey.itemSuffix] = name end
+        if usual and o.others > 0 and o.price < usual and not corner.skipped[o.auctionID] then
+          o.usual, o.itemID, o.key = usual, r.itemKey.itemID, Key(r.itemKey.itemID, o.suffix)
+          found[#found + 1] = o
+        end
+      end
+      Step()
+    end)
+  end
+  local function Lines(lines, all, tries)
+    local unsure, loading = {}, false
+    wipe(todo)
+    for _, r in ipairs(lines or {}) do
+      local ours, wait = corner.Which(c, r.itemKey)
+      if ours ~= false then
+        loading = loading or wait
+        if (tonumber(r.minPrice) or 0) < x.items[tonumber(r.itemKey.itemID)].most then
+          local list = ours and todo or unsure
+          list[#list + 1] = r
+        end
+      end
+    end
+    if loading and tries < 4 then  -- the game is looking names up: a moment
+      return C_Timer.After(0.4, function()
+        if not token.live then return end
+        local ok, err = pcall(Lines, lines, all, tries + 1)
+        if not ok then
+          corner.looking = false
+          Say("error: " .. tostring(err))
+        end
+      end)
+    end
+    if not all and lines and #lines > 0 then
+      settings.suffixSearch = true  -- the game does find things by their suffix's name
+    elseif not all and not settings.suffixSearch then
+      return corner.Browse("", c, x.most, token, function(r) Lines(r, true, 0) end)
+    end
+    for _, r in ipairs(unsure) do todo[#todo + 1] = r end
+    Step()
+  end
+  corner.Browse(c.suffix, c, x.most, token, function(r) Lines(r, false, 0) end)
+  if Refresh then Refresh() end
+end
+
+-- The look is over: what to buy, the furthest under its usual price first, and word of what came in since the last one.
+function corner.Take(found, again)
+  table.sort(found, function(a, b)
+    local x, y = a.price / a.usual, b.price / b.usual
+    if x ~= y then return x < y end
+    return a.auctionID < b.auctionID
+  end)
+  local new, cost, all = 0, 0, 0
+  for _, o in ipairs(found) do
+    all = all + o.total
+    if not corner.seen[o.auctionID] then new, cost, corner.seen[o.auctionID] = new + 1, cost + o.total, true end
+  end
+  corner.offers = found
+  if ui.tab == "corner" then ui.follow = true end
+  if again and new > 0 then
+    Say(("Corner: %d came in, %s%s."):format(new, Money(cost), new > 1 and " for all" or ""))
+    if PlaySound and SOUNDKIT then pcall(PlaySound, SOUNDKIT.AUCTION_WINDOW_OPEN, "Master") end
+    if FlashClientIcon then pcall(FlashClientIcon) end  -- the game's button on the taskbar, when you're in another window
+  elseif not again and #found > 0 then
+    Say(("Corner: %d up under what they usually sell for, %s for all."):format(#found, Money(all)), true)
+  end
+  if Refresh then Refresh() end
+end
+
+-- The next one to buy: the first one that what's left of its purse and your gold can pay.
+function corner.Next()
+  local c = corner.Shelf()
+  if not (ahOpen and corner.Buying(c)) then return nil end
+  local most = math.min(corner.Left(c), My.Purse())
+  for _, o in ipairs(corner.offers) do
+    if o.total <= most then return o end
+  end
+  return nil
+end
+
+function corner.Buy()  -- runs from your click: at most one buy per click
+  local c, o = corner.Shelf(), corner.Next()
+  if buy.state or sell.state or not o then return Refresh() end
+  if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then
+    return Say("The auction house is busy for a moment. Click Buy again.", true)
+  end
+  local p = { offer = o, entry = { item = o.itemID, suffix = o.suffix }, itemID = o.itemID, qty = o.qty, total = o.total, corner = c, sent = true,
+              name = o.link or ItemName(o.itemID, c.names[o.key]), auctionID = o.auctionID, money = GetMoney(), key = o.key }
+  buy.pending, buy.state = p, "buying"
+  AH.PlaceBid(o.auctionID, o.total)
+  WaitForBuy(p)
+  Refresh()
+end
+
+-- Skip on its tab: not that one, this visit.
+function corner.Skip()
+  local o = corner.Next()
+  if not o or buy.state or sell.state then return end
+  corner.skipped[o.auctionID] = true
+  DropOffer(o)
+  ui.follow = true
+  Say("Skipped " .. (o.link or ItemName(o.itemID)) .. " for this visit.", true)
+  Refresh()
+end
+
+-- With the Corner tab open at the auction house, it looks again every minute (but not while you search for something yourself).
+function corner.Tick()
+  if ui.tab ~= "corner" or not ahOpen or not corner.lookedAt or GetTime() - corner.lookedAt < corner.every then return end
+  if buy.state or sell.state or search.job or #search.queue > 0 or GetTime() - (search.foreign or -math.huge) < corner.every then return end
+  corner.Scan(true)
+end
+
 function SkipBuy()
   if buy.state == "quote" or buy.state == "buying" then return end
   local o
@@ -1785,7 +2170,8 @@ function QuoteTick(_, elapsed)
     ui.clock = 0
     Refresh()
   end
-  local counting = ui.tab == "sell" and (sell.readyAt or 0) - GetTime() > -0.5
+  corner.Tick()
+  local counting = (ui.tab == "sell" or ui.tab == "corner") and (sell.readyAt or 0) - GetTime() > -0.5
   if buy.state ~= "confirm" and not counting then return end
   ui.tick = (ui.tick or 0) + elapsed
   if ui.tick < 0.25 then return end
@@ -1872,6 +2258,7 @@ end
 
 -- Is the line in the bag shown? A trade good's line stays there after that bag's stacks went up.
 function InView(row)
+  if row.corner then return true end  -- on the Corner tab, whichever bag
   local bag = ShownBag()
   if bag == nil then return true end
   if row.commodity then
@@ -2042,7 +2429,47 @@ local function FastPrice(row, offers)
   return price, reason
 end
 
+-- What a corner asks: double the usual price, half more once it came back unsold, and then its usual price. Somebody else asks less
+-- than that for the same one? 1c under. But never under its usual price: then it waits until that one is gone.
+function corner.Price(row, offers)
+  local c, low = row.corner, CheapestOther(row, offers)
+  local b, usual = corner.Books(c), c.usual[row.key]
+  local try = math.min(#c.asks, 1 + math.floor((b.over[row.key] or 0) / math.max(1, b.left[row.key] or 1)))
+  local times = c.asks[try]
+  local price = PostPrice(usual * times)
+  local reason = (times == 2 and "double its usual price, " or times == 1.5 and "half more than its usual price, " or times == 1
+    and "its usual price, " or times .. " times its usual price, ") .. Money(usual)
+  row.note = { how = "corner", usual = usual, low = low, back = b.over[row.key] or 0, try = try }
+  if low and low <= usual then
+    local so = corner.Buying(c) and corner.Left(c) >= low and "buy that one first" or "it waits until that one is gone"
+    row.brief = ("somebody asks %s: %s"):format(Money(low), so)
+    return nil, ("somebody asks %s for one, and it usually sells for %s: %s"):format(Money(low), Money(usual), so)
+  elseif low and PostPrice(low - settings.undercut) < price then
+    price, reason = math.max(PostPrice(usual), PostPrice(low - settings.undercut)), Money(settings.undercut) .. " under the cheapest, " .. Money(low)
+  end
+  local floor = My.Postable(VendorFloor(row.itemID))
+  if price < floor then price, reason = floor, "what a vendor pays" end
+  return price, reason
+end
+
+-- The next of the corner's things to put up.
+function corner.Row()
+  for _, row in ipairs(corner.rows) do
+    if row.state == "ready" and row.price then return row end
+  end
+  return nil
+end
+
+-- Is there something to do on its tab: one to put up or to buy, or its first look of this visit still going?
+function corner.Busy()
+  for _, row in ipairs(corner.rows) do
+    if row.state == "searching" then return true end
+  end
+  return corner.Row() ~= nil or corner.Next() ~= nil or corner.looking and not corner.lookedAt or false
+end
+
 local function Decide(row, offers)
+  if row.corner then return corner.Price(row, offers) end
   if not settings.patient and not Target(row.itemID, row.suffix) then return FastPrice(row, offers) end
   local cheapest = CheapestOther(row, offers)
   local vendor, target = VendorFloor(row.itemID), Target(row.itemID, row.suffix)
@@ -2272,13 +2699,13 @@ end
 local function Reprice(row, offers)
   row.alt, row.altWhy, row.guessed, row.note, row.vendor = nil, nil, nil, nil, nil
   row.price, row.reason, row.planned, row.similarLow = Decide(row, offers)
-  local mine = tonumber(settings.mine[row.key])
+  local mine = not row.corner and tonumber(settings.mine[row.key])
   if row.price and mine then
     row.price = math.max(PostPrice(row.price * mine), My.Postable(VendorFloor(row.itemID)))
     row.reason = ("your call, %d%% %s: "):format(math.floor(math.abs(mine - 1) * 100 + 0.5), mine > 1 and "more" or "less") .. row.reason
     if row.note then row.note.mine = mine end
   end
-  if not row.price then row.alt, row.altWhy, row.guessed = Override(row, offers) end
+  if not row.price and not row.corner then row.alt, row.altWhy, row.guessed = Override(row, offers) end
 end
 
 -- What a vendor should get is remembered for when you stand at one (MERCHANT_SHOW): the list itself goes when
@@ -2366,8 +2793,11 @@ function ScanBags()
   sell.token = NewToken(sell.token)
   sell.scanned, sell.sorted, sell.chosen, sell.tidy, sell.byHand, ui.turned = true, false, nil, nil, nil, nil
   wipe(sell.rows)
+  wipe(corner.rows)
   My.Track()  -- since when you've had them
-  local byKey = {}
+  corner.Check()
+  local byKey, c, theirs = {}, corner.Now(), {}
+  for key, n in pairs(c and corner.Books(c).left or {}) do theirs[key] = n end  -- the corner's things: on its own tab
   for _, s in ipairs(BagSlots()) do
     local status = AH.GetItemCommodityStatus(s.loc)
     local suffix = SuffixOf(s.link)
@@ -2384,7 +2814,12 @@ function ScanBags()
         row.state, row.reason = "ready", "item details still loading (click Scan bags again)"
       end
       row.checked = My.ForSale(key, s.itemID, suffix, My.Paid(key) ~= nil)
-      sell.rows[#sell.rows + 1] = row
+      if (theirs[key] or 0) > 0 and not row.commodity then
+        theirs[key], row.corner, row.checked = theirs[key] - 1, c, true
+        corner.rows[#corner.rows + 1] = row
+      else
+        sell.rows[#sell.rows + 1] = row
+      end
       if row.commodity then byKey[key] = row end
     end
   end
@@ -2397,8 +2832,10 @@ function ScanBags()
   table.sort(sell.bagList)
   SortSell()  -- ticked first, so Post walks straight down the list; sorted again once the prices are in
   local searching = {}
-  for _, row in ipairs(sell.rows) do
-    if row.state == "searching" then searching[#searching + 1] = row end
+  for _, list in ipairs({ sell.rows, corner.rows }) do
+    for _, row in ipairs(list) do
+      if row.state == "searching" then searching[#searching + 1] = row end
+    end
   end
   SearchRows(searching, sell.token)
   if not sell.sorted then
@@ -2412,7 +2849,7 @@ function ScanBags()
     end
   end
   ui.page, ui.follow = 1, true
-  if #sell.rows == 0 then
+  if #sell.rows + #corner.rows == 0 then
     Say("Nothing in your bags can go on the auction house.", true)
   else
     Say(("Checking prices for %d things in your bags..."):format(#searching), true)
@@ -2422,15 +2859,17 @@ end
 
 -- Bags changed: update amounts, and mark what's gone (moved items are found again when posting).
 function Revalidate()
-  if sell.state or sell.tidy or #sell.rows == 0 then return end
+  if sell.state or sell.tidy or #sell.rows + #corner.rows == 0 then return end
   local slots = BagSlots()
-  for _, row in ipairs(sell.rows) do
-    if row.state ~= "posted" and row.state ~= "gone" then
-      local byBag, n = CountByBag(row, slots)
-      if n == 0 then
-        row.state = "gone"
-      elseif row.commodity then
-        row.count, row.inBag = n, byBag
+  for _, list in ipairs({ sell.rows, corner.rows }) do
+    for _, row in ipairs(list) do
+      if row.state ~= "posted" and row.state ~= "gone" then
+        local byBag, n = CountByBag(row, slots)
+        if n == 0 then
+          row.state = "gone"
+        elseif row.commodity then
+          row.count, row.inBag = n, byBag
+        end
       end
     end
   end
@@ -2470,12 +2909,17 @@ local function NextRow()
 end
 
 -- The line Post acts on: the one you clicked, ticked or not, while it can still go up; else the
--- next one (NextRow). The second result says Itemdex holds it back: Post anyway.
-function Chosen()
+-- next one (NextRow). The second result says Itemdex holds it back: Post anyway. On the Corner tab: the corner's next.
+function sell.Chosen()
   local row = sell.chosen
   if row and Postable(row) then return row, not row.price end
   sell.chosen = nil
   return NextRow()
+end
+
+function Chosen()
+  if ui.tab == "corner" then return corner.Row(), false end
+  return sell.Chosen()
 end
 
 -- You may know a thing better than a week of data does: ask so many percent more (or less) for the one
@@ -2529,11 +2973,19 @@ end
 -- press is due. Stop pressing for a few seconds and they all go on.
 function My.PressDue()
   if GetTime() - (ui.pressed or -math.huge) > 6 then return false end
-  if ui.tab == "sell" then
-    local row = Chosen()
+  local row = ui.tab ~= "buy" and Chosen()
+  if ui.tab == "sell" or row then
     return not sell.state and PostWait() < 0.7 and row ~= nil and not Stale(row)
+  elseif ui.tab == "corner" then
+    return not buy.state and corner.Next() ~= nil
   end
   return not buy.state and NextOffer() ~= nil
+end
+
+-- The button does something else from here on: it rests a moment, so a quick press can't do what you haven't read.
+function ui.Rest()
+  ui.rest = GetTime() + FAST.pause
+  C_Timer.After(FAST.pause + 0.05, function() Refresh() end)
 end
 
 local function Pause()
@@ -2579,14 +3031,15 @@ function Posted(p, note)
     row.state = "posted"
   end
   if sell.chosen == row and not Postable(row) then sell.chosen = nil end
-  sell.last, sell.waits, sell.loose = row, p.anyway or nil, My.Loose(row)
+  if not row.corner then sell.last, sell.waits, sell.loose = row, p.anyway or nil, My.Loose(row) end
   visit.posted = visit.posted + p.qty
   if My.auctions then My.auctions = My.auctions + 1 end
-  Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty)
+  Log("post", p.name, row.key, p.qty, p.price, p.price * p.qty, row.corner and row.corner.at or nil)
   RecordPost(p)
   ClearPost()
   My.TrackSoon()
   Pause()  -- the next post waits a moment: the auction house refuses posts that come too fast
+  if row.corner and not corner.Row() then ui.Rest() end  -- from here on the same button buys
   Say(("Posted %d x %s at %s each (%s)%s%s."):format(p.qty, p.name, Money(p.price), DurationLabel(p.duration),
     p.anyway and ", posted anyway" or "", note or ""))
   if Refresh then Refresh() end
@@ -2637,7 +3090,7 @@ end
 -- How long the next auction runs, and its deposit: as long as you set, or shorter while you can't pay that much.
 -- Rather up for 8 hours than not at all: a day's costs three times as much up front.
 function My.Length(row, qty)
-  for length = settings.duration, 2, -1 do
+  for length = row.corner and 3 or settings.duration, 2, -1 do  -- (a corner's price needs a day's buyers)
     local deposit = Deposit(row, qty, length)
     if not deposit or deposit <= GetMoney() then return length, deposit end
   end
@@ -2712,7 +3165,7 @@ function PostClick()  -- runs from your click: at most one post call per click
   end
   if Stale(row) then  -- this one, and every other as old: all at once
     local n = 0
-    for _, r in ipairs(sell.rows) do
+    for _, r in ipairs(row.corner and corner.rows or sell.rows) do
       if r == row or (r.checked and r.state == "ready" and Stale(r)) then
         Recheck(r)
         n = n + 1
@@ -2763,9 +3216,9 @@ function SkipSell()
   if not row then return end
   row.state = "skipped"
   if sell.chosen == row then sell.chosen = nil end
-  sell.last, sell.waits, sell.loose = row, not row.price or nil, My.Loose(row)
+  if not row.corner then sell.last, sell.waits, sell.loose = row, not row.price or nil, My.Loose(row) end
   ui.follow = "on"
-  Say("Skipped " .. RowName(row) .. ". Click its line to bring it back.", true)
+  Say("Skipped " .. RowName(row) .. (row.corner and " for this visit." or ". Click its line to bring it back."), true)
   Refresh()
 end
 
@@ -2865,6 +3318,101 @@ local function SellLines()
    end
   end
   return out
+end
+
+-- The Corner tab's lines, all it has to do with: what goes up next, what to buy, what waits, what's in your mailbox, what's up, and what
+-- sold. At the end of each: which of those it is.
+function corner.Lines()
+  local c, out = corner.Shelf(), {}
+  if not c then return out end
+  local row, b, spare = corner.Row(), corner.Books(c), {}
+  local offer = not row and corner.Next() or nil
+  local function Add(id, link, key, side, detail, more)
+    local line = more or {}
+    line.level = My.ItemLevel(link, id)
+    line.icon, line.name, line.link, line.itemID, line.side = Icon(id), link or ItemName(id, c.names[key]), link, id, side
+    line.detail, line.piece = ui.Level(line.level, detail), { key = key, row = line.is, offer = line.offers, a = line.a }
+    out[#out + 1] = line
+  end
+  local gold = "|cffffd100%s|r"
+  for _, r in ipairs(corner.rows) do
+    if r.state == "ready" and r.price then
+      Add(r.itemID, r.link, r.key, gold:format("to sell"), "put it up for " .. Money(r.price), { mark = MARK_YES, isNext = r == row, is = r })
+    elseif r.state == "searching" then
+      Add(r.itemID, r.link, r.key, gold:format("to sell"), GREY .. "checking the auction house...|r", { mark = MARK_WAIT, is = r })
+    end
+  end
+  for _, o in ipairs(corner.offers) do
+    Add(o.itemID, o.link, o.key, gold:format("to buy"), ("%s %s· usually sells for|r %s"):format(Money(o.total), GREY, Money(o.usual)),
+      { isNext = o == offer, offers = o })
+  end
+  for _, r in ipairs(corner.rows) do
+    if r.state == "ready" and not r.price or r.state == "skipped" then
+      Add(r.itemID, r.link, r.key, GREY .. "waits|r", GREY .. (r.state == "skipped" and "skipped for this visit" or tostring(r.brief or r.reason or "?")) .. "|r",
+        { mark = MARK_NO, dim = true, is = r })
+    end
+  end
+  for key, n in pairs(b.left) do
+    local e = My.HeldList().items[key]
+    n = math.min(n, type(e) == "table" and tonumber(e.mail) or 0)
+    if n > 0 then spare[#spare + 1] = { key = key, n = n, e = e } end
+  end
+  table.sort(spare, function(x, y) return x.key < y.key end)
+  for _, m in ipairs(spare) do
+    for _ = 1, m.n do Add(m.e.id, m.e.link, m.key, "|cffffa040mailbox|r", "take it out of your mailbox, then put it up here") end
+  end
+  local auctions = corner.Auctions(c)
+  table.sort(auctions, function(x, y)
+    if x.ends ~= y.ends then return x.ends < y.ends end
+    return (tonumber(x.a.each) or 0) < (tonumber(y.a.each) or 0)
+  end)
+  for _, how in ipairs({ "over", "up", "sold" }) do
+    for _, x in ipairs(auctions) do
+      if x.how == how then
+        local a, left = x.a, math.max(0, x.ends - time())
+        Add(a.id, a.link, a.key, how == "sold" and (GREEN .. "sold|r") or how == "up" and "up" or "|cffffa040mailbox|r",
+          how == "sold" and ("sold for %s %s· to you|r %s"):format(Money(a.each), GREY, Money(a.got))
+            or how == "up" and ("up for %s %s· %s left|r"):format(Money(a.each), GREY, left >= 5400 and (math.floor(left / 3600 + 0.5) .. " h")
+              or (math.ceil(left / 60) .. " min")) or "its auction is over: look in your mailbox", { dim = how == "sold", a = a })
+      end
+    end
+  end
+  return out
+end
+
+-- Over the list: which shelf, until when it buys, and how it stands.
+function corner.Summary()
+  local c = corner.Shelf()
+  if not c then return "" end
+  if not c.t then
+    return "|cffffffff" .. c.name .. "|r\n" .. GREY .. ("Not started: your first buy here starts it. It never has more than %s in it."):format(Money(c.purse)) .. "|r"
+  end
+  local b, now = corner.Books(c), corner.In()
+  local sold = b.sold > 0 and (" · %d sold for|r %s%s"):format(b.sold, Money(b.back), GREY) or " · none sold yet"
+  return ("|cffffffff%s|r · %s"):format(c.name, corner.Buying(c) and "buys until " .. date("%a %H:%M", c.t + c.hours * 3600) or "buys no more, sells what's left")
+    .. "\n" .. GREY .. ("%d bought for|r %s%s%s ·|r %s "):format(b.n, Money(b.spent), GREY, sold, Money(now)) .. GREY
+    .. (now <= c.purse and ("of its|r %s %sin it now|r"):format(Money(c.purse), GREY) or "in it now, with lost deposits|r")
+end
+
+-- Under the item's own tooltip on the Corner tab.
+function corner.Tooltip(piece)
+  local c = corner.Shelf()
+  if not c then return end
+  local b, usual, o, row = corner.Books(c), c.usual[piece.key], piece.offer, piece.row
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine("Your corner: " .. c.name, 0.4, 0.8, 1)
+  if usual then GameTooltip:AddLine("Usually sells for: |cffffffff" .. Money(usual) .. "|r", 1, 0.82, 0, true) end
+  if o then
+    GameTooltip:AddLine("Costs now: |cffffffff" .. Money(o.total) .. "|r", 1, 0.82, 0, true)
+    GameTooltip:AddLine("Goes up for: |cffffffff" .. Money(o.usual * c.asks[1]) .. ", and for less when it comes back unsold|r", 1, 0.82, 0, true)
+  elseif row then
+    GameTooltip:AddLine(row.price and ("Goes up for: |cffffffff%s, %s|r"):format(Money(row.price), row.reason)
+      or ("It waits: |cffffffff%s|r"):format(tostring(row.reason or "still checking the auction house")), 1, 0.82, 0, true)
+  end
+  if not o and b.paid[piece.key] then GameTooltip:AddLine("You paid: |cffffffff" .. Money(b.paid[piece.key]) .. "|r", 1, 0.82, 0, true) end
+  if (b.over[piece.key] or 0) > 0 then
+    GameTooltip:AddLine(("Came back unsold: |cffffffff%d time%s|r"):format(b.over[piece.key], b.over[piece.key] == 1 and "" or "s"), 1, 0.82, 0, true)
+  end
 end
 
 -- The box over the list's boxes ticks (or unticks) every line shown: every bag's, or the one shown.
@@ -3186,15 +3734,51 @@ local function SellPreview(d)
   return "Nothing ticked is left to sell. Tick a line, or click it.\n" .. GREY .. AllDone(d) .. "|r", "Sell", false
 end
 
+-- The big button on the Corner tab: it puts up what's ready, then buys what's cheap, one per press.
+function corner.Preview(d)
+  if sell.state then return SellPreview(d) end
+  if buy.state then return BuyPreview(d) end
+  local c, row, o = corner.Shelf(), corner.Row(), corner.Next()
+  if row then
+    local length, deposit = My.Length(row, 1)
+    return ("Next: put up %s for %s (%s)"):format(RowName(row), Money(row.price), DurationLabel(length)) .. "\n" .. GREY .. row.reason
+      .. My.DepositText(length, deposit) .. "|r", "Sell", true
+  elseif o then
+    local after = 0
+    for _, x in ipairs(corner.offers) do
+      if x ~= o and x.total <= corner.Left(c) then after = after + 1 end
+    end
+    return ("Next: buy %s for %s"):format(o.link or ItemName(o.itemID), Money(o.total)) .. "\n" .. GREY
+      .. ("Usually sells for %s, yours goes up for %s"):format(Money(o.usual), Money(o.usual * c.asks[1]))
+      .. (after > 0 and (" · " .. after .. " more after this") or "") .. "|r", "Buy", true
+  end
+  if not d then return "", "Buy", false end
+  if not ahOpen then return "Open the auction house to start.", "Buy", false end
+  local text
+  if corner.Busy() then
+    return "Looking for cheap ones...", "Buy", false
+  elseif not corner.Buying(c) then
+    text = "It buys no more. What comes back unsold goes up here once more, for less."
+  elseif #corner.offers > 0 then
+    text = ("The cheapest one is %s, and it can spend %s now. When something sells, it buys on."):format(Money(corner.offers[1].total),
+      Money(math.min(corner.Left(c), My.Purse())))
+  else
+    text = "Nothing cheap is up right now. Leave this open: it looks again every minute, and you'll hear it when one comes in."
+  end
+  return text .. "\n" .. GREY .. AllDone(d) .. "|r", "Buy", false
+end
+
 local function Summary(d)
   if not d then return "" end
   if ui.tab == "buy" then
     local picked = Picked(d)
     if picked == NOTHING then
-      return "Nothing to buy: pick a list with the button above.\n" .. GREY .. ("Bought %d this visit"):format(visit.bought) .. "|r"
+      return ("Nothing to buy: pick a list with the button %s.\n"):format(ui.arranged and "at the bottom right" or "above") .. GREY
+        .. ("Bought %d this visit"):format(visit.bought) .. "|r"
     end
-    local budget = Budget()
-    local line = ("You can spend %s · %d of %d things to sell"):format(Money(My.Purse()), My.Stock(), settings.limit)
+    local budget, aside = Budget(), corner.Aside()
+    local line = ("You can spend %s%s · %d of %d things to sell"):format(Money(My.Spare()), aside > 0 and (" (%s more is your corner's)"):format(Money(aside))
+      or "", My.Stock(), settings.limit)
     if budget > 0 then
       line = ("Budget %s%s · spent %s · left %s"):format(Money(budget), picked.daily and " a day" or "", Money(Spent()), Money(Left()))
     end
@@ -3217,22 +3801,43 @@ local function Summary(d)
   return line  -- one line: the list's legend and column names sit under it (hover the legend for the rules)
 end
 
--- One button for everything: when nothing's left to do on this tab and there is on the other, the
+-- One button for everything: when nothing's left to do on this tab and there is on another, the
 -- window goes there by itself, and the button rests a moment so a quick press can't do something you
--- haven't read. Not while you look at a tab you clicked: until your next press.
+-- haven't read. Not while you look at a tab you clicked: until your next press. With a corner on (and only then) its tab comes
+-- after selling, and it's where you end up: it goes on looking.
 local function Advance()
   if not (ui.auto and ahOpen) or buy.state or sell.state then return end
-  local pricing = false
+  local todo = { sell = sell.Chosen() ~= nil, corner = corner.Busy(), buy = buy.done < buy.total or NextOffer() ~= nil }
   for _, row in ipairs(sell.rows) do
-    if row.checked and row.state == "searching" and InView(row) then pricing = true end
+    if row.checked and row.state == "searching" and InView(row) then todo.sell = true end
   end
-  local toSell = pricing or Chosen() ~= nil
-  local toBuy = buy.done < buy.total or NextOffer() ~= nil
-  local go = ui.tab == "sell" and not toSell and toBuy and "buy" or ui.tab == "buy" and not toBuy and toSell and "sell"
-  if not go then return end
+  if todo[ui.tab] ~= false then return end  -- something to do here, or a tab to look at (Unsold, Wealth)
+  local go = todo.sell and "sell" or todo.corner and "corner" or todo.buy and "buy" or corner.Buying(corner.Shelf()) and "corner"
+  if not go or go == ui.tab then return end
   ui.tab, ui.page, ui.follow = go, 1, true
-  ui.rest = GetTime() + FAST.pause
-  C_Timer.After(FAST.pause + 0.05, function() Refresh() end)
+  ui.Rest()
+end
+
+-- The tabs, with or without the Corner tab: it's there only while that experiment is on. Then they're a bit narrower, and the List
+-- button sits under the list, at the right.
+function ui.Arrange(on)
+  if ui.arranged == on then return end
+  ui.arranged = on
+  local at = 12
+  for _, name in ipairs({ "sell", "buy", "held", "worth", "corner" }) do
+    local b = w.tabs[name]
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", at, -46)
+    b:SetSize(on and b.narrow or b.wide, 22)
+    b:SetShown(on or name ~= "corner")
+    at = at + (on and b.narrow or b.wide) + 3
+  end
+  w.duration:ClearAllPoints()
+  w.duration:SetPoint("LEFT", on and w.tabs.corner or w.tabs.worth, "RIGHT", on and 5 or 10, 0)
+  w.duration:SetSize(on and 66 or 84, 22)
+  w.list:ClearAllPoints()
+  if on then w.list:SetPoint("BOTTOMRIGHT", -12, BOTTOM - 22) else w.list:SetPoint("LEFT", w.tabs.worth, "RIGHT", 8, 0) end
+  w.list:SetSize(106, on and 20 or 22)
 end
 
 Refresh = function()
@@ -3241,7 +3846,10 @@ Refresh = function()
   local d, why = Data()
   local busy = (buy.state or sell.state or sell.tidy) and true or false
   local newer = Newer(d)
-  local selling, holding, buying, worth = ui.tab == "sell", ui.tab == "held", ui.tab == "buy", ui.tab == "worth"
+  local shelf = corner.Shelf()
+  if ui.tab == "corner" and not shelf then ui.tab, ui.page, ui.follow = "sell", 1, true end  -- it's over
+  ui.Arrange(shelf ~= nil)
+  local selling, holding, buying, worth, cornering = ui.tab == "sell", ui.tab == "held", ui.tab == "buy", ui.tab == "worth", ui.tab == "corner"
   w.info:SetText(d and (GREY .. "Prices for|r " .. tostring(d.house or "?") .. GREY .. " · made " .. Age(d) .. "|r"
     .. (newer and (GREEN .. " · newer ones are in|r") or "")) or (RED .. why .. "|r"))
   for name, b in pairs(w.tabs) do
@@ -3254,12 +3862,12 @@ Refresh = function()
   w.list:SetShown(buying and #lists > 1)  -- a file from Itemdex Sync: every list, to pick from
   w.list:SetText(d and #lists > 1 and Picked(d).name or "")
   w.list:SetEnabled(not busy)
-  w.scan:SetShown(selling or buying)
-  w.scan:SetText(selling and "Scan bags" or "Scan list")
+  w.scan:SetShown(selling or buying or cornering)
+  w.scan:SetText(selling and "Scan bags" or cornering and "Look again" or "Scan list")
   w.scan:SetEnabled(ahOpen and d ~= nil and not busy)
 
-  local lines = selling and SellLines() or holding and HeldLines() or worth and {} or BuyLines()
-  w.summary:SetText(holding and ui.HeldSummary(lines) or worth and "" or Summary(d))
+  local lines = selling and SellLines() or holding and HeldLines() or worth and {} or cornering and corner.Lines() or BuyLines()
+  w.summary:SetText(holding and ui.HeldSummary(lines) or worth and "" or cornering and corner.Summary() or Summary(d))
   local rows = ui.rows
   local pages = math.max(1, math.ceil(#lines / rows))
   local nextPage, lastPage, up
@@ -3346,7 +3954,7 @@ Refresh = function()
       row.check:SetShown(line.check and true or false)
       row.check:SetChecked(line.row and line.row.checked or false)
       row.check:SetEnabled(not busy)
-      row.link, row.itemID, row.data, row.held, row.offer = line.link, line.itemID, line.row, line.held and line or nil, line.offer
+      row.link, row.itemID, row.data, row.held, row.offer, row.piece = line.link, line.itemID, line.row, line.held and line or nil, line.offer, line.piece
       row:Show()
     else
       row:Hide()
@@ -3363,6 +3971,11 @@ Refresh = function()
   elseif buying then
     text, label, enabled = BuyPreview(d)
     if sell.state then enabled = false end
+  elseif cornering then
+    text, label, enabled = corner.Preview(d)
+    if enabled and not (sell.state or buy.state) and corner.Row() and PostWait() > 0 then
+      label, enabled = ("Wait %d s"):format(math.ceil(PostWait())), false
+    end
   else
     text, label, enabled = SellPreview(d)
     if buy.state then enabled = false end
@@ -3371,7 +3984,7 @@ Refresh = function()
     end
   end
   if enabled and (ui.rest or 0) > GetTime() then  -- just here from the other tab
-    label, enabled = ui.tab == "buy" and "Now buying..." or "Now selling...", false
+    label, enabled = (buying or cornering and not corner.Row()) and "Now buying..." or "Now selling...", false
   end
   local own = selling and not sell.state and Chosen()
   for _, b in ipairs({ w.more, w.less }) do
@@ -3386,6 +3999,8 @@ Refresh = function()
     skippable = false
   elseif buying then
     skippable = buy.state == "confirm" or (not buy.state and NextOffer() ~= nil)
+  elseif cornering then
+    skippable = buy.state == "confirm" or sell.state == "confirm" or not busy and (corner.Row() or corner.Next()) ~= nil
   else
     skippable = sell.state == "confirm" or (not sell.state and Chosen() ~= nil)
   end
@@ -3432,7 +4047,8 @@ local function ShowTab(tab)
     My.Track()
     My.SaveGold()
   end
-  if tab == "sell" and ahOpen and not sell.scanned and not sell.state and Data() then ScanBags() end
+  if (tab == "sell" or tab == "corner") and ahOpen and not sell.scanned and not sell.state and Data() then ScanBags() end
+  if tab == "corner" and not corner.scanned then corner.Scan() end
   Refresh()
 end
 
@@ -3448,6 +4064,9 @@ function ui.FindHeld(line)
       return Refresh()
     end
   end
+  for _, row in ipairs(corner.rows) do
+    if row.key == line.key and row.state ~= "posted" and row.state ~= "gone" then return ShowTab("corner") end
+  end
   Say(RowName({ link = line.link, itemID = line.itemID }) .. ": " .. Where(line.held) .. "."
     .. ((line.held.bag or 0) > 0 and " Open the auction house to sell it." or ""), true)
 end
@@ -3457,18 +4076,28 @@ function Act()
   if (ui.rest or 0) > GetTime() or sell.tidy then return end
   if ui.tab == "held" or ui.tab == "worth" then  -- to the Sell tab first, and a moment to read what's next there
     ShowTab("sell")
-    ui.auto, ui.rest = true, GetTime() + FAST.pause
-    C_Timer.After(FAST.pause + 0.05, function() Refresh() end)
+    ui.auto = true
+    ui.Rest()
     return Refresh()
   end
   ui.auto, ui.pressed = true, GetTime()
-  if ui.tab == "buy" then BuyClick() else PostClick() end
+  local buying = ui.tab == "buy"
+  if ui.tab == "corner" then  -- what's ready goes up first, then it buys
+    if not (sell.state or buy.state or corner.Row()) then return corner.Buy() end
+    buying = buy.state ~= nil
+  end
+  if buying then BuyClick() else PostClick() end
 end
 
 function Skip()
   if ui.tab == "held" or ui.tab == "worth" or sell.tidy then return end
   ui.auto = true
-  if ui.tab == "buy" then SkipBuy() else SkipSell() end
+  local buying = ui.tab == "buy"
+  if ui.tab == "corner" then
+    if not (sell.state or buy.state or corner.Row()) then return corner.Skip() end
+    buying = buy.state ~= nil
+  end
+  if buying then SkipBuy() else SkipSell() end
 end
 
 -- The List button's menu (Buy tab): which list Buy buys from. Itemdex Sync makes the ready-made ones
@@ -3539,7 +4168,7 @@ local function ListMenu()
                               text = l == NOTHING and "Nothing: only sell" or ("%s: %d to buy"):format(l.name, #l.shopping),
                               click = function() PickList(l.key) end }
   end
-  ui.OpenMenu(w.list, false, entries)
+  ui.OpenMenu(w.list, ui.arranged, entries)
 end
 
 -- Another order for the Sell list: you want to see its top, wherever the next one to go up is.
@@ -3593,6 +4222,7 @@ function ui.Hover(self)
   if self.data and ui.tab == "sell" then pcall(CompareTooltip, self.data) end  -- a slip here mustn't lose the tooltip
   if self.held and ui.tab == "held" then pcall(ui.HeldTooltip, self.held) end
   if self.offer and ui.tab == "buy" then pcall(ui.BuyTooltip, self.offer) end
+  if self.piece and ui.tab == "corner" then pcall(corner.Tooltip, self.piece) end
   GameTooltip:Show()
 end
 
@@ -3644,7 +4274,7 @@ local function MakeRow(r)
   end
   row:SetScript("OnClick", Safely(function(self)
     if ui.tab == "held" and self.held and not (IsModifiedClick and IsModifiedClick()) then return ui.FindHeld(self.held) end
-    if not (ui.tab == "sell" and self.data or ui.tab == "held" and self.held) then return end
+    if not (ui.tab == "sell" and self.data or ui.tab == "held" and self.held or ui.tab == "corner" and self.piece) then return end
     if IsModifiedClick and IsModifiedClick() and HandleModifiedItemClick and HandleModifiedItemClick(self.link) then
       return  -- shift-click links the item in chat, as anywhere in the game
     end
@@ -3695,7 +4325,7 @@ end
 function ui.DrawCard(line)
   local c = w.card
   ui.carded = line
-  c.link, c.itemID, c.data, c.offer, c.held = nil, nil, nil, nil, nil
+  c.link, c.itemID, c.data, c.offer, c.held, c.piece = nil, nil, nil, nil, nil, nil
   c.icon:SetShown(line ~= nil)
   if not line then
     c.name:SetText("")
@@ -3703,7 +4333,7 @@ function ui.DrawCard(line)
     return c.text:SetText(GREY .. (ui.tab == "sell" and "The next one shows here, so you needn't hover over it. Click a line to see it here."
       or "The next one shows here, so you needn't hover over it.") .. "|r")
   end
-  c.link, c.itemID, c.data, c.offer, c.held = line.link, line.itemID, line.row, line.offer, line.held and line or nil
+  c.link, c.itemID, c.data, c.offer, c.held, c.piece = line.link, line.itemID, line.row, line.offer, line.held and line or nil, line.piece
   c.icon:SetTexture(line.icon or 134400)
   c.name:SetText(line.name)
   c.level:SetText(line.level and ui.Level(line.level) or "")
@@ -4001,19 +4631,23 @@ function MakeWindow()
 
   w.tabs = {}
   local at = 12
-  for _, x in ipairs({
-    { "sell", "Sell", 44, "What's in your bags: what goes up and for how much, and what waits for a better price (X)." },
-    { "buy", "Buy", 44, "What's worth buying to sell on, the most profit first." },
-    { "held", "Unsold", 56, "Everything you have that hasn't sold: in your bags, up for sale or in your mailbox. What you've had "
+  for _, x in ipairs({  -- the second width: with the Corner tab there (ui.Arrange)
+    { "sell", "Sell", 44, 42, "What's in your bags: what goes up and for how much, and what waits for a better price (X)." },
+    { "buy", "Buy", 44, 40, "What's worth buying to sell on, the most profit first." },
+    { "held", "Unsold", 56, 54, "Everything you have that hasn't sold: in your bags, up for sale or in your mailbox. What you've had "
       .. "the longest comes first." },
-    { "worth", "Wealth", 56, "What you're worth, your gold and about what your things would bring, and how it grows." },
+    { "worth", "Wealth", 56, 54, "What you're worth, your gold and about what your things would bring, and how it grows." },
+    { "corner", "Corner", 54, 54, "The experiment you switched on in Itemdex Sync: buy up every cheap green of one suffix, one armor type and ten "
+      .. "levels, and put them up for double. It has 10 gold of its own, and prices and books of its own." },
   }) do
     local b = Button(frame, x[2], x[3])
     b:SetPoint("TOPLEFT", at, -46)
     b:SetScript("OnClick", Safely(function() ShowTab(x[1]) end))
-    Tooltip(b, x[4])
-    w.tabs[x[1]], at = b, at + x[3] + 3
+    Tooltip(b, x[5])
+    w.tabs[x[1]], at, b.wide, b.narrow = b, at + x[3] + 3, x[3], x[4]
   end
+  w.tabs.corner:Hide()
+  ui.arranged = false
 
   w.duration = Button(frame, DurationLabel(DEFAULTS.duration), 84)
   w.duration:SetPoint("LEFT", w.tabs.worth, "RIGHT", 10, 0)
@@ -4056,8 +4690,9 @@ function MakeWindow()
   w.scan:SetPoint("RIGHT", w.help, "LEFT", -4, 0)
   w.scan:SetScript("OnClick", Safely(function()
     if ui.tab == "buy" then ScanList() else ScanBags() end
+    if ui.tab == "corner" then corner.Scan() end
   end))
-  Tooltip(w.scan, "Searches the auction house again: your shopping list on Buy, your bags on Sell. It never buys or posts.")
+  Tooltip(w.scan, "Searches the auction house again: your shopping list on Buy, your bags on Sell, both kinds on Corner. It never buys or posts.")
 
   w.summary = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   w.summary:SetPoint("TOPLEFT", 14, -74)
@@ -4338,7 +4973,8 @@ handlers.ADDON_LOADED = function(name)
     if rules == 5 then settings.news = 33 end
     settings.look = 33
   end
-  for _, t in ipairs({ "spent", "got", "sell", "log", "auctions", "mine", "vendor", "gold", "mailed", "bank", "who", "journeys" }) do
+  for _, t in ipairs({ "spent", "got", "sell", "log", "auctions", "mine", "vendor", "gold", "mailed", "bank", "who", "journeys",
+                       "corners", "suffixIDs" }) do
     if type(settings[t]) ~= "table" then settings[t] = {} end
   end
   -- forget spending on lists too old to use
@@ -4350,6 +4986,7 @@ handlers.ADDON_LOADED = function(name)
     if (tonumber(tostring(k):match("@(%d+)$")) or 0) < cutoff then settings.got[k] = nil end
   end
   PruneLedger()
+  corner.Reset()
   MakeWindow()
 end
 
@@ -4359,8 +4996,10 @@ handlers.AUCTION_HOUSE_SHOW = function()
   sell.gap, sell.readyAt = POST_GAP, 0  -- a new visit starts with the short wait between posts
   wipe(search.queue)
   search.job = nil
+  corner.Reset()
   MakeAHButton()
   local d, why = Data()
+  local shelf = corner.Shelf()
   local _, uncounted = ListCounts(d)
   ui.tab, ui.page, ui.auto, ui.rest, My.auctions = "sell", 1, true, 0, nil  -- sell first: that makes room, and gold
   PlaceWindow()
@@ -4381,6 +5020,11 @@ handlers.AUCTION_HOUSE_SHOW = function()
       .. "It keeps %s of your gold for deposits, and stops buying once you have %d things to sell (both buttons on the Buy "
       .. "tab). Give it a key: Options, Keybindings, AddOns, Itemdex."):format(Money(settings.keep), settings.limit))
   end
+  if shelf and settings.cornernews ~= shelf.at then  -- a new one: once, and the first time what it is
+    Print((settings.cornernews and "New corner: %s." or "The Corner tab is new, for the experiment you switched on: %s. It buys what's up of those under the "
+      .. "usual price, and puts it up for double. Same button, one thing per press, and never more than " .. Money(shelf.purse) .. " in it."):format(shelf.name))
+    settings.cornernews = shelf.at
+  end
   if not d then
     Say(why)
   elseif uncounted > 0 then
@@ -4391,6 +5035,7 @@ handlers.AUCTION_HOUSE_SHOW = function()
       if not ahOpen then return end
       My.AskAuctions()
       if not sell.scanned then ScanBags() end
+      corner.Scan()
       if My.Stock() < settings.limit then ScanList(true) end  -- while you sell, it looks for what to buy
     end)
   end
@@ -4422,6 +5067,7 @@ handlers.AUCTION_HOUSE_CLOSED = function()
   wipe(sell.rows)  -- bag contents change while you're away: scan again next time
   wipe(sell.bagList)
   sell.scanned, sell.chosen, sell.last, sell.waits, sell.loose, sell.tidy = false, nil, nil, nil, nil, nil
+  corner.Reset()
   My.TrackSoon()
   frame:Hide()
   if visit.bought > 0 or visit.posted > 0 then
@@ -4472,7 +5118,7 @@ handlers.COMMODITY_PRICE_UPDATED = function(unitPrice, totalPrice)
     why = "the price jumped from " .. Money(p.total / p.qty) .. " to " .. Money(unitPrice) .. " each (over 5%)"
   elseif totalPrice > Left() then
     why = "the final price, " .. Money(totalPrice) .. ", is more than your budget has left"
-  elseif totalPrice > My.Purse() then
+  elseif totalPrice > My.Spare() then
     why = "the final price, " .. Money(totalPrice) .. ", is more gold than you can spend"
   end
   if why then
@@ -4641,7 +5287,7 @@ handlers.PLAYER_ENTERING_WORLD = function()
   My.TrackSoon()
 end
 handlers.PLAYER_LOGOUT = function()  -- also on /reload: the last word before the file is written
-  for _, save in ipairs({ SaveBags, My.Track, My.SaveGold, My.Journey }) do pcall(save) end  -- a slip in one mustn't cost the others
+  for _, save in ipairs({ SaveBags, My.Track, My.SaveGold, My.Journey, corner.Save }) do pcall(save) end  -- a slip in one mustn't cost the others
 end
 
 -- Your bank: only while it's open.
@@ -4724,6 +5370,7 @@ Help = function()
   Print("  /itemdex tidy - put what's ready to sell together in your bags, then the X's (the Tidy bags button)")
   Print("  /itemdex unsold - what hasn't sold yet and how long you've had it (the Unsold tab; works anywhere)")
   Print("  /itemdex worth - what you're worth, and how it grows (the Wealth tab; works anywhere)")
+  Print("  /itemdex corner - the Corner tab, an experiment you switch on in Itemdex Sync (/itemdex corner stop ends the one that's on)")
   Print("  On the Sell tab: |T" .. MARK_YES .. ":0|t Itemdex posts it at List today; |T" .. MARK_NO
     .. ":0|t it waits (hover the line to see why). Click any line, then press on: the next one is the line below, and the card under "
     .. "the list shows it. An X line goes up at its grey List today price. The box over the list ticks every line; the bag buttons "
@@ -4819,6 +5466,20 @@ SlashCmdList.ITEMDEX = function(msg)
   elseif cmd == "worth" or cmd == "wealth" then
     if not frame:IsShown() then Toggle() end
     w.tabs.worth:GetScript("OnClick")()
+  elseif cmd == "corner" and value == "stop" then
+    if corner.Now() and not (sell.state or buy.state) then
+      corner.Check(true)
+      if ahOpen then ScanBags() end
+    else
+      Print("No corner is on. It's an experiment: switch it on or off in Itemdex Sync, under Options.")
+    end
+  elseif cmd == "corner" then
+    if corner.Shelf() then
+      if not frame:IsShown() then Toggle() end
+      w.tabs.corner:GetScript("OnClick")()
+    else
+      Print("There's no corner now. It's an experiment: switch it on in Itemdex Sync, under Options, wait for the next prices, then type /reload.")
+    end
   elseif cmd == "gear" and (value == "on" or value == "off") then
     settings.gear = value == "on"
     Print("Weapons and armor ticked to sell: " .. value .. ". It counts from the next bag scan; what you tick or "

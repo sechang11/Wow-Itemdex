@@ -181,6 +181,145 @@ class RoundTests(unittest.TestCase):
         self.assertEqual((self.files / "Data.lua").read_text(encoding="utf-8"), data)
         self.assertEqual(list(self.files.glob("*.new")), [])
 
+    def lib(self, script, *args):
+        """Runs `script` with the program's own functions (its $Lib) in hand: {word: what it told about it}, and all it said."""
+        run = Path(self.tmp.name) / "run.ps1"
+        run.write_text(r"""param($Script, $Site, $Settings, $Game, $Later)
+$wrong = $null
+$tree = [Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$wrong)
+$lib = $tree.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$Lib' }, $true)
+$Shared = [hashtable]::Synchronized(@{ version = '9'; site = $Site; file = $Settings; logged = 0; lock = (New-Object Object); stamp = ''; nearly = ''
+  log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); resend = 0; pause = 30; trouble = ''; send = $false; sending = $false
+  have = ''; got = $null; kick = ''; tell = ''; skew = 0; waits = 0; playing = $false; corner = $null })
+. $lib.Right.Expression.ScriptBlock.GetScriptBlock()
+[Console]::OutputEncoding = $Utf8
+function Tell([string]$What, $Thing) { "$What " + (ConvertTo-Json $Thing -Depth 8 -Compress) }
+$Shared.set = Read-Choices
+$Shared.set.game = $Game
+""" + script, encoding="ascii")
+        done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(run), str(addon.SYNC_DIR / "ItemdexSync.ps1"),
+                               self.site, str(self.settings), str(self.game), *map(str, args)], capture_output=True, timeout=60)
+        said = done.stdout.decode("utf-8", "replace")
+        self.assertEqual((done.returncode, done.stderr), (0, b""), said)
+        return {line.split(" ", 1)[0]: json.loads(line.split(" ", 1)[1]) for line in said.splitlines()
+                if re.match(r"[a-z_0-9]+ (?:[\[{\"\d]|true|false|null)", line)}, said
+
+    def test_which_corner_it_asks_for_and_what_it_tells_you(self):
+        # hour by hour, with a pretend website that says each time what's in $its
+        got, said = self.lib(r"""
+$hour = [long](Get-Unix)
+$its = $null
+$asked = ''
+$gaming = $true
+function Update-Addon { }
+function Test-GameRunning { $gaming }
+function Invoke-Site([string]$Path, [string]$Body) {
+  if ($Path -eq '/api/addon/info') {
+    return @{ bytes = $Utf8.GetBytes((@{ now = (Get-Unix); addon = '1'; houses = @(@{ id = 7; name = 'Alliance'; faction = 'alliance'; taken = $hour }) } | ConvertTo-Json -Depth 5)) }
+  }
+  $script:asked = "$Path $Body"
+  $head = @{ house = 'Alliance'; taken = $hour; basket = 'Fast money'; lots = 1 }
+  if ($its) { $head.corner = $its }
+  @{ bytes = $Utf8.GetBytes("-- Itemdex addon data`nItemdexData = {`n}`n"); synced = ($head | ConvertTo-Json -Depth 5 -Compress) }
+}
+# One look at the website: what it asked for (nothing, when it has it already), what pops up, and the corner it's on
+function Look([string]$What) {
+  $script:asked, $Shared.tell = '', ''
+  Invoke-Round $false
+  Tell $What @{ asked = $asked; title = [string]$Shared.tell.title; text = [string]$Shared.tell.text; key = $Shared.set.cornerKey; at = $Shared.set.cornerAt }
+}
+function Saves([string]$Line) {
+  [IO.File]::WriteAllText((Join-Path $Game 'WTF\Account\ME\SavedVariables\Itemdex.lua'), "ItemdexSettings = {`n[`"cornerline`"] = `"$Line`",`n}`n", $Utf8)
+}
+function Shelf([string]$Key, [long]$At, [int]$New) {
+  @{ key = $Key; name = "$(($Key -split ':')[0]), cloth, levels 10 to 19"; at = $At; up = 5; cost = 43210; new = $New; new_cost = 4000 * $New; purse = 100000; hours = 48 }
+}
+$Shared.set.house = 7
+Look off
+Set-CornerOn $true
+$its = @{ wait = $true }
+Look wait
+Look again
+$its = @{ none = $true }
+Look none
+Look nothing_new
+$hour += 3600; $first = $hour
+$its = Shelf 'of the Owl:1:10' $first 5
+Look first
+Look same
+$hour += 3600; $its = Shelf 'of the Owl:1:10' $first 3
+Look not_begun
+Saves "1;$first;of the Owl:1:10;buying;$(Get-Unix);30000;0;0;4;0"
+$hour += 3600; Look three
+$hour += 3600; $its = Shelf 'of the Owl:1:10' $first 1
+Look one
+$Shared.set.tell = $false
+$hour += 3600; Look quiet
+$hour += 3600; $its = Shelf 'of the Owl:1:10' $first 0
+Look no_more
+Saves "1;$first;of the Owl:1:10;buying;$(Get-Unix);98000;500;0;14;0"
+$hour += 3600; $its = Shelf 'of the Owl:1:10' $first 2
+Look purse_empty
+Saves "1;$first;of the Owl:1:10;selling;$((Get-Unix) - 90 * 3600);98000;500;90000;14;12"
+$hour += 3600; Look selling
+$Shared.set.list = @{ id = 5; budget = 100; items = @(@{ variant_id = 1; max = 25; units = 3 }) }
+Look own_list
+$Shared.set.list = $null
+$Shared.set.cornerKey, $Shared.set.cornerAt = '', 0   # its settings got lost: the game still knows
+$hour += 3600; Look found_again
+Saves "1;$first;of the Owl:1:10;over;$((Get-Unix) - 90 * 3600);98000;500;120000;14;14"
+$hour += 3600; $second = $hour; $its = Shelf 'of the Tiger:1:10' $second 5
+Look next
+$Shared.set.cornerAt = (Get-Unix) - 13 * 3600   # not begun for half a day: a fresh one, but not under your hands
+$Shared.playing = $true; Tell keeps (Get-Corner 7)
+$Shared.playing = $false; Tell fresh (Get-Corner 7)
+$Shared.set.cornerKey, $Shared.set.cornerAt, $Shared.set.cornerHouse = 'of the Tiger:1:10', (Get-Unix), 7
+Tell mine (Get-Corner 7)
+Tell elsewhere (Get-Corner 8)
+Set-CornerOn $false
+Tell off_again (Get-Corner 7)
+Tell kept ([IO.File]::ReadAllText($Settings) | ConvertFrom-Json)
+Tell kick $Shared.kick
+$gaming = $false
+Tell night ((Get-Date).Hour -lt 8)
+$Shared.set.corner = $true
+$its = Shelf 'of the Bear:1:10' 99 5
+$hour += 3600; Look game_off
+$Shared.log
+""")
+        mine = "&corner=of%20the%20Owl%3A1%3A10&corner_at={}".format(got["first"]["at"])
+        self.assertNotIn("corner", got["off"]["asked"])
+        self.assertEqual((got["off"]["title"], got["off"]["key"]), ("", ""))
+        for look in ("wait", "again", "none", "first"):  # it's still looking: asked again. None: with the next prices
+            self.assertTrue(got[look]["asked"].strip().endswith("&corner=auto"), look)
+        self.assertEqual((got["nothing_new"]["asked"], got["same"]["asked"]), ("", ""))
+        self.assertEqual((got["first"]["title"], got["first"]["key"]), ("Your corner is ready", "of the Owl:1:10"))
+        self.assertEqual(got["first"]["text"], "of the Owl, cloth, levels 10 to 19: 5 up for less than usual, 4g 32s for all. In the game, click "
+                         "Refresh in the Itemdex window, then open the Corner tab. New prices are in, too.")
+        self.assertIn(mine, got["not_begun"]["asked"])
+        self.assertEqual(got["not_begun"]["title"], "New prices are in")  # told once is enough, until you begin
+        self.assertEqual((got["three"]["title"], got["three"]["text"]), (
+            "3 cheaper ones came in for your corner", "of the Owl, cloth, levels 10 to 19: 1g 20s for all. At the auction house, open the Corner tab: "
+            "it finds them by itself. New prices are in, too."))
+        self.assertEqual(got["one"]["title"], "A cheaper one came in for your corner")
+        self.assertIn(": 40s. At the auction house", got["one"]["text"])
+        self.assertTrue(got["quiet"]["text"].endswith("it finds them by itself."))  # "tell me when new prices are in" is off
+        for look in ("no_more", "purse_empty", "selling", "own_list", "found_again"):
+            self.assertEqual(got[look]["title"], "", look)
+            self.assertEqual((got[look]["key"], got[look]["at"]), ("of the Owl:1:10", got["first"]["at"]), look)
+        for look in ("purse_empty", "selling", "found_again"):
+            self.assertIn(mine, got[look]["asked"])
+        body = json.loads(got["own_list"]["asked"].split(" ", 1)[1])
+        self.assertEqual((body["corner"], body["corner_at"], body["list"]), ("of the Owl:1:10", got["first"]["at"], 5))
+        self.assertTrue(got["next"]["asked"].strip().endswith("&corner=auto"))  # that one is over: the next one comes by itself
+        self.assertEqual((got["next"]["key"], got["next"]["title"]), ("of the Tiger:1:10", "Your corner is ready"))
+        self.assertTrue(got["keeps"].startswith("of the Tiger:1:10@"))
+        self.assertTrue(got["mine"].startswith("of the Tiger:1:10@"))
+        self.assertEqual((got["fresh"], got["elsewhere"], got["off_again"], got["kick"]), ("auto", "auto", "", "changed"))
+        self.assertIs(got["kept"]["corner"], False)
+        self.assertEqual(got["game_off"]["title"], "" if got["night"] else "Your corner is ready")  # no messages at night
+        self.assertIn("Your corner, of the Owl, cloth, levels 10 to 19: 3 cheaper ones came in, 1g 20s for all.", said)
+        self.assertIn("A corner for you: of the Owl, cloth, levels 10 to 19. 5 are up for less than they usually sell for, 4g 32s for all.", said)
 
     def test_your_journey_goes_there_when_you_join_in_and_goes_when_you_leave(self):
         # the program's own code (its $Lib) against the website, with the file the game saves as the addon writes it: two
@@ -194,18 +333,7 @@ class RoundTests(unittest.TestCase):
                 '["Player-60-0FFFFFFF"] = "1;Th\u00f3rn;Other Realm;MAGE;12;Horde;%d,70000,0,0",\n'
                 '["Player-60-0AAAAAAA"] = "1;Newborn;Other Realm;DRUID;1;Horde",\n},\n}\n' % (now, points, now), encoding="utf-8")
         saves(points)
-        run = Path(self.tmp.name) / "run.ps1"
-        run.write_text(r"""param($Script, $Site, $Settings, $Game, $Later)
-$wrong = $null
-$tree = [Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$wrong)
-$lib = $tree.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$Lib' }, $true)
-$Shared = [hashtable]::Synchronized(@{ version = '9'; site = $Site; file = $Settings; logged = 0; lock = (New-Object Object); stamp = ''; nearly = ''
-  log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); resend = 0; pause = 30; trouble = ''; send = $false; sending = $false })
-. $lib.Right.Expression.ScriptBlock.GetScriptBlock()
-[Console]::OutputEncoding = $Utf8
-function Tell([string]$What, $Thing) { "$What " + (ConvertTo-Json $Thing -Depth 8 -Compress) }
-$Shared.set = Read-Choices
-$Shared.set.game = $Game
+        script = r"""
 Watch-Saved; Watch-Saved  # a file that stands still is read the second time
 Tell gold $Shared.gold
 Tell worth $Shared.worth
@@ -226,17 +354,13 @@ Send-Journey
 Tell left (Get-SiteJson '/api/journeys')
 Tell after ([IO.File]::ReadAllText($Settings) | ConvertFrom-Json)
 $Shared.log
-""", encoding="ascii")
+"""
         first = self.saved.read_text(encoding="utf-8")
         later = Path(self.tmp.name) / "later.lua"
         saves(points + f";{now + 1},900000,1,1")
         later.write_text(self.saved.read_text(encoding="utf-8"), encoding="utf-8")
         self.saved.write_text(first, encoding="utf-8")
-        done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(run), str(addon.SYNC_DIR / "ItemdexSync.ps1"),
-                               self.site, str(self.settings), str(self.game), str(later)], capture_output=True, timeout=60)
-        said = done.stdout.decode("utf-8", "replace")
-        self.assertEqual((done.returncode, done.stderr), (0, b""), said)
-        got = {line.split(" ", 1)[0]: json.loads(line.split(" ", 1)[1]) for line in said.splitlines() if re.match(r"[a-z]+ [\[{\"\dtf]", line)}
+        got, said = self.lib(script, later)
         self.assertEqual(got["gold"], {"at": now, "copper": 499995})
         self.assertEqual({k: got["worth"][k] for k in ("gold", "things", "count", "name")},
                          {"gold": 570000, "things": 20000, "count": 2, "name": "Th\u00f3rn"})

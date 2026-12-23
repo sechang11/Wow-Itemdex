@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, buying, categories, collect, db, journeys, lab, levels, retention, suffixes
+from . import addon, analyze, buying, categories, collect, corner, db, journeys, lab, levels, retention, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -123,6 +123,7 @@ class Api:
         self.hidden = frozenset(filter(None, re.split(r"[\s,]+", os.environ.get("JOURNEY_HIDE", ""))))
         self.sends, self.joins = Pace(40, 600), Pace(10, 86400)
         self.rich, self.rich_new, self.rich_lock = (None, 0.0, 0.0), False, threading.Lock()  # see get_journeys
+        self.ranking, self.corner_lock = {}, threading.Lock()  # house -> the thread that looks for a shelf: see _corners
 
     def handle(self, route: str, q: dict):
         name = route.replace("/", "_")
@@ -707,7 +708,8 @@ class Api:
         """Data.lua for the in-game addon: one house's prices plus the shopping list picked on the site.
         body: {"source": id, "budget": copper, "items": [{"variant_id", "max": copper each, "units"}]}.
         Itemdex Sync also sends "list", the list's id, as it asks for the same list with every
-        snapshot's prices: then what's in the file comes too (_synced), for the program to say."""
+        snapshot's prices: then what's in the file comes too (_synced), for the program to say. And "corner" and
+        "corner_at", for who corners a suffix (_corner)."""
         if not isinstance(body, dict):
             raise ValueError("send a JSON object")
         items = body.get("items") or []
@@ -728,7 +730,8 @@ class Api:
                     lists = []  # your own list still comes
                 own = {"key": "own", "name": "Your own list", "text": OWN_LIST, "budget": budget, "list": mine,
                        "items": items}
-                return self._sync_file(conn, source, lists[:1] + [own] + lists[1:], pick, targets=body.get("targets"))
+                return self._sync_file(conn, source, lists[:1] + [own] + lists[1:], pick, targets=body.get("targets"),
+                                       shelf=self._corner(conn, source, {k: str(body.get(k) or "") for k in ("corner", "corner_at")}))
             sync = {"due": collect.next_due(conn), "list": mine} if mine > 0 else None
             text = addon.data_file(conn, source, items, budget, targets=body.get("targets"), sync=sync)
             return text, self._synced(conn, source, "Your own list", items, budget) if sync else None
@@ -738,8 +741,8 @@ class Api:
         ready-made shopping list asked for (`basket`; without one, prices only), made from that
         snapshot: "auto", the automatic list (buying.quick), which needs nothing else; or one of
         buying.BASKETS, for `budget` gold a day and `slots` bag slots, at the cut-offs `back` and `gain`,
-        and then the others come too, for the game to switch to. With it, what's in the file (_synced),
-        for the program to say."""
+        and then the others come too, for the game to switch to. `corner`: a shelf for who corners a suffix
+        (_corner). With it, what's in the file (_synced), for the program to say."""
         key = q.get("basket") or ""
         if key and not any(b["key"] == key for b in (buying.QUICK, *buying.BASKETS)):
             raise BadRequest(f"basket must be one of {', '.join(b['key'] for b in (buying.QUICK, *buying.BASKETS))}")
@@ -754,7 +757,7 @@ class Api:
                 if key:
                     raise
                 lists = []  # prices only, as asked: the lists to switch to are extra
-            return self._sync_file(conn, source, lists, key or "none")
+            return self._sync_file(conn, source, lists, key or "none", shelf=self._corner(conn, source, q))
 
     def _lists(self, conn, source: int, args: dict, pick: str) -> list[dict]:
         """The lists a file for Itemdex Sync carries: the automatic one, and the others only for who
@@ -804,16 +807,22 @@ class Api:
                         "items": [Api._order(r) for r in got["rows"]]})
         return out
 
-    def _sync_file(self, conn, source: int, lists: list, pick: str, *, targets=None) -> tuple[str, dict]:
+    def _sync_file(self, conn, source: int, lists: list, pick: str, *, targets=None, shelf=None) -> tuple[str, dict]:
         """A file for Itemdex Sync with every list in it, and `pick` (a key, or "none") as the one to buy
-        from: what older addons read, and where the game starts."""
+        from: what older addons read, and where the game starts. `shelf`: what _corner gave."""
         picked = next((b for b in lists if b["key"] == pick), None)
         sync = {"due": collect.next_due(conn), "pick": pick, "baskets": lists}
         if picked:
             sync.update(basket=picked["name"], daily=picked.get("daily"), list=picked.get("list"))
         items, budget = (picked["items"], picked["budget"]) if picked else ([], 0)
+        if shelf and shelf.get("items"):
+            sync["corner"] = shelf
         text = addon.data_file(conn, source, items, budget, targets=targets, sync=sync)
-        return text, self._synced(conn, source, picked["name"] if picked else None, items, budget)
+        synced = self._synced(conn, source, picked["name"] if picked else None, items, budget)
+        if shelf:
+            synced["corner"] = {"purse": corner.PURSE, "hours": corner.BUY_HOURS, **{k: shelf[k] for k in (
+                "key", "name", "at", "up", "cost", "new", "new_cost", "wait", "none") if k in shelf}}
+        return text, synced
 
     @staticmethod
     def _synced(conn, source: int, basket: str | None, items: list, budget: int) -> dict:
@@ -823,6 +832,75 @@ class Api:
         return {"house": house["name"], "taken": house["last_taken_at"], "due": collect.next_due(conn), "basket": basket,
                 "lots": len(items), "budget": budget, "cost": sum(e["cost"] for e in items) if known else None,
                 "profit": sum(e["profit"] for e in items) if known else None}
+
+    # --- cornering a suffix (experiment E6), see corner.py ------------------------------------
+
+    def _corners(self, conn, source: int, *, wait: float = 0, fresh: int = 0) -> dict | None:
+        """The shelves worth cornering on a house: {"taken": the snapshot they were found in, "rows": corner.rank's best},
+        or None while the first search is on. A search takes ten seconds or more, so it has a thread of its own, once a
+        snapshot at most, and only when somebody asks and what's there is over `fresh` seconds old. `wait`: how many
+        seconds to give it."""
+        known = json.loads(db.meta_get(conn, f"corner:ranked:{source}") or "null")
+        newest = conn.execute("SELECT last_taken_at FROM sources WHERE id = ?", (source,)).fetchone()[0]
+        if not newest or known and known["taken"] >= newest - fresh:
+            return known
+        with self.corner_lock:
+            search = self.ranking.get(source)
+            if not (search and search.is_alive()):
+                search = self.ranking[source] = threading.Thread(target=self._rank, args=(source, newest), daemon=True)
+                search.start()
+        search.join(wait)
+        return json.loads(db.meta_get(conn, f"corner:ranked:{source}") or "null")
+
+    def _rank(self, source: int, newest: int) -> None:
+        try:
+            with closing(db.connect(self.db_path, init=False)) as conn:
+                rows = corner.rank(conn, source)[:20]
+                db.meta_set(conn, f"corner:ranked:{source}", json.dumps({"taken": newest, "rows": rows}, separators=(",", ":")))
+        except Exception:  # noqa: BLE001 - whoever asks next starts it again
+            traceback.print_exc()
+
+    def _corner(self, conn, source: int, q: dict) -> dict | None:
+        """The shelf for a file, for who has cornering switched on in Itemdex Sync: `corner`, its key, with `corner_at`, when
+        it was given; or "auto": the best one that nobody was given lately. corner.shelf's, with "at"; {"wait"} while the
+        search is on (ask again in a minute); {"none"} when there's none worth it now."""
+        key = q.get("corner") or ""
+        if not key:
+            return None
+        at = _int(q, "corner_at", None, 0)
+        if key == "auto":
+            ranked = self._corners(conn, source, wait=60)
+            newest = conn.execute("SELECT last_taken_at FROM sources WHERE id = ?", (source,)).fetchone()[0]
+            if newest and (not ranked or ranked["taken"] < newest):
+                return {"wait": True}
+            with self.corner_lock:
+                given = json.loads(db.meta_get(conn, f"corner:given:{source}") or "{}")
+                key = corner.choose(ranked["rows"] if ranked else [], given, newest or 0)
+                if not key:
+                    return {"none": True}
+                # no two are given at the same second, of any house: that's how the addon tells its corners apart
+                at = max(newest or 0, int(db.meta_get(conn, "corner:last") or 0) + 1)
+                db.meta_set(conn, "corner:last", str(at))
+                db.meta_set(conn, f"corner:given:{source}", json.dumps({**given, key: at}))
+        try:
+            got = corner.shelf(conn, source, key, at)
+        except ValueError as e:
+            raise BadRequest(str(e)) from None
+        return {**got, "at": at or 0} if got["items"] else {"none": True}
+
+    def get_lab_corner(self, conn, q):
+        """Cornering a suffix: one shelf (`key`, with `at`, when it was given), its greens with what they usually sell for
+        and what's up now; or, without one, the shelves that look best (`rows`; `working` while the search is on)."""
+        source = self._source_id(conn, q)
+        out = {"source": source, "purse": corner.PURSE, "asks": corner.ASKS, "hours": corner.BUY_HOURS, "life": corner.LIFE_HOURS}
+        if q.get("key"):
+            try:
+                return {**out, "at": _int(q, "at"), **corner.shelf(conn, source, q["key"], _int(q, "at"))}
+            except ValueError as e:
+                raise BadRequest(str(e)) from None
+        ranked = self._corners(conn, source, fresh=6 * 3600)
+        return {**out, "taken": ranked and ranked["taken"], "rows": ranked["rows"] if ranked else [],
+                "working": bool((search := self.ranking.get(source)) and search.is_alive())}
 
     def get_addon_info(self, conn, q):
         """For Itemdex Sync, which asks every minute: each house's newest snapshot, when the next one is

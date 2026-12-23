@@ -1826,6 +1826,9 @@ function heldFrom(entry) {
 // since 3.2 {avg, had}. buys: what Itemdex bought, on any of your characters, [{t, qty, total}]. held, since 3.2 (null
 // before): what hasn't sold yet, [{since, n, bag, mail, up, over, ends, each, back, paid, id, link}] (My.Track). journey,
 // since 3.3: what the character was worth over time, {class, level, points: [[t, gold, things, things if they all sold]]}.
+// corners, since 3.4: the suffixes it bought up for experiment E6, [{at, key, name, t: its first buy, hours, purse, over: when it
+// ended or 0, asks, usual: {"item:suffix": price}, names, search, buys: [{t, key, each, link}]}] (corner in Itemdex.lua); what
+// became of them is in its auctions, the ones with `corner`.
 function bagsFromFile(text) {
   const saved = parseSavedVariables(text).ItemdexSettings;
   const chars = saved && saved.bags;
@@ -1841,7 +1844,11 @@ function bagsFromFile(text) {
     journeys[`${name} - ${realm}`] = { class: cls, level: Number(level) || 0, points: points.map((p) => p.split(',').map(Number))
       .filter((p) => p.length === 4 && p.every((n) => n >= 0)).sort((a, b) => a[0] - b[0]) };
   }
-  const buys = Object.values(saved.log || {}).filter((e) => e && e.kind === 'buy')
+  const corners = Object.values(saved.corners || {}).filter((c) => c && c.t > 0 && c.usual && typeof c.name === 'string').map((c) => ({
+    who: c.who, at: Number(c.at), key: String(c.key), name: c.name, t: Number(c.t), hours: Number(c.hours) || 48, purse: Number(c.purse) || 0,
+    over: Number(c.over) || 0, asks: Object.values(c.asks || {}).map(Number), usual: c.usual, names: c.names || {}, search: Boolean(saved.suffixSearch),
+    buys: Object.values(c.buys || {}).filter((b) => b && b.key).map((b) => ({ t: Number(b.t) || 0, key: b.key, each: Number(b.each) || 0, link: b.link || '' })) }));
+  const buys = Object.values(saved.log || {}).filter((e) => e && e.kind === 'buy' && !e.corner)
     .map((e) => ({ t: Number(e.t) || 0, qty: Number(e.qty) || 0, total: Number(e.total) || 0 }));
   const out = {};
   for (const [who, entry] of Object.entries(chars)) {
@@ -1851,7 +1858,7 @@ function bagsFromFile(text) {
       auctions: !ledgers ? null : Object.values((ledger && ledger.list) || {}).filter((a) => a && typeof a.name === 'string'),
       gold: Object.values((saved.gold && saved.gold[who]) || {}).filter((p) => p && p.t > 0 && p.c >= 0)
         .map((p) => ({ t: Number(p.t), c: Number(p.c) })).sort((x, y) => x.t - y.t),
-      journey: journeys[who] || null,
+      journey: journeys[who] || null, corners: corners.filter((c) => c.who === who),
       buys, held: !unsold ? null : heldFrom(unsold[who]) };
   }
   return out;
@@ -1876,21 +1883,25 @@ const TRIAL = { rules: 5, enough: 30, hours: 7, made: 0.3, kinds: {
 const trialKind = (a) => (a.anyway || a.mine ? 'own' : a.hours < 24 ? 'short' : a.stack ? 'stack' : a.how === 'paid' || a.how === 'vendor' ? 'floor'
   : TRIAL.kinds[a.how] ? a.how : 'other');
 
-// What came of it so far, over all your characters. An auction counts once its time is up and its mail is read: what
-// sells is known sooner than what doesn't, so counting it earlier would make things look better than they are. The
-// kinds of price we had a forecast for make the total (over, sold, aim...); the others only have their own line.
+// A character's auctions, each with the share of it that sold, when it ends, whether we know what became of it, whether its
+// time is up, and whether it counts. It counts once its time is up and its mail is read: what sells is known sooner than
+// what doesn't, so counting it earlier would make things look better than they are.
+function settled(c) {
+  const list = (c.auctions || []).filter((a) => !a.outside && a.t > 0).map((a) => {
+    const share = Math.min(1, (Number(a.sold) || 0) / (Number(a.qty) || 1));
+    return { ...a, share, ends: a.t + (Number(a.hours) || 24) * 3600, known: share === 1 || Boolean(a.expired) };
+  });
+  // Of what ended since the mailbox was last read, only what sold early is known: none of that counts until it's read
+  // again. (Mail that never turned up doesn't hold it up for longer than two days.)
+  const unread = Math.min(...list.filter((a) => !a.known && !a.canceled && a.ends <= c.t && a.ends > c.t - 2 * 86400).map((a) => a.ends));
+  return list.map((a) => ({ ...a, over: a.ends <= c.t, counts: a.known && !a.canceled && a.ends <= c.t && a.ends < unread }));
+}
+
+// What came of it so far, over all your characters. The kinds of price we had a forecast for make the total (over, sold,
+// aim...); the others only have their own line. What's a corner's doesn't count: that's a test of its own (E6, cornerBooks).
 function trialResults(chars) {
   const all = Object.values(chars);
-  const mine = all.flatMap((c) => {
-    const list = (c.auctions || []).filter((a) => !a.outside && a.t > 0).map((a) => {
-      const share = Math.min(1, (Number(a.sold) || 0) / (Number(a.qty) || 1));
-      return { ...a, share, ends: a.t + (Number(a.hours) || 24) * 3600, known: share === 1 || Boolean(a.expired) };
-    });
-    // Of what ended since the mailbox was last read, only what sold early is known: none of that counts until it's read
-    // again. (Mail that never turned up doesn't hold it up for longer than two days.)
-    const unread = Math.min(...list.filter((a) => !a.known && !a.canceled && a.ends <= c.t && a.ends > c.t - 2 * 86400).map((a) => a.ends));
-    return list.map((a) => ({ ...a, over: a.ends <= c.t, counts: a.known && !a.canceled && a.ends <= c.t && a.ends < unread }));
-  });
+  const mine = all.flatMap(settled).filter((a) => !a.corner);
   const r = { posted: 0, already: 0, up: 0, upFor: 0, waiting: 0, canceled: 0, over: 0, sold: 0, aim: 0, aimPrice: 0, price: 0, priced: 0,
     bought: { sold: 0, got: 0, cost: 0 }, lost: 0, hours: [], kinds: {}, before: { over: 0, sold: 0 }, first: 0, gold: null, buys: null, lines: [] };
   const trial = mine.filter((a) => a.rules >= TRIAL.rules);
@@ -1943,6 +1954,9 @@ function trialResults(chars) {
     const start = pts.filter((p) => p.t <= r.from).pop() || pts[0];
     r.gold = { from: (r.gold ? r.gold.from : 0) + start.c, now: (r.gold ? r.gold.now : 0) + pts[pts.length - 1].c };
   }
+  // corners pay from the same gold: what's in them, or what they made (under 0), is said apart
+  r.corners = all.flatMap((c) => c.corners || []).length;
+  r.corner = all.flatMap((c) => c.corners || []).reduce((n, k) => n - cornerBooks(chars, k).made, 0);
   const { buys } = all.find((c) => c.buys) || {};
   if (buys && r.from) {
     const since = buys.filter((b) => b.t >= r.from);
@@ -1981,7 +1995,7 @@ function trialText(r) {
     `What sold was gone after ${r.hours.length ? (r.hours.reduce((n, h) => n + h, 0) / r.hours.length).toFixed(1) : '–'} h on average (expected ${TRIAL.hours}), half of it after ${r.hours.length ? r.hours[Math.floor(r.hours.length / 2)].toFixed(1) : '–'} h`,
     ...kinds.map((k) => `- ${TRIAL.kinds[k].name}: ${line(r.kinds[k], TRIAL.kinds[k])}`),
     `Before (older addon, other prices): ${partOf(r.before.sold, r.before.over)} of ${r.before.over} sold`,
-    r.gold ? `Gold: ${moneyText(r.gold.from)} -> ${moneyText(r.gold.now)}` : 'Gold: not noted',
+    r.gold ? `Gold: ${moneyText(r.gold.from)} -> ${moneyText(r.gold.now)}${r.corners ? ` (the corner, E6: ${moneyText(Math.abs(r.corner))} ${r.corner > 0 ? 'still in it' : 'made'})` : ''}` : 'Gold: not noted',
     r.buys ? `Bought: ${r.buys.n} for ${moneyText(r.buys.cost)}` : '',
     `Of what Itemdex bought, sold ${fmtInt(r.bought.sold)}: ${moneyText(r.bought.got - r.bought.cost)} profit after fees and lost deposits, ${partOf(r.bought.got - r.bought.cost, r.bought.cost)} on what they cost (expected ${Math.round(TRIAL.made * 100)}% or more). Deposits lost in all: ${moneyText(r.lost)}`,
     '', 'hours in | how | your touch | kind | count | each | usual | average | others up | cheapest | sold a day | came back | paid | had h | hours | deposit | result | after h | name',
@@ -1996,7 +2010,7 @@ function trialPanel(r) {
       ${r.over ? tile('Sold', partOf(r.sold, r.over), `of ${fmtInt(r.over)} that ended · expected ${partOf(r.aim, r.over)}`)
         : tile('Sold so far', `${fmtInt(r.already)} of ${fmtInt(r.posted)}`, 'they have 24 hours')}
       ${r.priced ? tile('Price we got', partOf(r.price, r.priced), `of the usual price · expected ${partOf(r.aimPrice, r.aim)}`) : ''}
-      ${r.gold ? tile('Your gold', money(r.gold.now), `${money(r.gold.from)} when it began · up for sale: ${money(r.upFor)}`) : ''}
+      ${r.gold ? tile('Your gold', money(r.gold.now), `${money(r.gold.from)} when it began · up for sale: ${money(r.upFor)}${r.corner > 0 ? ` · in your corner: ${money(r.corner)}` : ''}`) : ''}
       ${tile('Made on what it bought', money(profit), r.bought.cost ? `${partOf(profit, r.bought.cost)} on what ${fmtInt(r.bought.sold)} sold ones cost, after fees · expected ${Math.round(TRIAL.made * 100)}% or more`
         : 'nothing it bought has sold yet')}</div>`;
   const rest = Object.keys(r.kinds).some((k) => !TRIAL.kinds[k].sold);
@@ -2016,6 +2030,7 @@ function trialPanel(r) {
     ${rows ? `<div class="trial-rows"><p class="sub"><span class="key-bar"></span>sold <span class="key-aim"></span>expected</p>${rows}
       ${rest ? '<p class="sub">No mark: we had no forecast for those, so they aren\'t in the total above.</p>' : ''}</div>` : ''}
     ${before}
+    ${r.corners ? '<p class="sub">Your corner isn\'t in here: it\'s a test of its own, on the page <a href="#/lab?tab=corner">Corner</a>.</p>' : ''}
     <p><b>Your part, twice a day:</b> empty the mailbox, press the button until it says <i>All done</i>, and sell what's marked <i>to a vendor</i> to one. Let the X's wait.
       The addon notes everything down. <a href="#/lab?tab=playbook&amp;at=E5">The plan and what we expect</a>.</p>
     ${r.posted ? `<div class="addon-get"><button type="button" class="primary" id="trial-copy">Copy results</button>
@@ -2089,7 +2104,7 @@ function auctionsPanel(list, at, prices, house) {
     const off = each && usual ? Math.round((each / usual - 1) * 100) : null;
     const vs = off === null ? '' : `<div class="sub">${off ? `${Math.abs(off)}% ${off > 0 ? 'over' : 'under'} usual` : 'the usual price'}</div>`;
     const posted = a.outside ? '<span class="muted">–</span><div class="sub">not posted with Itemdex</div>'
-      : `${esc(ago(a.t))}<div class="sub">${a.hours ? `${fmtInt(a.hours)} h` : ''}${a.house ? ` · ${esc(a.house)}` : ''}</div>`;
+      : `${esc(ago(a.t))}<div class="sub">${a.hours ? `${fmtInt(a.hours)} h` : ''}${a.house ? ` · ${esc(a.house)}` : ''}${a.corner ? ' · your corner' : ''}</div>`;
     const tone = out.kind === 'sold' || out.kind === 'partly' ? 'down' : out.kind === 'expired' || out.kind === 'canceled' ? 'up' : '';
     rows += `<tr>${cell}<td>${posted}</td><td class="num">${fmtInt(a.qty || 1)}</td>
       <td class="num">${each ? money(each) : '<span class="muted">–</span>'}${vs}</td>
@@ -2125,9 +2140,7 @@ async function renderBags(params, seq) {
   const status = await getStatus();
   if (stale(seq)) return;
   document.title = 'Your bags · Itemdex';
-  if (!bags.chars) {
-    try { bags.chars = JSON.parse(localStorage.getItem(BAGS_KEY) || 'null'); } catch { bags.chars = null; }
-  }
+  lastBags();
   bags.source = pickHouse(status, params.source);
   app.innerHTML = `
     <h1>Your bags</h1>
@@ -2163,13 +2176,22 @@ async function renderBags(params, seq) {
   if (bags.chars) await drawBags();
 }
 
+// What this browser read last, and what it reads now, kept for the next time.
+function lastBags() {
+  if (bags.chars) return;
+  try { bags.chars = JSON.parse(localStorage.getItem(BAGS_KEY) || 'null'); } catch { bags.chars = null; }
+}
+function keepBags(text) {
+  bags.chars = bagsFromFile(text);
+  bags.prices = null;
+  try { localStorage.setItem(BAGS_KEY, JSON.stringify(bags.chars)); } catch { /* too big, or private browsing: it's shown, not kept */ }
+}
+
 // Read the addon's saved file (from your pick, or from Itemdex Sync), keep it and show it.
 async function showBags(read, trouble) {
   $('#bags-error').textContent = '';
   try {
-    bags.chars = bagsFromFile(await read());
-    bags.prices = null;
-    try { localStorage.setItem(BAGS_KEY, JSON.stringify(bags.chars)); } catch { /* too big, or private browsing: it's shown, not kept */ }
+    keepBags(await read());
     const forget = $('#bags-forget');
     if (!forget) return;  // another page since
     forget.hidden = false;
@@ -2378,6 +2400,8 @@ async function drawBags() {
     lines.set(id, line);
   }
   const net = (it, h) => { const p = it && h && it.houses[String(h.id)]; return p && p.worth ? p.worth * (1 - h.cut) : 0; };
+  // what a corner that's on still has to sell: the addon puts that up on its own tab
+  const cornered = new Set((char.corners || []).filter((k) => !k.over).flatMap((k) => cornerBooks(bags.chars, k).greens.filter((g) => g.left).map((g) => g.key)));
   let worth = 0;
   let gain = 0;  // what selling there instead of here nets in all, for the lines where there nets more
   for (const line of lines.values()) {
@@ -2425,7 +2449,7 @@ async function drawBags() {
     const bestCell = !away || !net(it, away) ? '<span class="muted">–</span>'
       : more <= 0 ? '<span class="muted">no gain</span>'
         : `+${money(more)}<div class="sub">${net(it, house) ? `+${Math.round((net(it, away) / net(it, house) - 1) * 100)}% net` : 'none here'}</div>`;
-    const [hint, why] = bagHint(here, it, house.cut);
+    const [hint, why] = cornered.has(it.key) ? ['on the Corner tab', 'It\'s from your corner: it goes up there, for double what it usually sells for.'] : bagHint(here, it, house.cut);
     const avg = averageOf(here, it);
     rows += `<tr>${cell}<td class="num">${fmtInt(line.count)}</td>
       <td class="num"${here.worth ? ` title="${esc(`Usually listed at ${moneyText(here.worth)}`)}"` : ''}>${avg ? `${avg.about ? '~' : ''}${money(avg.value)}` : '<span class="muted">–</span>'}</td>
@@ -3627,6 +3651,22 @@ const MEASURES = {
   chance: [(r) => r.chance || 0, (r) => `${share(r.chance || 0)} sell`, (r) => `${share(r.chance || 0)} sell`],
 };
 
+// A box with more on the row you point at, or reach with Tab: tips[n] for the part of it with data-n.
+function rowTips(chart, tips) {
+  const tip = $('.tooltip', chart);
+  const show = (at) => {
+    tip.innerHTML = tips[Number(at.dataset.n)];
+    tip.hidden = false;
+    const row = at.closest('li');
+    tip.style.left = `${Math.min(at.offsetLeft + 24, chart.clientWidth - tip.offsetWidth)}px`;
+    tip.style.top = `${row.offsetTop + row.offsetHeight - 4}px`;
+  };
+  chart.addEventListener('mouseover', (e) => { const at = e.target.closest('[data-n]'); if (at) show(at); else tip.hidden = true; });
+  chart.addEventListener('mouseleave', () => { tip.hidden = true; });
+  chart.addEventListener('focusin', (e) => { if (e.target.dataset.n) show(e.target); });
+  chart.addEventListener('focusout', () => { tip.hidden = true; });
+}
+
 // Rows as bars, the longest first (dataviz: one hue, thin bars rounded at the data end, the value at the
 // bar's end, a readout per bar on hover and focus). rows: [{head: its icon and name, value, text, say: the
 // text for screen readers, tip, pick, tone: a class for its bar}]. onPick: a click on a row picks it; `picked` is the one
@@ -3639,18 +3679,7 @@ function barList(el, rows, { shown = BARS_SHOWN, picked = '', onPick = null, ran
   el.innerHTML = `<div class="seller-chart"><ol class="seller-list wide${ranked ? '' : ' plain'}">${rows.slice(0, shown).map(line).join('')}</ol><div class="tooltip" hidden></div></div>
     ${rows.length > shown ? `<button type="button" class="ghost more-bars">Show ${fmtInt(rows.length - shown)} more</button>` : ''}`;
   const chart = $('.seller-chart', el);
-  const tip = $('.tooltip', chart);
-  const show = (at) => {
-    tip.innerHTML = rows[Number(at.dataset.n)].tip;
-    tip.hidden = false;
-    const row = at.closest('.seller');
-    tip.style.left = `${Math.min(at.offsetLeft + 24, chart.clientWidth - tip.offsetWidth)}px`;
-    tip.style.top = `${row.offsetTop + row.offsetHeight - 4}px`;
-  };
-  chart.addEventListener('mouseover', (e) => { const at = e.target.closest('[data-n]'); if (at) show(at); else tip.hidden = true; });
-  chart.addEventListener('mouseleave', () => { tip.hidden = true; });
-  chart.addEventListener('focusin', (e) => { if (e.target.dataset.n) show(e.target); });
-  chart.addEventListener('focusout', () => { tip.hidden = true; });
+  rowTips(chart, rows.map((r) => r.tip));
   if (onPick) chart.addEventListener('click', (e) => { const row = e.target.closest('[data-pick]'); if (row) onPick(row.dataset.pick); });
   const more = $('.more-bars', el);
   if (more) {
@@ -4018,9 +4047,400 @@ async function drawPricing(body, st, seq) {
 
 // Our trading experiment: the strategies, a plan to run, and a log of what we tried. The documents are
 // Markdown files in /static/lab/ with headings of their own.
+// ---- Corner a suffix: experiment E6 in the playbook, apart from everything else. The website picks a shelf (one suffix, one
+// armor type, ten levels: corner.py), Itemdex Sync puts it in the game's folder and says when cheaper ones came in, and on the
+// addon's Corner tab you buy what's under its usual price and put it up for double. What we expect was written down on 23
+// December 2026, before the first one, from replays of five days of real prices: of what goes up at each asking price,
+// how many sell, and what a corner makes on what it paid. After `enough` corners we say whether it works: from `works` on.
+const CORNER = { made: 0.5, works: 0.25, enough: 3, asks: [
+  { name: 'Double the usual price', short: 'double', sold: 0.38 },
+  { name: 'Half more: it came back once', short: 'half more', sold: 0.41 },
+  { name: 'The usual price, from then on', short: 'the usual price', sold: 0.48 },
+] };
+const cornerAsk = (n) => CORNER.asks[Math.min(n, CORNER.asks.length - 1)];
+// shown, at: the shelf under the bars, and when it was given; picked: you clicked it; mine: which of your own corners is shown
+const cornerPage = { source: '', data: null, by: 'makes', picked: '', shown: '', at: null, mine: 0, seq: 0 };
+const myCorners = () => Object.values(bags.chars || {}).flatMap((c) => c.corners || []).sort((a, b) => b.t - a.t);
+
+// A corner's books, kept as the addon does (corner.Books in Itemdex.lua): what it paid, the deposits it lost and what came back
+// after the auction house's cut. Then how each asking price did (`tries`), every green it bought with where that is now, and
+// each time gold went out or came in (`moves`: [when, how much, what]).
+function cornerBooks(chars, k) {
+  const b = { spent: 0, lost: 0, back: 0, n: 0, sold: 0, up: 0, ended: 0, moves: [], auctions: [], tries: CORNER.asks.map(() => ({ over: 0, sold: 0 })) };
+  const greens = new Map();
+  const green = (key, link) => {
+    if (!greens.has(key)) greens.set(key, { key, name: (parseItemLink(link) || {}).name || k.names[key] || key, n: 0, paid: 0, sold: 0, got: 0, lost: 0, back: 0, up: 0, ended: 0, says: [] });
+    return greens.get(key);
+  };
+  for (const x of k.buys) {
+    const g = green(x.key, x.link);
+    g.n += 1;
+    g.paid += x.each;
+    b.n += 1;
+    b.spent += x.each;
+    b.moves.push([x.t, -x.each, `bought ${g.name}`]);
+  }
+  for (const a of Object.values(chars).flatMap(settled).filter((x) => Number(x.corner) === k.at).sort((x, y) => x.t - y.t)) {
+    const g = green(a.key, a.link);
+    const n = Number(a.sold) || 0;
+    const ask = a.try ? cornerAsk(a.try - 1).short : 'from the Sell tab';
+    if (n > 0) {
+      const got = Number(a.got) || 0;
+      const at = Math.min(Number(a.soldAt) || a.ends, a.ends);
+      b.back += got; b.sold += n; g.got += got; g.sold += n;
+      b.moves.push([at, got, `sold ${g.name}`]);
+      g.says.push(`Sold for ${money(a.each)}<div class="sub">${ask} · after ${spanText(Math.max(0, at - a.t))}</div>`);
+    } else if (a.expired || a.canceled) {
+      const lost = Number(a.deposit) || 0;
+      b.lost += lost; g.lost += lost; g.back += a.expired ? 1 : 0;
+      b.moves.push([Number(a.canceled) || a.ends, -lost, `${g.name} came back: its deposit is gone`]);
+    } else {
+      const over = a.ends * 1000 < Date.now();
+      b[over ? 'ended' : 'up'] += 1; g[over ? 'ended' : 'up'] += 1;
+      g.says.push(over ? 'Its time is up<div class="sub">look in your mailbox in the game</div>'
+        : `Up for ${money(a.each)}<div class="sub">${ask} · ${spanText(a.ends - Date.now() / 1000)} left</div>`);
+    }
+    if (a.try && a.counts) {
+      const x = b.tries[Math.min(a.try, CORNER.asks.length) - 1];
+      x.over += 1;
+      x.sold += a.share;
+    }
+    b.auctions.push(a);
+  }
+  b.greens = [...greens.values()];
+  for (const g of b.greens) {
+    g.left = Math.max(0, g.n - g.sold - g.up - g.ended);
+    if (g.left) {
+      g.says.push(`${g.left > 1 ? `${fmtInt(g.left)} ` : ''}${g.back ? `Came back ${g.back === 1 ? 'once' : `${fmtInt(g.back)} times`}` : 'Not up yet'}<div class="sub">${
+        k.over ? "on the Sell tab: the corner's over" : `next: ${cornerAsk(g.back).short}`}</div>`);
+    }
+  }
+  b.left = b.greens.reduce((n, g) => n + g.left, 0);
+  b.moves.sort((x, y) => x[0] - y[0]);
+  b.paid = b.spent + b.lost;
+  b.made = b.back - b.paid;
+  return b;
+}
+
+// How one corner stands, in a sentence and what to add to it.
+function cornerSays(k, b) {
+  const more = b.up + b.ended + b.left;
+  const rest = more ? `${fmtInt(more)} ${more === 1 ? 'is' : 'are'} still to sell.` : '';
+  if (k.over) return [b.made >= 0 ? `It made ${money(b.made)}: ${partOf(b.made, b.paid)} on what it paid.` : `It lost ${money(-b.made)} of the ${money(b.paid)} it paid.`, rest && `${rest} They're on your Sell tab, and what they bring still counts here.`];
+  if (!b.sold) return [`${fmtInt(b.n)} bought for ${money(b.spent)}, none sold yet.`, b.up ? 'At double the usual price that can take a day or two.' : 'Get them out of your mailbox, and put them up on the Corner tab.'];
+  if (b.made >= 0) return [`All its gold is back, and ${money(b.made)} on top.`, rest];
+  return [`${fmtInt(b.sold)} of ${fmtInt(b.n)} sold, and ${money(b.back)} of the ${money(b.paid)} it paid ${b.back ? 'is' : 'are'} back.`, rest];
+}
+
+// Does cornering work? What the ones that are over made together.
+function cornerVerdict(chars, list) {
+  const done = list.filter((k) => k.over).map((k) => cornerBooks(chars, k));
+  if (!done.length) return '';
+  const made = done.reduce((n, b) => n + b.made, 0);
+  const paid = done.reduce((n, b) => n + b.paid, 0);
+  const all = done.length === 1 ? 'One is over' : `${fmtInt(done.length)} are over, and together`;
+  const it = `${all}${done.length === 1 ? ', and it' : ' they'} ${made >= 0 ? `made ${money(made)}` : `lost ${money(-made)}`} on ${money(paid)} (${made < 0 ? '−' : '+'}${partOf(Math.abs(made), paid)}; we expected +${share(CORNER.made)}).`;
+  if (done.length < CORNER.enough) return `<b>Does it work? Too early to say.</b> ${it} One corner is mostly luck: after ${CORNER.enough} we know more.`;
+  return made >= CORNER.works * paid ? `<b>It works.</b> ${it}` : made < 0 ? `<b>It doesn't work.</b> ${it} The gold is better off in Fast money.` : `<b>It makes a little.</b> ${it} Fast money makes more for the same clicks.`;
+}
+
+// Everything in plain text, for the Copy button: no character names.
+function cornerText(chars, list) {
+  const when = (t) => `${new Date(t * 1000).toISOString().slice(0, 16)}Z`;
+  const out = [`Itemdex experiment E6 (corner a suffix), saved ${when(Math.max(...Object.values(chars).map((c) => c.t || 0)))}, ${list.length} so far`,
+    `In the game a search for the suffix's name ${list[0].search ? 'finds things' : "hasn't found anything yet"}`];
+  for (const k of list) {
+    const b = cornerBooks(chars, k);
+    out.push('', `${k.name} (${k.key}), prices of ${when(k.at)}: began ${when(k.t)}, ${k.over ? `over ${when(k.over)}` : 'still on'}`,
+      `Bought ${b.n} for ${moneyText(b.spent)}, lost deposits ${moneyText(b.lost)}, sold ${b.sold} for ${moneyText(b.back)} after the cut: ${b.made < 0 && !k.over ? `${moneyText(-b.made)} still in it` : `${gainText(b.made)}, ${b.made < 0 ? '−' : ''}${partOf(Math.abs(b.made), b.paid)} on what it paid`} (expected ${share(CORNER.made)} in the end). Up ${b.up}, ended with the mail not read ${b.ended}, not up ${b.left}`,
+      ...CORNER.asks.map((ask, n) => `- ${ask.name}: ${partOf(b.tries[n].sold, b.tries[n].over)} of ${b.tries[n].over} sold (expected ${share(ask.sold)})`),
+      '', 'bought: hours in | paid | usual | name', ...k.buys.map((x) => [((x.t - k.t) / 3600).toFixed(1), x.each, k.usual[x.key] || '-', (parseItemLink(x.link) || {}).name || k.names[x.key] || x.key].join(' | ')),
+      '', 'put up: hours in | try | price | usual | others up | cheapest | hours | deposit | result | after h | name',
+      ...b.auctions.map((a) => [((a.t - k.t) / 3600).toFixed(1), a.try || 'Sell tab', a.each, k.usual[a.key] || '-', a.up ?? '-', a.low || '-', a.hours, a.deposit || 0,
+        a.share ? 'sold' : a.canceled ? 'canceled' : a.expired ? 'back' : a.over ? 'mail not read' : 'up', a.share && a.soldAt ? Math.max(0, (a.soldAt - a.t) / 3600).toFixed(1) : '-', a.name].join(' | ')));
+  }
+  return out.join('\n');
+}
+
+// The gold that went into a corner and came back, over time. Under the line at 0 that much is still in it, over it is what
+// it made. It goes in steps, as nothing happens in between.
+function drawCornerGold(el, moves, end) {
+  el._draw = () => drawCornerGold(el, moves, end);  // again when the window changes
+  const steps = [];  // [when, how it stands, what happened]: what's within ten minutes is one
+  let sum = 0;
+  for (const [t, much, what] of moves) {
+    sum += much;
+    const last = steps[steps.length - 1];
+    if (last && t - last[0] < 600) { last[1] = sum; last[2].push(what); } else steps.push([t, sum, [what]]);
+  }
+  const t0 = steps[0][0];
+  const low = Math.min(...steps.map((s) => s[1]));
+  const f = timeFrame(el, { t0, t1: Math.max(end, steps[steps.length - 1][0]), lo: Math.min(low * 1.08, -100), hi: Math.max(...steps.map((s) => s[1] * 1.1), -low * 0.12), text: goldAxis, right: 88,
+    label: `Gold in and out of this corner: ${moneyText(sum)} so far, ${moneyText(low)} at the lowest.` });
+  const x = (t) => f.x(t).toFixed(1);
+  const y = (v) => f.y(v).toFixed(1);
+  const line = `M${x(t0)},${y(0)}${steps.map(([t, v]) => `H${x(t)}V${y(v)}`).join('')}H${x(f.t1)}`;
+  svgEl('path', { d: `${line}V${y(0)}Z`, fill: 'var(--liquid)', 'fill-opacity': 0.18 }, f.svg);
+  svgEl('path', { d: line, fill: 'none', stroke: 'var(--liquid)', 'stroke-width': 2, 'stroke-linejoin': 'round' }, f.svg);
+  if (f.wide) {
+    const at = Math.min(f.H - f.m.b - 14, Math.max(20, f.y(sum)));
+    svgEl('text', { x: f.W - f.m.r + 10, y: at - 3 }, f.svg).textContent = sum < 0 ? 'Still in it' : 'Made';
+    svgEl('text', { x: f.W - f.m.r + 10, y: at + 12, class: 'strong' }, f.svg).textContent = moneyText(Math.abs(sum));
+  }
+  el.replaceChildren(f.svg);
+  timeHover(el, f, [...steps.map((s) => s[0]), f.t1], (t) => [[pointAt(steps, t)[1], 'var(--liquid)']], (t) => {
+    const [then, v, what] = pointAt(steps, t);
+    return `<div class="t">${esc(fmtTime(t))}</div><div class="row"><b>${esc(moneyText(Math.abs(v)))}</b><span>${v < 0 ? 'in it' : 'made'}</span></div>${
+      then === t ? what.slice(0, 5).map((w) => `<div class="t">${esc(w)}</div>`).join('') + (what.length > 5 ? `<div class="t">and ${fmtInt(what.length - 5)} more</div>` : '') : ''}`;
+  });
+}
+
+// ---- the page
+async function labCorner(box, st, seq) {
+  lastBags();
+  bags.saved = 0;
+  Object.assign(cornerPage, { source: st.source, data: null, picked: '', shown: '', at: null, mine: 0 });
+  box.innerHTML = `<section class="panel lab-body" id="corner-on"></section><div id="corner-mine"></div>
+    <section class="panel lab-body" id="corner-best"><h2 class="lab-h">Which suffix looks best right now?</h2><div id="corner-rows"><div class="empty">Loading…</div></div></section>
+    <section class="panel lab-body" id="corner-shelf" hidden></section>
+    <section class="panel lab-body"><details class="fold"><summary>The exact rule, and what we expect</summary>${CORNER_RULE}</details></section>`;
+  drawCornerOn();
+  drawCornerMine();
+  sync.state = 'off';
+  connectSync(false, syncCorner);
+  while (!stale(seq)) {
+    cornerPage.data = await api('lab/corner', { source: st.source });
+    if (stale(seq)) return;
+    drawCornerBest();
+    if (!cornerPage.data.working || cornerPage.data.rows.length) return;
+    await sleep(4000);  // the first one to ask waits for the search: half a minute or so
+  }
+}
+
+const CORNER_RULE = `<p class="sub">This is experiment E6 of the <a href="#/lab?tab=playbook&amp;at=E6">playbook</a>, with gold, prices and books of its own: your buy list, the prices
+  on your Sell tab and the experiment that's running there (E5) stay as they are.</p>
+  <ul class="sub"><li><b>What:</b> greens of one suffix, one armor type and ten levels, every slot: what one kind of player looks through.</li>
+  <li><b>Which:</b> 5 or more of them are up under their usual price, 10g can buy them all, and a corner begun two days ago would have made gold. The best ones go first, and two players get different ones.</li>
+  <li><b>Buy:</b> everything under its usual price, the furthest under first, for 48 hours from your first buy. It never buys with more than 10g (listing fees come on top): when something sells, it buys on.</li>
+  <li><b>Sell:</b> for 24 hours at double the usual price. What comes back unsold goes up for half more than usual, and after that for the usual price. If somebody asks less than that, yours goes 1 copper under theirs, but never under the usual price.</li>
+  <li><b>Usual price:</b> what greens like it really sold for in the last four days, as of the day you got it, so your own sales can't push it up.</li>
+  <li><b>Over:</b> when it buys no more and all is sold, or after 5 days. What's left goes to your Sell tab.</li></ul>
+  <p class="sub"><b>What we expect,</b> written down before the first one: about half more than it pays. Looking in twice a day, that's 10g or a little more made in four days, with some 70 clicks. Four times a day it's about 3g more, and
+  once an hour all day about 11g more, for as many more clicks. Of what goes up at double 38% sell, at half more 41%, at the usual price
+  48%. That's from replays of only five days, and even of the best ones about 1 in 8 lost gold. Fast money makes about twice as much per click. After three corners we decide: a quarter more than it paid, or better, and it stays.</p>`;
+
+// Is it on? With Itemdex Sync connected, a button; and how it works.
+function drawCornerOn() {
+  const box = $('#corner-on');
+  if (!box) return;
+  const its = sync.state === 'on' ? sync.st.corner : null;
+  const last = myCorners()[0];
+  const on = its && its.on;
+  const begun = last && !last.over && (!its || !its.key || Number(its.at) === last.at);
+  const until = begun && last.t + last.hours * 3600;
+  const next = its && its.key && !(last && last.over && Number(its.at) === last.at);  // that one isn't over: the next one takes a minute
+  let say;
+  let button = '';
+  if (its) {
+    button = `<button type="button" class="${on ? 'ghost' : 'primary'}" id="corner-switch">${on ? 'Switch it off' : 'Switch it on'}</button>`;
+    if (!on) say = begun ? '<b>It\'s off.</b> It buys nothing new, and sells what it has left.' : '<b>It\'s off.</b> Switch it on, and Itemdex Sync picks the best suffix for you and puts its list in the game.';
+    else if (begun) say = `<b>It's on: ${esc(last.name)}.</b> ${until * 1000 > Date.now() ? `It buys until ${esc(fmtTime(until))}.` : "It buys no more, and sells what's left. The next one comes when it's done."}`;
+    else if (next) say = `<b>It's on, and ready to buy: ${esc(its.name || 'one moment')}.</b> In the game, click <b>Refresh</b> in the Itemdex window, then open the <b>Corner</b> tab.`;
+    else if (sync.st.got && sync.st.got.corner && sync.st.got.corner.none) say = "<b>It's on,</b> but no suffix is worth it right now. It looks again every hour, and tells you.";
+    else say = "<b>It's on.</b> It's looking for the best one. That takes a minute, and then it tells you.";
+  } else if (sync.state === 'on') {
+    say = 'Itemdex Sync on this PC is still an older one. It brings itself up to date within the hour, and then you can switch this on here.';
+  } else {
+    say = sync.state === 'lost' || sync.error === 'denied' ? syncTrouble()
+      : '<b>To switch it on:</b> open <a href="#/addon">Itemdex Sync</a>, click <b>Options</b> and tick <b>Corner a suffix</b>. Or connect this page to it, and do it here.';
+    button = '<button type="button" class="ghost" id="corner-connect">Connect</button>';
+  }
+  const steps = `<ol class="corner-steps">
+      <li><b>Get your suffix.</b> Itemdex Sync picks one, puts its list in the game and pops up when it's ready. It has 10g of its own, and never buys with more than that.</li>
+      <li><b>Buy.</b> At the auction house, open the <b>Corner</b> tab in the Itemdex window. One click buys one. Leave it open: it looks for new ones every minute, and you hear it when a cheap one comes in.</li>
+      <li><b>Sell.</b> Empty your mailbox, and open the same tab again: one click puts one up, for double. What comes back unsold goes up for less.</li>
+      <li><b>Camp it for two days.</b> Look in twice a day or more: more often makes more, as its 10g buys again sooner. While you're away, Itemdex Sync looks every hour and pops up when cheaper ones came in.</li></ol>`;
+  const open = $('.fold', box) ? $('.fold', box).open : false;
+  box.innerHTML = `<h2 class="lab-h">Is it on?</h2><div class="sync-line"><span class="dot${on ? ' on' : ''}"></span><span>${say}</span>${button}</div><div class="sub up" id="corner-error"></div>
+    ${last ? `<details class="fold"${open ? ' open' : ''}><summary>How it works</summary>${steps}</details>` : `<h3>How it works</h3>${steps}`}`;
+  const connect = $('#corner-connect', box);
+  if (connect) connect.addEventListener('click', () => { connect.disabled = true; connectSync(true, syncCorner); });
+  const flip = $('#corner-switch', box);
+  if (flip) {
+    flip.addEventListener('click', async () => {
+      flip.disabled = true;
+      try {
+        sync.st = await (await askSync('/corner', { on: !on })).json();
+        drawCornerOn();
+      } catch (err) {
+        flip.disabled = false;
+        $('#corner-error', box).textContent = `Itemdex Sync didn't take it: ${err.message}`;
+      }
+    });
+  }
+}
+
+// Something changed at Itemdex Sync: another shelf, or the game has saved.
+async function syncCorner() {
+  drawCornerOn();
+  if (cornerPage.data) drawCornerBest();
+  const { st } = sync;
+  if (!st || !st.saved || st.saved === bags.saved) return;
+  bags.saved = st.saved;
+  try { keepBags(await (await askSync('/saved')).text()); } catch { return; }  // what was there stays
+  drawCornerOn();
+  drawCornerMine();
+}
+
+// Your corners, from the addon's saved file: the newest, or the one you pick, and whether it works.
+async function drawCornerMine() {
+  const box = $('#corner-mine');
+  if (!box) return;
+  const list = myCorners();
+  const k = list.find((x) => x.at === cornerPage.mine) || list[0];
+  if (!k) {
+    box.innerHTML = '';
+    return;
+  }
+  const { chars } = bags;
+  const b = cornerBooks(chars, k);
+  const [answer, more] = cornerSays(k, b);
+  const verdict = cornerVerdict(chars, list);
+  const others = list.length < 2 ? '' : `<div class="table-scroll"><table class="grid compact"><thead><tr><th>Your corners</th><th>Began</th><th class="num">Paid</th><th class="num">Came back</th><th class="num">Made</th></tr></thead><tbody>${
+    list.map((x) => { const y = cornerBooks(chars, x); return `<tr${x === k ? ' class="picked"' : ''}><td><button type="button" class="linkbtn" data-mine="${x.at}">${esc(x.name)}</button></td><td>${esc(fmtTime(x.t, false))}</td>
+      <td class="num">${money(y.paid)}</td><td class="num">${money(y.back)}</td><td class="num">${x.over ? gain(y.made) : '<span class="muted">still on</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  const tries = CORNER.asks.map((ask, n) => {
+    const x = b.tries[n];
+    const got = x.over ? x.sold / x.over : 0;
+    return `<div class="trial-row" title="${esc(`${ask.name}: ${x.over ? `${partOf(x.sold, x.over)} of ${fmtInt(x.over)} sold` : 'none ended yet'}, expected ${share(ask.sold)}.`)}"><span>${ask.name}</span>
+      <span class="trial-track">${x.over ? `<span class="bar" style="--w:${got.toFixed(3)}"></span>` : ''}<span class="aim" style="--x:${ask.sold}"></span></span>
+      <span>${x.over ? `<b>${partOf(x.sold, x.over)}</b> <span class="muted">of ${fmtInt(x.over)}</span>` : '<span class="muted">none yet</span>'}</span></div>`;
+  }).join('');
+  box.innerHTML = `<section class="panel lab-body trial"><h2 class="lab-h">Your corner: ${esc(k.name)}</h2>
+    <p class="hist-finding"><b>${answer}</b> ${more}</p>
+    <div class="tiles">${tile('Paid', money(b.paid), `for ${fmtInt(b.n)} ${b.n === 1 ? 'green' : 'greens'}${b.lost ? `, ${money(b.lost)} of it for lost deposits` : ''}`)}
+      ${tile('Came back', money(b.back), `for ${fmtInt(b.sold)} sold, after the auction house's cut`)}
+      ${b.made < 0 && !k.over ? tile('Still in it', money(-b.made), -b.made > k.purse ? `its ${money(k.purse)}, and lost deposits` : `of its ${money(k.purse)}`) : tile(b.made < 0 ? 'Lost' : 'Made', gain(b.made), `we expected ${share(CORNER.made)} on what it paid`)}
+      ${tile('Not sold yet', fmtInt(b.up + b.ended + b.left), `${fmtInt(b.up)} up for sale, ${fmtInt(b.ended + b.left)} in your bags or mailbox`)}</div>
+    <h3>Its gold over time</h3><p class="sub">Under 0, that much is still in it. Over 0, that much it made.</p><div class="chart lab-chart" id="corner-gold"></div>
+    <h3>Which price sells?</h3><div class="trial-rows"><p class="sub"><span class="key-bar"></span>sold <span class="key-aim"></span>expected</p>${tries}</div>
+    <h3>What it bought</h3><div id="corner-greens"></div>
+    ${verdict ? `<p class="hist-finding">${verdict}</p>` : ''}${others}
+    <div class="addon-get"><button type="button" class="primary" id="corner-copy">Copy results</button><span class="sub" id="trial-said">Paste them in our chat when it's over, or when something looks wrong.</span></div></section>`;
+  drawCornerGold($('#corner-gold', box), b.moves, k.over || Math.max(...Object.values(chars).map((c) => c.t || 0)));
+  drawCornerGreens(k, b, {});
+  $('#corner-copy', box).addEventListener('click', () => copyResults(cornerText(chars, list)));
+  $$('[data-mine]', box).forEach((button) => button.addEventListener('click', () => { cornerPage.mine = Number(button.dataset.mine); drawCornerMine(); }));
+  const seq = renderSeq;
+  try {  // their icons, levels and pages
+    const shelf = await api('lab/corner', { source: cornerPage.source, key: k.key, at: k.at });
+    if (!stale(seq) && box.contains($('#corner-greens'))) drawCornerGreens(k, b, Object.fromEntries(shelf.items.map((i) => [`${i.item}:${i.bonus}`, i])));
+  } catch { /* their names are there */ }
+}
+
+function drawCornerGreens(k, b, items) {
+  const el = $('#corner-greens');
+  if (!el) return;
+  const rows = [...b.greens].sort((x, y) => (x.sold >= x.n) - (y.sold >= y.n) || (y.got - y.paid) - (x.got - x.paid)).map((g) => {
+    const it = items[g.key];
+    const made = g.sold ? gain(g.got - g.lost - (g.paid / g.n) * g.sold) : g.lost ? gain(-g.lost) : '<span class="muted">–</span>';
+    return `<tr><td>${cornerGreen(it || { name: g.name, whole: true }, k.name.split(',')[0])}</td><td class="num">${money(g.paid)}${g.n > 1 ? `<div class="sub">for ${fmtInt(g.n)}</div>` : ''}</td>
+      <td class="num">${money(k.usual[g.key])}</td><td>${g.says.map((s) => `<div>${s}</div>`).join('')}</td><td class="num">${made}</td></tr>`;
+  }).join('');
+  el.innerHTML = `<div class="table-scroll"><table class="grid held"><thead><tr><th>Green</th><th class="num">You paid</th><th class="num" title="What one like it usually sells for, on the day you got this corner">Usual price</th>
+    <th title="As of the last time the game saved">Where it is</th><th class="num" title="After the cut and lost deposits">Made</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// A green on a shelf: its icon, name and what it is.
+function cornerGreen(i, suffix, sub = '') {
+  if (!i.vid) return `<div class="itemcell"><div class="meta"><span class="name q-uncommon">${esc(i.whole ? i.name : `${i.name} ${suffix}`)}</span></div></div>`;
+  const ref = { item_id: i.item, variant_id: i.vid };
+  return `<div class="itemcell"${tipAttr(ref)}>${icon(i.icon, 'uncommon', 30)}<div class="meta"><a class="name q-uncommon" href="${esc(itemHref({ ...ref, source_id: cornerPage.source }))}">${esc(`${i.name} ${suffix}`)}</a>
+    <div class="sub">${esc(`${i.slot[0]}${i.slot.slice(1).toLowerCase()} · level ${i.level}`)}${sub}</div></div></div>`;
+}
+
+// The shelves that look best, as bars: what we'd expect of one, what it costs, or how many cheap ones are on it.
+const CORNER_BY = {
+  makes: ['What it should make', (r) => `about ${money(r.makes)}`, 'Three quarters of what replays on real prices promise: when we checked, that came true. It\'s for four days, with 10g.'],
+  cost: ['What the cheap ones cost', (r) => money(r.cost), 'Everything on it that\'s up under its usual price right now. More comes in over the two days.'],
+  up: ['How many are cheap', (r) => `${fmtInt(r.up)} of them`, 'Listed under their usual price right now.'],
+};
+const cornerSplit = (name) => { const [suffix, ...rest] = name.split(', '); return [suffix, rest.join(', ')]; };
+
+function drawCornerBest() {
+  const box = $('#corner-rows');
+  if (!box) return;
+  const { data, by } = cornerPage;
+  const its = sync.state === 'on' && String(sync.st.house) === String(cornerPage.source) ? sync.st.corner : null;
+  const yours = (its && its.on && its.key) || '';
+  if (!data.rows.length) {
+    box.innerHTML = data.working ? '<div class="empty">Looking through every suffix, armor type and level. The first time, that takes half a minute…</div>'
+      : '<div class="empty">None is worth it right now: too few cheap ones are up. It looks again every hour.</div>';
+  } else {
+    const best = data.rows[0];
+    box.innerHTML = `<p class="hist-finding"><b>${esc(best.name)}.</b> ${fmtInt(best.up)} of them are up for less than they usually sell for, ${money(best.cost)} for all. We'd expect about ${money(best.makes)} from it, in four days.</p>
+      <div class="lab-controls"><div class="seg" role="group" aria-label="Show">${Object.entries(CORNER_BY).map(([key, [label]]) => `<button type="button" data-by="${key}" aria-pressed="${key === by}">${label}</button>`).join('')}</div></div>
+      <p class="sub">${CORNER_BY[by][2]} Click one to see what's on it.</p>
+      <div id="corner-bars"></div>
+      ${tableView(['Suffix', 'Cheap ones up', 'For all of them', 'We expect', 'Begun two days ago: bought', 'paid', 'sold', 'made'], data.rows.map((r) => [esc(r.name), fmtInt(r.up), money(r.cost), money(r.makes), fmtInt(r.bought), money(r.spent), fmtInt(Math.round(r.sold)), gain(r.was)]))}
+      <p class="sub">From the ${esc(clock(data.taken))} prices.</p>`;
+    const rows = [...data.rows].sort((x, y) => y[by] - x[by]).map((r) => {
+      const [suffix, rest] = cornerSplit(r.name);
+      return { value: Math.max(0, r[by]), text: CORNER_BY[by][1](r), pick: r.key, say: `${r.name}: ${fmtInt(r.up)} cheap ones for ${moneyText(r.cost)}, should make about ${moneyText(r.makes)}`,
+        head: `<div class="meta"><button type="button" class="linkbtn name">${esc(suffix)}</button>${r.key === yours ? ' <span class="pill you">yours</span>' : ''}<div class="sub">${esc(rest)}</div></div>`,
+        tip: `<div class="t">${esc(r.name)}</div><div class="row"><b>${fmtInt(r.up)}</b><span>cheap ones up now, ${esc(moneyText(r.cost))} for all</span></div>
+          <div class="row"><b>${esc(moneyText(r.makes))}</b><span>is what we'd expect it to make</span></div><div class="t">Begun two days ago, on paper: ${fmtInt(r.bought)} bought for ${esc(moneyText(r.spent))}, ${fmtInt(Math.round(r.sold))} sold, ${esc(gainText(r.was))}</div>` };
+    });
+    const draw = () => barList($('#corner-bars'), rows, { shown: 10, picked: cornerPage.shown, onPick: (key) => { cornerPage.picked = key; showCornerShelf(key, key === yours ? its.at : null, true); } });
+    draw();
+    $$('[data-by]', box).forEach((button) => button.addEventListener('click', () => { cornerPage.by = button.dataset.by; drawCornerBest(); }));
+  }
+  const key = cornerPage.picked || yours || (data.rows[0] && data.rows[0].key);
+  const at = key === yours ? its.at : null;
+  if (key && (key !== cornerPage.shown || at !== cornerPage.at)) showCornerShelf(key, at);
+}
+
+// What's on a shelf: every green, and what's up of it, as dots on a line from 0 to three times what it usually sells for.
+async function showCornerShelf(key, at, scroll = false) {
+  const box = $('#corner-shelf');
+  const seq = ++cornerPage.seq;
+  const page = renderSeq;
+  Object.assign(cornerPage, { shown: key, at });
+  $$('#corner-bars [data-pick]').forEach((row) => row.classList.toggle('picked', row.dataset.pick === key));
+  let d;
+  try { d = await api('lab/corner', { source: cornerPage.source, key, at: at || undefined }); } catch { return; }
+  if (stale(page) || seq !== cornerPage.seq || !box) return;
+  const [suffix, rest] = cornerSplit(d.name);
+  const most = 3;
+  const low = (i) => i.up.filter((p) => p < i.usual);
+  const items = [...d.items].sort((x, y) => low(y).length - low(x).length || y.up.length - x.up.length || x.usual - y.usual);
+  const none = items.filter((i) => !i.up.length).length;
+  const row = (i, n) => {
+    const cheap = low(i);
+    const text = cheap.length ? `<b>${fmtInt(cheap.length)}</b> cheap, from ${money(cheap[0])}` : i.up.length ? `<span class="muted">${fmtInt(i.up.length)} up, from ${money(i.up[0])}</span>` : '<span class="muted">none up</span>';
+    const dots = [...i.up].reverse().map((p) => `<i class="${p < i.usual ? 'cheap' : ''}" style="--x:${Math.min(1, p / i.usual / most).toFixed(4)}"></i>`).join('');
+    return `<li class="strip-row"${n >= 12 ? ' hidden' : ''}>${cornerGreen(i, suffix, ` · usually ${money(i.usual)}`)}
+      <span class="strip" tabindex="0" data-n="${n}" aria-label="${esc(`${i.name}: usually ${moneyText(i.usual)}, up now for ${i.up.map((p) => moneyText(p)).join(', ') || 'nothing'}`)}">${dots}</span><span class="strip-says">${text}</span></li>`;
+  };
+  box.hidden = !items.length;
+  box.innerHTML = `<h2 class="lab-h">What's on it: ${esc(suffix)}, ${esc(rest)}</h2>
+    <p class="hist-finding"><b>${d.up ? `${fmtInt(d.up)} are up for less than they usually sell for,</b> ${money(d.cost)} for all.` : 'Nothing on it is cheap right now.</b>'} It's ${fmtInt(d.items.length)} greens in all${none ? `, and nobody sells ${fmtInt(none)} of them` : ''}.</p>
+    <div class="legend"><span><span class="key dot" style="background:var(--series-2)"></span>Cheap: it buys these</span><span><span class="key dot" style="background:var(--player-rest)"></span>Dearer than usual</span></div>
+    <div class="seller-chart strips"><div class="strip-row strip-head sub" aria-hidden="true"><span></span><span class="strip-scale"><span style="--x:${1 / most}">usual price</span><span style="--x:${2 / most}">double: what we ask</span><span class="end">3 times or more</span></span><span></span></div>
+      <ol class="strip-list">${items.map(row).join('')}</ol><div class="tooltip" hidden></div></div>
+    ${items.length > 12 ? `<button type="button" class="ghost more-bars" id="corner-all">Show all ${fmtInt(items.length)}</button>` : ''}
+    ${tableView(['Green', 'Level', 'Usual price', 'We ask', 'Up now'], items.map((i) => [esc(`${i.name} ${suffix}`), fmtInt(i.level), money(i.usual), money(2 * i.usual), i.up.map((p) => money(p)).join(', ') || '–']))}`;
+  rowTips($('.seller-chart', box), items.map((i) => `<div class="t">${esc(`${i.name} ${suffix}`)}</div><div class="row"><b>${esc(moneyText(i.usual))}</b><span>is what one usually sells for</span></div>
+    <div class="row"><b>${esc(moneyText(2 * i.usual))}</b><span>is what we'd ask first</span></div><div class="t">${i.up.length ? `Up now: ${esc(i.up.slice(0, 8).map((p) => moneyText(p)).join(', '))}${i.up.length > 8 ? ' and more' : ''}` : 'Nobody sells one right now'}</div>`));
+  const all = $('#corner-all', box);
+  if (all) all.addEventListener('click', () => { $$('.strip-row[hidden]', box).forEach((li) => { li.hidden = false; }); all.remove(); });
+  if (scroll) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
 const LAB_PAGES = {
   playbook: null,
   flips: ['Gap flips', 'A few cheap ones under a big pile of dearer ones: buy the cheap ones, and post them just under the pile.'],
+  corner: ['Corner a suffix', 'Buy every cheap green of one suffix, then put them all up for double. An experiment, with 10g of its own.'],
   journal: null,
   guide: null,
 };
@@ -4055,14 +4475,14 @@ async function renderLab(params, seq) {
     <div class="filters">
       <label class="field"><span>Auction house</span><select id="lab-source">${houseOptions(status.sources, st.source)}</select></label>
     </div>
-    <div class="panel lab-body" id="lab-body"><div class="empty">Loading…</div></div>`;
+    <div${st.tab === 'corner' ? '' : ' class="panel lab-body"'} id="lab-body"><div class="empty">Loading…</div></div>`;
   $('#lab-source').addEventListener('change', (e) => { location.hash = hashFor('lab', { ...st, source: e.target.value }); });
   const body = $('#lab-body');
   if (!st.source) {
     body.innerHTML = `<div class="empty">${emptyDeals(status)}</div>`;
     return undefined;
   }
-  return labFlips(body, st);
+  return st.tab === 'corner' ? labCorner(body, st, seq) : labFlips(body, st);
 }
 
 async function labDoc(box, name, at) {  // at: how the heading to open at begins, like "E5"
