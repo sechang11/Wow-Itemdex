@@ -5,7 +5,9 @@ Keeps Itemdex in your game fresh, by itself. There's nothing to choose, and noth
 
   - Every hour it puts the newest prices, and what's worth buying, in the game's folder.
   - It installs the addon and keeps it up to date. Itself, too.
-  - When the game saves your bags, auctions and gold, the website's Your bags page can show them by itself.
+  - It shows what you're worth. When the game saves your bags and auctions, the website's Your bags page can
+    show them by itself.
+  - Want to see who of your friends is getting rich? Join in, with two clicks.
 
 
 START IT (once)
@@ -30,10 +32,27 @@ WHEN YOU PLAY
 -------------
 - "New prices are in!" In the game, click Refresh in the Itemdex window (or type /reload): the game reads
   the files only then. That's the one click it can't do for you: programs and addons can't press it.
-- The same click saves your bags, auctions and gold. To see them on the website, press "My bags and gold"
-  and click Connect there once. Your browser asks whether the website may reach apps on this device: Allow.
+- The same click saves your bags, your auctions and what you're worth. To see them on the website, press
+  "My bags" and click Connect there once. Your browser asks whether the website may reach apps on this device: Allow.
 - Buying and selling stay one click each, yours, at the auction house.
 - The purple bar shows when the next prices come: once an hour, when Blizzard gives them out.
+- "You're worth": your gold, and about what your things would bring at the auction house. It shows once you've
+  opened your mailbox in the game with the addon 3.3 and the game has saved.
+
+
+WHO'S GETTING RICH?
+-------------------
+A page on the website where you and your friends see how everyone is doing. You're only on it if you join in:
+- This window asks once. Click "Join in", pick the name others see, and click "Show my journey". Said no? It's
+  under Options, too. Before you say yes, nothing is sent.
+- Everyone who opens the website then sees that name, your characters (name, class, level and side), how much gold
+  they have and what their things are worth, over time. Nobody sees your realm, your account, or what's in your bags.
+- From then on it sends the newest each time the game saves.
+- Nobody gets mixed up: each character has a number of its own there, so two with the same name are two. And only
+  this PC can add to your journey, with a secret this program made (it's in the settings file below: keep that to
+  yourself). On another PC you're another player, unless you copy that file there.
+- To leave, untick it under Options. That deletes your journey from the website. When this program hasn't sent
+  anything for 90 days, the website deletes it, too.
 
 
 WHAT IT TOUCHES
@@ -41,15 +60,16 @@ WHAT IT TOUCHES
 It writes in World of Warcraft\_forever_\Interface\AddOns\Itemdex, and reads the file the game saves for the
 addon (WTF\Account\...\SavedVariables\Itemdex.lua). It never touches the game while it runs: no clicks, no keys.
 It asks the website in site.txt for prices and tells it which auction house you sell at (and which list you
-picked there), never your bags or your characters: those go from this PC to your browser.
+picked there). Your bags and your auctions go from this PC to your browser, never to the website. Your characters'
+names and what they're worth go to the website only if you join in on Who's getting rich?
 Your choices are kept in %APPDATA%\Itemdex Sync\settings.json.
 
 It keeps itself up to date: when the website has a newer version, it gets it, checks that it works on this PC, puts
 it in place of its own three files in this folder, and goes on as the new one. That only happens over a safe
 connection (https). Untick "Keep itself up to date" under Options if you'd rather do it by hand.
 
-To remove it: untick "Start with Windows" if you had it on; right-click the coin, Quit; then delete this
-folder. The addon stays until you delete it.
+To remove it: under Options, untick "Show my journey on the website" and "Start with Windows" if you had them on;
+right-click the coin, Quit; then delete this folder. The addon stays until you delete it.
 
 
 IF SOMETHING'S WRONG

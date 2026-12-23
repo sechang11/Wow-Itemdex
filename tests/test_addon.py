@@ -193,6 +193,7 @@ class LuaTests(unittest.TestCase):
         self.assertIn("## SavedVariables: ItemdexSettings", toc)
         self.assertNotIn("AllowLoadGameType", "\n".join(toc))  # "forever" isn't a game type the client knows
         self.assertEqual([x for x in toc if x and not x.startswith("#")], ["Data.lua", "Itemdex.lua"])
+        self.assertIn(f'local My = {{ version = "{addon.addon_version()}" }}', lua)  # what the window's title says
         howto = (folder / "HOW-TO.txt").read_text(encoding="utf-8")
         for words in ("_forever_\\Interface\\AddOns", "Itemdex\\Itemdex", "Load out of date AddOns", "Data.lua",
                       "/reload", "/itemdex undercut 1", "Confirm post", "Skip"):

@@ -36,9 +36,17 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **Itemdex Sync looks like the game now, and keeps itself up to date.** You asked whether the program updates itself. It didn't, only the addon did. Now it gets a new version from this website by itself, checks that it works on your PC, and goes on as the new one. Its drop-downs are gone: a card says what to do, green checks show what's in place, a bar runs to the next prices, and whatever you point at explains itself.
 
+**What are you worth? (addon 3.3).** Gold alone doesn't say how you're doing: buying makes it drop, and selling brings it back. You asked for all of it, the gold you can spend and what your things would bring. That's the new **Wealth** tab, with a chart. It's careful on purpose. Things count at what the same ones really sold for, after the cut, or at what a vendor pays. What Itemdex bought counts at what you paid until it sells. So the line goes up when you earn, not when you buy. It starts once you've opened your mailbox, as Itemdex hasn't seen all you have before that. [Your bags](#/bags) draws it too, and how much richer each day made you.
+
+**Who's getting rich?** You wanted to watch each other's journey. [That page](#/rich) shows everyone who joined in: what we're worth, what we made since we started, and who grew the fastest for what they began with. Nobody is on it by default: you join with **Join in** in the window of Itemdex Sync, under a name you pick, and leaving deletes it all. Two characters with one name don't get mixed up, as each has a number of its own.
+
+**You didn't see the item level, and the light didn't jump.** Both came with 3.2, so your game may still have run the version before. (Since 3.3 the window's title says which one it is.) But we found a gap, too: after a line without a tick, and your own gear starts without one, nothing was next, and the light went out. Now it goes on to the line below. It's brighter, the item level stands in gold under each name, and a card under the list shows the next thing without hovering over it.
+
+**Nobody else sells it? On top.** Click a column's name to sort by it. *Lowest now* puts what nobody else sells first: that's what goes up for half more.
+
 **The experiment started over.** New rule, new forecast, written down before the first auction with it: 6 in 10 gear auctions sell, at about 10% over the usual price. The [playbook](#/lab?tab=playbook&at=E5) has it for each kind of price.
 
-**Next:** twice a day, at any time: empty the mailbox, press until it says *All done*, and sell what's marked *to a vendor* to one. Let the X's wait. Around the 26th, click **Copy results** on [Your bags](#/bags) and paste them in our chat.
+**Next:** twice a day, at any time: empty the mailbox, press until it says *All done*, and sell what's marked *to a vendor* to one. Let the X's wait. Join in on [Who's getting rich?](#/rich) if you like. Around the 26th, click **Copy results** on [Your bags](#/bags) and paste them in our chat.
 
 ## Day 4: Monday 2026-12-21
 

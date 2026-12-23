@@ -2,8 +2,8 @@
 #
 # After every hourly auction house snapshot it puts fresh prices and a fresh shopping list (Data.lua)
 # in the addon's folder, and the addon itself when there's a newer one. In game, the Refresh button of
-# the Itemdex window (or /reload) loads them. The game saves the addon's file then too: your bags and
-# your auctions, which the website's Your bags page can show by itself while this runs.
+# the Itemdex window (or /reload) loads them. The game saves the addon's file then too: your bags, your
+# auctions and what you're worth, which the website's Your bags page can show by itself while this runs.
 #
 # It only reads and writes files. It never touches the game: no clicks, no keys, nothing in its memory.
 #   writes  <game>\Interface\AddOns\Itemdex\               the addon and its Data.lua
@@ -11,7 +11,10 @@
 #           "update": false in the settings turns it off)
 #   reads   <game>\WTF\Account\*\SavedVariables\Itemdex.lua   your bags and auctions, for your browser
 #   asks    the website in site.txt for the files. It tells it which auction house, list, budget and bag
-#           space you picked: never your bags, your auctions, your characters or your name.
+#           space you picked: never your bags or your auctions.
+#   sends   your journey, only if you join in on the website's page Who's getting rich? (Send-Journey): the name you
+#           pick there, and your characters' names, class, level, side and what they were worth over time. Everybody
+#           who opens the website sees that. Not your realm or your account. Leave, and it's deleted there.
 # Your browser reaches it on this PC only (127.0.0.1), and only from that website's pages.
 param(
   [string]$Site,           # the website's address (default: the one in site.txt)
@@ -24,7 +27,7 @@ param(
   [string]$Next            # the version before this one, which has just updated itself and is on its way out
 )
 
-$Version = '1.2.0'
+$Version = '1.3.0'
 $ErrorActionPreference = 'Stop'
 $Script = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Script
@@ -48,12 +51,17 @@ $Shared = [hashtable]::Synchronized(@{
   version = $Version; site = $Site.TrimEnd('/'); file = $SettingsFile; port = $Port; script = $Script; shell = $Shell; start = $Start
   log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); logged = 0; lock = (New-Object Object)
   set = $null           # your choices: game, house, tell, update; and from the website basket (which list), budget (gold
-                        # a day), slots, back and gain, the least a unit (%) and a lot (silver) must make, and list, your own
+                        # a day), slots, back and gain, the least a unit (%) and a lot (silver) must make, and list, your own;
+                        # share: whether you joined in on Who's getting rich? (nothing: not asked yet), under what name, the
+                        # secret that makes you you there (shareKey), and what the website knows you by (shareId)
   info = $null          # what the website last said: the houses and their snapshots, the lists to pick from
   got = $null           # what's in the Data.lua last written, and when (written)
   have = ''             # what it was made for: another one is fetched when that changes
   state = 'start'; problem = ''; busy = $false; skew = 0
   saved = $null; stamp = ''; nearly = ''; gold = $null
+  worth = $null         # what your characters are worth together, and which of their names fits you best
+  # your journey: send it now, it's on its way, what went wrong, when to try again and how long to wait after that
+  send = $false; sending = $false; trouble = ''; resend = 0; pause = 30
   playing = $false; since = 0  # is the game on, and since when
   addon = ''            # the version of the addon in it
   newcomer = $false     # the addon came while the game was on: it finds a new addon only when it starts
@@ -81,7 +89,7 @@ $Lib = {
   function Format-Gold($Copper) {
     $c = [long][Math]::Round([double]$Copper)
     $gold, $silver, $rest = [long][Math]::Floor($c / 10000), [long][Math]::Floor(($c % 10000) / 100), ($c % 100)
-    if ($gold -ge 100) { return "${gold}g" }
+    if ($gold -ge 100) { return "$($gold.ToString('N0'))g" }
     $parts = @()
     if ($gold) { $parts += "${gold}g" }
     if ($silver) { $parts += "${silver}s" }
@@ -92,7 +100,8 @@ $Lib = {
   # Your choices --------------------------------------------------------------------------------
   function Read-Choices {
     $c = @{ game = ''; house = 0; basket = 'auto'; budget = 10; slots = 20; back = $null; gain = $null; tell = $true; list = $null
-      made = 0; update = $true; left = $null; top = $null; have = ''; got = $null; written = 0 }
+      made = 0; update = $true; left = $null; top = $null; have = ''; got = $null; written = 0
+      share = $null; shareName = ''; shareKey = ''; shareId = ''; shareSent = 0; shareFor = ''; leave = $false }
     if (Test-Path -LiteralPath $Shared.file) {
       try {
         $saved = [IO.File]::ReadAllText($Shared.file, $Utf8) | ConvertFrom-Json
@@ -111,7 +120,7 @@ $Lib = {
   function Save-Choices {
     $c = [ordered]@{}
     foreach ($k in 'game', 'house', 'basket', 'budget', 'slots', 'back', 'gain', 'tell', 'update', 'list', 'made', 'left', 'top',
-      'have', 'got', 'written') { $c[$k] = $Shared.set[$k] }
+      'have', 'got', 'written', 'share', 'shareName', 'shareKey', 'shareId', 'shareSent', 'shareFor', 'leave') { $c[$k] = $Shared.set[$k] }
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Shared.file))
     [Threading.Monitor]::Enter($Shared.lock)  # the window and the worker both save
     try { [IO.File]::WriteAllText($Shared.file, ($c | ConvertTo-Json -Depth 6), $Utf8) } finally { [Threading.Monitor]::Exit($Shared.lock) }
@@ -346,13 +355,99 @@ $Lib = {
   function Read-Gold {
     $bytes = Read-Saved
     if (-not $bytes) { return $null }
-    $text = $Utf8.GetString($bytes)
     $best = $null
-    foreach ($m in [regex]::Matches($text, '\["t"\] = (?<t>\d+),\s*\["c"\] = (?<c>\d+)|\["c"\] = (?<c>\d+),\s*\["t"\] = (?<t>\d+)')) {
-      $at = [long]$m.Groups['t'].Value
-      if (-not $best -or $at -ge $best.at) { $best = @{ at = $at; copper = [long]$m.Groups['c'].Value } }
+    foreach ($m in [regex]::Matches($Utf8.GetString($bytes), '\{[^{}]*\["c"\] = (\d+)[^{}]*\}')) {  # its fields come in any order
+      $copper = [long]$m.Groups[1].Value
+      if ($m.Value -notmatch '\["t"\] = (\d+)') { continue }
+      $at = [long]$Matches[1]
+      if (-not $best -or $at -ge $best.at) { $best = @{ at = $at; copper = $copper } }
     }
     $best
+  }
+
+  # Your characters' journeys, as the addon wrote them down (My.Journey in Itemdex.lua): who each one is, and its points, from
+  # the first to the `last`: when, its gold, what its things count for, and what they'd bring if they all sold.
+  function Read-Journeys {
+    $bytes = Read-Saved
+    if (-not $bytes) { return }
+    $one = '\["(Player-\d+-[0-9A-Fa-f]+)"\]\s*=\s*"1;([^;"]*);[^;"]*;([A-Z]*);(\d*);([A-Za-z]*)((?:;\d+,\d+,\d+,\d+)+)"'
+    foreach ($m in [regex]::Matches($Utf8.GetString($bytes), $one)) {
+      $part = $m.Groups
+      $points = $part[6].Value.TrimStart(';')
+      @{ id = $part[1].Value; name = $part[2].Value; class = $part[3].Value; level = [int]"0$($part[4].Value)"; side = $part[5].Value
+         points = $points; last = @($points.Substring($points.LastIndexOf(';') + 1) -split ',' | ForEach-Object { [long]$_ }) }
+    }
+  }
+
+  # What they're worth together, and the name that fits you best: your highest character's.
+  function Get-Worth {
+    $all = @(Read-Journeys)
+    if (-not $all.Count) { return $null }
+    $sum = @{ at = 0; gold = 0; things = 0; count = $all.Count; name = '' }
+    foreach ($c in $all) {
+      $sum.at, $sum.gold, $sum.things = [Math]::Max($sum.at, $c.last[0]), ($sum.gold + $c.last[1]), ($sum.things + $c.last[2])
+    }
+    $sum.name = ($all | Sort-Object { $_.level }, { $_.last[1] + $_.last[2] } -Descending | Select-Object -First 1).name
+    $sum
+  }
+
+  # Joining in on the website's page Who's getting rich?, under this name, and leaving it. The secret is made here, once: whoever
+  # has it is you there, so it stays on this PC (and goes to that website, nowhere else).
+  function Join-Journey([string]$Name) {
+    $set = $Shared.set
+    $Name = ($Name -replace '[^\w .''-]|_', '' -replace '\s+', ' ').Trim()
+    if (-not $Name) { throw 'a name is needed: letters and digits' }
+    if (-not $set.shareKey) {
+      $bytes = New-Object byte[] 32
+      $dice = [Security.Cryptography.RandomNumberGenerator]::Create()
+      try { $dice.GetBytes($bytes) } finally { $dice.Dispose() }
+      $set.shareKey = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    }
+    $set.share, $set.leave, $set.shareName, $set.shareFor = $true, $false, $Name.Substring(0, [Math]::Min(24, $Name.Length)).Trim(), ''
+    Save-Choices
+    $Shared.trouble, $Shared.resend, $Shared.sending, $Shared.send = '', 0, $true, $true
+  }
+
+  function Exit-Journey {
+    $set = $Shared.set
+    $set.leave = [bool]$set.shareKey  # until the website says it's deleted
+    $set.share, $set.shareFor = $false, ''
+    Save-Choices
+    $Shared.trouble, $Shared.resend, $Shared.sending, $Shared.send = '', 0, [bool]$set.leave, $true
+  }
+
+  # Sends your journey when you joined in: right away, and again each time the game has saved. All of it each time, so nothing is
+  # missed. Your characters go by a scrambled form of the id the game gives them: enough to tell two with the same name apart.
+  function Send-Journey {
+    $set = $Shared.set
+    $Shared.send = $false
+    if (-not ($set.share -or $set.leave) -or (Get-Unix) -lt $Shared.resend) { return }
+    if ($set.leave) {
+      $Shared.sending = $true
+      [void](Invoke-Site '/api/journey/leave' (@{ key = $set.shareKey } | ConvertTo-Json -Compress))
+      $set.leave, $set.shareId, $set.shareSent = $false, '', 0
+      Save-Choices
+      Say "You left Who's getting rich?: your journey is deleted from the website."
+    } elseif ($Shared.stamp -and $set.shareFor -ne $Shared.stamp) {
+      $Shared.sending = $true
+      $for, $sha = $Shared.stamp, [Security.Cryptography.SHA256]::Create()
+      try {
+        $characters = foreach ($c in Read-Journeys) {
+          $id = [BitConverter]::ToString($sha.ComputeHash($Utf8.GetBytes("$($set.shareKey) $($c.id.ToUpper())"))).Replace('-', '').Substring(0, 32).ToLower()
+          $who = [ordered]@{ id = $id; name = $c.name; class = $c.class; level = $c.level; faction = $c.side } | ConvertTo-Json -Compress
+          $who.TrimEnd('}') + ',"points":[[' + $c.points.Replace(';', '],[') + ']]}'
+        }
+      } finally { $sha.Dispose() }
+      if ($characters) {
+        $who = @{ key = $set.shareKey; name = $set.shareName } | ConvertTo-Json -Compress
+        $answer = $Utf8.GetString((Invoke-Site '/api/journey' ($who.TrimEnd('}') + ',"characters":[' + (@($characters) -join ',') + ']}')).bytes) | ConvertFrom-Json
+        if (-not $set.shareSent) { Say "You're on Who's getting rich? on the website, as $($answer.name)." }
+        $set.shareId, $set.shareName, $set.shareSent = [string]$answer.id, [string]$answer.name, (Get-Unix)
+      }
+      $set.shareFor = $for
+      Save-Choices
+    }
+    $Shared.trouble, $Shared.sending, $Shared.resend, $Shared.pause = '', $false, 0, 30
   }
 
   # Your characters' faction, when they all have the same one: it says which auction house is yours.
@@ -462,6 +557,7 @@ $Lib = {
     $Shared.stamp = $stamp
     $Shared.saved = @{ at = Get-FileTime $file.FullName; size = $file.Length }
     try { $Shared.gold = Read-Gold } catch { $Shared.gold = $null }
+    try { $Shared.worth = Get-Worth } catch { $Shared.worth = $null }
     if (-not $first) { Say 'The game saved: your bags, your auctions and your gold are up to date here and on the website.' }
   }
 }
@@ -501,7 +597,12 @@ $Worker = {
       if ($Shared.info -and -not $Shared.problem) { Update-Self $Shared.info }
     }
     try { Watch-Saved } catch { }
-    for ($n = 0; $n -lt 5 -and -not $Shared.kick -and -not $Shared.quit; $n++) { Start-Sleep -Milliseconds 300 }
+    try { Send-Journey } catch {  # again later: in half a minute at first, in ten at most
+      $pause = [Math]::Max(30, [int]$Shared.pause)
+      $Shared.trouble, $Shared.sending, $Shared.resend, $Shared.pause = $_.Exception.Message, $false, ((Get-Unix) + $pause), [Math]::Min($pause * 2, 600)
+      if ($pause -eq 30) { Say "Your journey didn't get to the website: $($_.Exception.Message). It keeps trying." }
+    }
+    for ($n = 0; $n -lt 5 -and -not $Shared.kick -and -not $Shared.send -and -not $Shared.quit; $n++) { Start-Sleep -Milliseconds 300 }
   }
 }
 
@@ -545,7 +646,9 @@ $Bridge = {
     @{ app = 'Itemdex Sync'; version = $Shared.version; state = $Shared.state; problem = $Shared.problem; busy = $Shared.busy
        house = $set.house; basket = $set.basket; budget = $set.budget; slots = $set.slots; back = $set.back; gain = $set.gain
        got = $Shared.got; written = $Shared.written; saved = $(if ($Shared.saved) { $Shared.saved.at } else { $null })
-       addon = $(if ($set.game) { Get-AddonVersion } else { '' }) }
+       addon = $(if ($set.game) { Get-AddonVersion } else { '' })
+       journey = @{ on = [bool]$set.share; id = $set.shareId; sent = $set.shareSent; busy = [bool]$Shared.sending; trouble = $Shared.trouble
+         name = $(if ($set.shareName) { $set.shareName } elseif ($Shared.worth) { $Shared.worth.name } else { '' }) } }
   }
 
   # A number the website sent, from $Least to $Most; anything else is refused
@@ -585,6 +688,11 @@ $Bridge = {
       }
       'POST /refresh' {
         $Shared.kick = 'force'
+        return New-JsonAnswer 200 (Get-Status) $cors
+      }
+      'POST /journey' {  # Who's getting rich?: you join in there under a name, or you leave
+        $in = $Request.body | ConvertFrom-Json
+        if ($in.on) { Join-Journey ([string]$in.name) } else { Exit-Journey }
         return New-JsonAnswer 200 (Get-Status) $cors
       }
       'POST /settings' {  # the hourly list: which house, basket, budget a day (gold), bag slots, cut-offs
@@ -696,7 +804,7 @@ if (-not $Once -and -not $Check -and -not (Wait-Turn $(if ($Next) { 60000 } else
     }
   }
   if (-not $mine) {
-    [void](Ask-First '/show' @{ 'X-Itemdex-Sync' = 'show' })
+    if (-not $Next) { [void](Ask-First '/show' @{ 'X-Itemdex-Sync' = 'show' }) }
     exit
   }
 }
@@ -1032,7 +1140,7 @@ $Look = @'
 
             <Grid x:Name="Purse" Grid.Row="2" Margin="2,13,2,0" MinHeight="46" Background="Transparent">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <TextBlock Text="Your gold" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+              <TextBlock x:Name="PurseName" Text="Your gold" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
               <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <StackPanel x:Name="Coins" Orientation="Horizontal" HorizontalAlignment="Right">
                   <TextBlock x:Name="Gold" FontSize="21" FontWeight="SemiBold" Foreground="#FFFFFF"/>
@@ -1047,11 +1155,18 @@ $Look = @'
             </Grid>
 
             <Grid Grid.Row="3" Margin="0,14,0,0">
-              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <Button x:Name="Bags" Style="{StaticResource RedButton}" Content="My bags and gold"/>
-              <Button x:Name="How" Grid.Column="2" Style="{StaticResource RedButton}" Content="How to play it"/>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Button x:Name="Bags" Style="{StaticResource RedButton}" Content="My bags"/>
+              <Button x:Name="Rich" Grid.Column="2" Style="{StaticResource RedButton}" Content="Who's rich?"/>
+              <Button x:Name="How" Grid.Column="4" Style="{StaticResource RedButton}" Content="How to play"/>
             </Grid>
 
+            <Grid x:Name="Offer" Grid.Row="4" Margin="2,10,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="Who's getting rich? Show your friends how you're doing." TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Button x:Name="OfferYes" Grid.Column="1" Style="{StaticResource SmallRed}" Content="Join in" VerticalAlignment="Center"/>
+              <Button x:Name="OfferNo" Grid.Column="2" Style="{StaticResource Corner}" Tag="M1,1 L10,10 M10,1 L1,10" Margin="8,0,0,0" VerticalAlignment="Center"/>
+            </Grid>
             <TextBlock x:Name="Hint" Grid.Row="4" Foreground="{StaticResource Dim}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" Margin="6,8,6,0" Cursor="Hand"/>
           </Grid>
 
@@ -1068,6 +1183,7 @@ $Look = @'
             <CheckBox x:Name="Tell" Style="{StaticResource Tick}" Content="Tell me when new prices are in, while I play"/>
             <CheckBox x:Name="Boot" Style="{StaticResource Tick}" Content="Start with Windows"/>
             <CheckBox x:Name="Self" Style="{StaticResource Tick}" Content="Keep itself up to date"/>
+            <CheckBox x:Name="Share" Style="{StaticResource Tick}" Content="Show my journey on Who's getting rich?"/>
             <Grid x:Name="Listed" Margin="0,14,0,0" Visibility="Collapsed">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBlock x:Name="ListName" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
@@ -1075,6 +1191,38 @@ $Look = @'
             </Grid>
             <TextBlock x:Name="About" Foreground="{StaticResource Dim}" FontSize="12.5" TextWrapping="Wrap" Margin="0,14,0,0"/>
           </StackPanel>
+
+          <Grid x:Name="Journey" Grid.Row="1" Margin="18,16,18,16" Visibility="Collapsed">
+            <Border CornerRadius="6" Background="#2A1B0C" Padding="1.5">
+              <Grid>
+                <Border CornerRadius="5" Background="{StaticResource Paper}"/>
+                <Rectangle x:Name="JourneyGrain" RadiusX="5" RadiusY="5"/>
+                <Rectangle RadiusX="5" RadiusY="5"><Rectangle.Fill><RadialGradientBrush RadiusX="0.75" RadiusY="0.85"><GradientStop Offset="0.55" Color="#00704010"/><GradientStop Offset="1" Color="#58704010"/></RadialGradientBrush></Rectangle.Fill></Rectangle>
+                <DockPanel Margin="22,16,22,16" TextElement.Foreground="{StaticResource Ink}">
+                  <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Button x:Name="JoinYes" Style="{StaticResource RedButton}" Content="Show my journey"/>
+                    <Button x:Name="JoinNo" Grid.Column="2" Style="{StaticResource RedButton}" Content="Not for me"/>
+                  </Grid>
+                  <StackPanel>
+                    <TextBlock Text="Who's getting rich?" FontFamily="{StaticResource Title}" FontWeight="Bold" FontSize="22" Foreground="#5A1A0A"/>
+                    <TextBlock Text="A page on the website where you and your friends see how everyone is doing." FontSize="14" LineHeight="19.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="JoinLabel" FontWeight="Bold" Margin="0,13,0,4"/>
+                    <Border CornerRadius="4" Background="#FFF9EA" BorderBrush="#8C6A2B" BorderThickness="1.5">
+                      <TextBox x:Name="JoinName" MaxLength="24" FontSize="16" Padding="7,5" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Ink}" CaretBrush="#3B2413"/>
+                    </Border>
+                    <TextBlock Text="Everyone who opens the website sees" FontWeight="Bold" Margin="0,13,0,2"/>
+                    <TextBlock Text="&#x2022; this name" LineHeight="19.5"/>
+                    <TextBlock Text="&#x2022; your characters: name, class, level and side" LineHeight="19.5"/>
+                    <TextBlock Text="&#x2022; how much gold they have and what their things are worth, over time" LineHeight="19.5" TextWrapping="Wrap"/>
+                    <TextBlock Text="Nobody sees" FontWeight="Bold" Margin="0,10,0,2"/>
+                    <TextBlock Text="&#x2022; your realm, your account, or what's in your bags" LineHeight="19.5"/>
+                    <TextBlock Text="Leave any time, under Options: that deletes it from the website." TextWrapping="Wrap" Margin="0,11,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+              </Grid>
+            </Border>
+          </Grid>
 
           <Grid x:Name="Diary" Grid.Row="1" Margin="18,16,18,16" Visibility="Collapsed">
             <Border CornerRadius="6" Background="#70000000" BorderBrush="#4D3D26" BorderThickness="1.5" Padding="2">
@@ -1104,7 +1252,7 @@ foreach ($m in [regex]::Matches($Look, ' x:Name="(\w+)"')) {
   $part = $window.FindName($m.Groups[1].Value)
   if ($part) { $w[$m.Groups[1].Value] = $part }
 }
-$ui = @{ houses = ''; options = ''; logged = -1; hinted = $false; hint = -1; wrong = ''; turns = -1; marks = @($w.MarkGo, $w.MarkOk, $w.MarkWait) }
+$ui = @{ houses = ''; options = ''; logged = -1; hinted = $false; hint = -1; wrong = ''; joined = $false; turns = -1; marks = @($w.MarkGo, $w.MarkOk, $w.MarkWait) }
 
 # A little grain, so that stone looks like stone and paper like paper
 function New-Grain([int]$Most) {
@@ -1120,7 +1268,7 @@ function New-Grain([int]$Most) {
   $tile
 }
 $w.Grain.Fill = New-Grain 11
-$w.PaperGrain.Fill = New-Grain 17
+$w.PaperGrain.Fill = $w.JourneyGrain.Fill = New-Grain 17
 
 # The coin by the clock
 $bitmap = New-Object Drawing.Bitmap 32, 32
@@ -1166,8 +1314,13 @@ Set-Tip $w.Close 'Close' 'Only this window. The program goes on, as a gold coin 
 Set-Tip $w.Down 'Minimize' 'Puts this window on the taskbar.'
 Set-Tip $w.Xp 'The next prices' 'The auction house can be looked at once an hour. When the bar is full, the newest prices go in your game by themselves.'
 Set-Tip $w.Now 'Look right now' 'Checks for new prices and puts them in your game again. It does that by itself, too: you never have to.'
-Set-Tip $w.Bags 'My bags and gold' "Opens the website: what you have and what it's worth, what sold, and what's been sitting for days."
-Set-Tip $w.How 'How to play it' 'Opens the website: what to do in the game, step by step. It takes a minute to read.'
+Set-Tip $w.Bags 'My bags' "Opens the website: what you're worth and how fast that grows, what sold, and what's been sitting for days."
+Set-Tip $w.Rich "Who's getting rich?" 'Opens the website: everyone who joined in, what they are worth, and how fast it grows.'
+Set-Tip $w.How 'How to play' 'Opens the website: what to do in the game, step by step. It takes a minute to read.'
+Set-Tip $w.OfferYes 'Join in' 'Shows you first what others will see. Nothing is sent before you say so.'
+Set-Tip $w.OfferNo 'Not for me' "It won't ask again. You find it under Options if you change your mind."
+Set-Tip $w.JoinYes 'Show my journey' 'Puts your journey on the website now, and adds to it each time the game saves.'
+Set-Tip $w.JoinNo 'Not for me' "Nothing is sent. You find it under Options if you change your mind."
 Set-Tip $w.Hint 'Good to know' 'Click for the next one.'
 Set-Tip $w.Sides 'Your side' 'The side of the character you play. You can change it under Options.'
 Set-Tip $w.Find 'Your game folder' 'It is called World of Warcraft. Pick that one, or the _forever_ folder in it.'
@@ -1178,6 +1331,7 @@ Set-Tip $w.Change 'Another folder' "Only when it found the wrong one: pick your 
 Set-Tip $w.Tell 'New prices' 'A small message by the clock, once an hour at most, and only while the game is on.'
 Set-Tip $w.Boot 'Start with Windows' "It starts with your PC, as a coin by the clock. Then you never have to think of it."
 Set-Tip $w.Self 'Keep itself up to date' "When the website has a newer version of this program, it gets it, checks that it works, and goes on with that one. The addon in your game is always kept up to date."
+Set-Tip $w.Share "Who's getting rich?" 'On: everyone who opens the website sees the name you picked, your characters, and how their gold and things grow. Off: that is deleted from the website.'
 Set-Tip $w.ListAuto 'Automatic again' 'Back to the list made anew every hour: things that sell fast, a little of each.'
 
 $Hints = @(
@@ -1196,7 +1350,19 @@ $Hints = @(
 )
 
 function Show-Page([string]$Page) {
-  foreach ($p in 'Home', 'Options', 'Diary') { Set-Seen $w[$p] ($p -eq $Page) }
+  foreach ($p in 'Home', 'Options', 'Diary', 'Journey') { Set-Seen $w[$p] ($p -eq $Page) }
+}
+
+# Joining in on Who's getting rich?: a page of its own, that says what others see before anything is sent
+function Show-Join {
+  $w.JoinName.Text = if ($Shared.set.shareName) { $Shared.set.shareName } elseif ($Shared.worth) { $Shared.worth.name } else { '' }
+  Set-JoinLabel
+  foreach ($tab in $w.TabHome, $w.TabOptions, $w.TabDiary) { $tab.IsChecked = $false }
+  Show-Page 'Journey'
+}
+function Set-JoinLabel([bool]$Wrong) {
+  $w.JoinLabel.Text = if ($Wrong) { 'Use letters and digits, so that others can read it' } else { 'The name others see' }
+  $w.JoinLabel.Foreground = if ($Wrong) { New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromRgb(163, 20, 8)) } else { $window.FindResource('Ink') }
 }
 
 function Show-Window([bool]$Front = $true) {
@@ -1266,8 +1432,11 @@ function Set-Options {
   Set-Text $w.Folder $(if ($set.game) { $set.game } else { 'Not found yet' })
   Set-Tip $w.Folder 'Your game folder' $(if ($set.game) { $set.game } else { 'Click Change to show me where it is.' })
   $w.Tell.IsChecked, $w.Self.IsChecked, $w.Boot.IsChecked = [bool]$set.tell, [bool]$set.update, (Test-Path -LiteralPath $shortcut)
+  $w.Share.IsChecked = [bool]$set.share
+  $w.Share.Content = "Show my journey on the website$(if ($set.share) { ", as $($set.shareName)" })"
   # another list than the automatic one, picked on the website: that shows, with the way back
   Set-Seen $w.Listed ($set.basket -ne 'auto')
+  Set-Seen $w.About ($set.basket -eq 'auto')
   $list = @($Shared.info.baskets | Where-Object { $_.key -eq $set.basket })
   Set-Text $w.ListName $(if (-not $set.basket) { 'It only sells: you turned buying off.' }
     elseif ($set.basket -eq 'own') { "It buys from your own list, sent from the website: $(@($set.list.items).Count) things." }
@@ -1338,25 +1507,39 @@ function Show-State {
   $wide = [Math]::Round($w.Track.ActualWidth * $(if ($due) { [Math]::Min(1.0, [Math]::Max(0.02, 1.0 - $left / 3780.0)) } else { 0 }))
   if ([Math]::Abs($w.Fill.Width - $wide) -ge 1) { $w.Fill.Width = $wide }
 
-  # your gold
-  $gold = $Shared.gold
-  Set-Seen $w.Coins ([bool]$gold)
-  if ($gold) {
-    $c = [long]$gold.copper
+  # what you're worth, once the addon has noted that down; until then your gold
+  $worth, $gold = $Shared.worth, $Shared.gold
+  Set-Text $w.PurseName $(if ($worth) { "You're worth" } else { 'Your gold' })
+  Set-Seen $w.Coins ([bool]($worth -or $gold))
+  if ($worth -or $gold) {
+    $c = if ($worth) { [long]$worth.gold + [long]$worth.things } else { [long]$gold.copper }
     $g, $s = [long][Math]::Floor($c / 10000), [long][Math]::Floor(($c % 10000) / 100)
     Set-Text $w.Gold $g.ToString('N0')
     Set-Text $w.Silver "$s"
     Set-Text $w.Copper "$($c % 100)"
     Set-Seen $w.Gold ($g -gt 0)
     Set-Seen $w.GoldCoin ($g -gt 0)
-    Set-Text $w.GoldWhen "when the game last saved, $(Format-Day $gold.at)"
+    Set-Text $w.GoldWhen $(if ($worth) { "$(Format-Gold $worth.gold) in gold, about $(Format-Gold $worth.things) in things" } else { "when the game last saved, $(Format-Day $gold.at)" })
   } else { Set-Text $w.GoldWhen 'shows after your first Refresh in the game' }
-  Set-Tip $w.Purse 'Your gold' "What your character had when the game last saved: that's on Refresh, on /reload and when you log out. My bags and gold draws it over time."
+  $saves = 'The game saves that on Refresh, on /reload and when you log out.'
+  Set-Tip $w.Purse $w.PurseName.Text $(if ($worth) {
+      $whose = if ($worth.count -gt 1) { ", of your $($worth.count) characters together" }
+      "Your gold, and about what your things would bring at the auction house$whose, on $(Format-Day $worth.at). $saves My bags draws it over time."
+    } elseif ($gold) { "What your character had on $(Format-Day $gold.at). $saves Open your mailbox once in the game: then this shows what your things are worth, too." }
+    else { "$saves Then it shows here." })
+
+  # one question, once: join in on Who's getting rich? It takes the place of the hint
+  $asks = $null -eq $set.share -and [bool]$worth
+  Set-Seen $w.Offer $asks
+  Set-Seen $w.Hint (-not $asks)
 
   $hint = [int][Math]::Floor($time / 1800)
   if ($ui.hint -lt 0) { $ui.hint = $hint % $Hints.Count; $ui.turn = $hint }
-  elseif ($ui.turn -ne $hint) { $ui.turn = $hint; $ui.hint = ($ui.hint + 1) % $Hints.Count }
-  Set-Text $w.Hint $Hints[$ui.hint]
+  elseif ($ui.turn -ne $hint) { $ui.turn = $hint; $ui.hint = ($ui.hint + 1) % $Hints.Count; $ui.joined = $false }
+  Set-Text $w.Hint $(if (-not $ui.joined -or -not $set.share) { $Hints[$ui.hint] }  # just joined in: did it work?
+    elseif ($Shared.trouble) { "Your journey isn't on the website yet. It keeps trying." } elseif ($Shared.sending) { 'Your journey is on its way...' }
+    elseif ($set.shareSent) { "You're on there now, as $($set.shareName). Click Who's rich? to see it." }
+    else { "You're in, as $($set.shareName). Open your mailbox once in the game, then log out: that's where your journey starts." })
   $say = "Itemdex Sync: $head"
   if ($icon.Text -ne $say) { $icon.Text = $say.Substring(0, [Math]::Min(63, $say.Length)) }
 }
@@ -1390,14 +1573,25 @@ $w.TabOptions.Add_Checked({ Show-Page 'Options' })
 $w.TabDiary.Add_Checked({ Show-Page 'Diary' })
 $w.Now.Add_Click({ $Shared.kick = 'force' })
 $w.Bags.Add_Click({ Start-Process "$($Shared.site)/#/bags" })
+$w.Rich.Add_Click({ Start-Process "$($Shared.site)/#/rich" })
 $w.How.Add_Click({ Start-Process "$($Shared.site)/#/addon" })
-$w.Hint.Add_MouseLeftButtonUp({ $ui.hint = ($ui.hint + 1) % $Hints.Count; Set-Text $w.Hint $Hints[$ui.hint] })
+$w.Hint.Add_MouseLeftButtonUp({ $ui.joined = $false; $ui.hint = ($ui.hint + 1) % $Hints.Count; Set-Text $w.Hint $Hints[$ui.hint] })
 $w.Find.Add_Click({ Find-Folder })
 $w.Change.Add_Click({ Find-Folder })
 $w.Tell.Add_Click({ $Shared.set.tell = [bool]$w.Tell.IsChecked; Save-Choices })
 $w.Self.Add_Click({ $Shared.set.update = [bool]$w.Self.IsChecked; $Shared.tried = ''; Save-Choices })
 $w.Boot.Add_Click({
   try { Set-Startup ([bool]$w.Boot.IsChecked) } catch { Say "Couldn't change what starts with Windows: $($_.Exception.Message)" }
+})
+$w.OfferYes.Add_Click({ Show-Join })
+$w.OfferNo.Add_Click({ $Shared.set.share = $false; Save-Choices })
+$w.JoinYes.Add_Click({
+  try { Join-Journey $w.JoinName.Text; $ui.joined = $true; $w.TabHome.IsChecked = $true } catch { Set-JoinLabel $true }
+})
+$w.JoinNo.Add_Click({ if ($null -eq $Shared.set.share) { $Shared.set.share = $false; Save-Choices }; $w.TabHome.IsChecked = $true })
+$w.JoinName.Add_KeyDown({ if ($_.Key -eq 'Return') { $w.JoinYes.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) } })
+$w.Share.Add_Click({
+  if ($Shared.set.share) { Exit-Journey } else { $w.Share.IsChecked = $false; Show-Join }  # nothing is sent before you've read what others see
 })
 $w.ListAuto.Add_Click({ $Shared.set.basket = 'auto'; Save-Choices; $Shared.kick = 'changed' })
 $window.Add_KeyDown({ if ($_.Key -eq 'Escape') { $window.Close() } })
@@ -1412,7 +1606,8 @@ $window.Add_Closing({
 })
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
-foreach ($item in @(@('Open', { Show-Window }), @('My bags and gold', { Start-Process "$($Shared.site)/#/bags" }), @('Quit', { $Shared.quit = $true }))) {
+foreach ($item in @(@('Open', { Show-Window }), @('My bags', { Start-Process "$($Shared.site)/#/bags" }),
+    @("Who's getting rich?", { Start-Process "$($Shared.site)/#/rich" }), @('Quit', { $Shared.quit = $true }))) {
   [void]$menu.Items.Add($item[0], $null, $item[1])
 }
 $icon.ContextMenuStrip = $menu
@@ -1430,11 +1625,12 @@ if ($null -ne $left -and $null -ne $top -and $left -ge [Windows.SystemParameters
 if ($Check) {  # every page and every state, laid out but not shown: anything wrong stops it with an error
   $Shared.info = '{"now":1,"due":1,"addon":"1.0","sync":"1.0","baskets":[],"houses":[{"id":1,"name":"Alliance","faction":"alliance","taken":1},{"id":2,"name":"Neutral","faction":"blackwater","taken":1}]}' | ConvertFrom-Json
   $Shared.got = '{"house":"Alliance","taken":1,"basket":"Fast money","lots":2}' | ConvertFrom-Json
-  $Shared.gold = @{ at = 1; copper = 1234567 }
   Set-Houses
   Set-Options
-  foreach ($page in 'Home', 'Options', 'Diary') {
+  foreach ($page in 'Home', 'Options', 'Diary', 'Journey', 'Home') {
     Show-Page $page
+    if ($page -eq 'Diary') { $Shared.gold = @{ at = 1; copper = 1234567 } }
+    if ($page -eq 'Journey') { $Shared.worth = @{ at = 1; gold = 1234567; things = 765432; count = 2; name = 'Somebody' }; Show-Join }
     foreach ($state in 'start', 'game', 'house', 'empty', 'problem', 'ok') {
       $Shared.state = $state
       Show-State
@@ -1464,7 +1660,7 @@ $timer.Add_Tick({
     if ($sign -ne $ui.houses) { $ui.houses = $sign; Set-Houses; $ui.options = '' }
   }
   $set = $Shared.set
-  $sign = "$($set.house)|$($set.basket)|$($set.game)|$($set.tell)|$($set.update)|$(if ($set.list) { $set.list.id })"
+  $sign = "$($set.house)|$($set.basket)|$($set.game)|$($set.tell)|$($set.update)|$($set.share)|$($set.shareName)|$(if ($set.list) { $set.list.id })"
   if ($sign -ne $ui.options) { $ui.options = $sign; Set-Options }
   Show-State
   if ($ui.logged -ne $Shared.logged) {

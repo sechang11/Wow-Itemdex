@@ -253,7 +253,7 @@ Run E1 to E3 on **one bank character that holds only experiment gold.** Start it
 ### E5. Fast money with addon 3.2 (live, 22 to 29 December)
 - **Question:** does the player's price rule sell in the game the way it does on paper, and does your gold grow?
 - **Your part, about twice a day, at any time:** empty the mailbox, press the button until it says *All done*, and sell what it marks *to a vendor* to one. Let the X's wait. Leave **+10%** and **-10%** and the settings alone this week if you can. Prices you set yourself, and X's you post anyway, are counted apart, and so are auctions of 8 or 2 hours.
-- **It keeps its own notes.** The addon writes down every auction: its price, the usual price and the average, how many others were up and at what, how fast it sells, how often it came back, since when you had it, what it cost you, and what became of it. And your gold at every visit. [Your bags](#/bags) sets it against what we expect, and **Copy results** copies it for our chat.
+- **It keeps its own notes.** The addon writes down every auction: its price, the usual price and the average, how many others were up and at what, how fast it sells, how often it came back, since when you had it, what it cost you, and what became of it. And, since 3.3, what you're worth, by the hour: your gold, and about what your things would bring. [Your bags](#/bags) sets it against what we expect, and **Copy results** copies it for our chat.
 - **It started over with 3.2.** What went up with 3.1's prices counts as *before*. What we expect was written down on 22 December, before the first auction with the new rule:
 
   | Price | Sold, of the auctions that ended | What sold went at (usual price = 100%) |
@@ -281,13 +281,14 @@ One row per lot: experiment, item, house, buy time, units, total cost, post time
 - Also: return on cost, profit per click, hours to sell.
 
 ### A logging method that can't drift
+Since 3.3 (22 December) the addon does the first of these by itself, for all of a player's gold: its *Wealth* tab counts gold plus things, and what it bought counts at cost until it sells. By hand:
 1. **Wallet check.** Each session, write down the bank character's gold. Profit so far = gold now + unsold stock at cost − 250g. Nothing can hide from this number.
 2. **Lot ledger.** Until the addon logs by itself, copy each sale and expiry from the mailbox invoices into a sheet with the columns above. The two totals should agree.
 
 ## 4. What the tools must do
 
 ### The addon
-Since 3.0 (22 December) most of this list is done: one button and one key run the whole routine, the addon knows what each thing cost, checks live prices, sells from every bag, logs by itself and says how old its data is. Since 3.2 its *Unsold* tab says where everything unsold is and since when. Still open: the rest of number 6, marking the auctions somebody went under. The list, as it was first written:
+Since 3.0 (22 December) most of this list is done: one button and one key run the whole routine, the addon knows what each thing cost, checks live prices, sells from every bag, logs by itself and says how old its data is. Since 3.2 its *Unsold* tab says where everything unsold is and since when, and since 3.3 its *Wealth* tab what it all comes to. Still open: the rest of number 6, marking the auctions somebody went under. The list, as it was first written:
 
 1. **Post targets from the plan.** Each `Data.lua` entry carries `exp` ("E1"), `price` (post target), `floor` (never post below) and `note`. The addon posts at min(`price`, cheapest other − 1c), and not under `floor`.
 2. **Know our cost.** Remember what each unit cost. Default `floor` = cost ÷ (1 − cut).

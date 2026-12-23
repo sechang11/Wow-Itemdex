@@ -168,8 +168,10 @@ for what the code and this file call the regular price.
 - **All items:** search every known item.
 - **Addon:** [Itemdex Sync](#itemdex-sync), the program that keeps the [in-game addon](#in-game-addon) up
   to date, and the shopping list: deals worth buying, capped to a budget, for the addon to buy.
-- **Your bags:** what's in your bags and what became of your auctions, priced; see
+- **Your bags:** what you're worth over time, what's in your bags and what became of your auctions, priced; see
   [In-game addon](#in-game-addon).
+- **Getting rich:** what each player who joined in is worth, and how fast that grows; see
+  [Who's getting rich](#whos-getting-rich).
 - **Lab:** our trading experiment.
   - **Playbook:** strategies an AI drew up from the live data.
   - **Gap flips:** the playbook's first experiment (E1), ready to run.
@@ -236,8 +238,8 @@ until your next press. A stack takes one press as well: only *starting* its purc
 this client (`StartCommoditiesPurchase` is marked `HasRestrictions` in Blizzard's API docs,
 `ConfirmCommoditiesPurchase` isn't), so the addon confirms when the final price is no more than the
 button said, and asks for a press of its own when it's more. Should the game block that step after all, the
-addon notices (`ADDON_ACTION_BLOCKED`) and asks for the second press from then on. It also keeps your
-gold over time (`gold` in its saved file), which Your bags draws.
+addon notices (`ADDON_ACTION_BLOCKED`) and asks for the second press from then on. It also keeps what you're
+worth over time: see [What you're worth](#what-youre-worth).
 
 Since 2.9 the window can be dragged bigger (more lines a page; the mouse wheel turns them), the Sell
 tab has a box that ticks every line and a button per bag to show and post one bag only (a stack at a
@@ -249,10 +251,10 @@ list instead, and the game reads it on `/reload`.
 
 ### Itemdex Sync
 
-Itemdex Sync (`itemdex/sync`, version 1.2, for Windows 10 and 11) does the file work, so nothing needs
+Itemdex Sync (`itemdex/sync`, version 1.3, for Windows 10 and 11) does the file work, so nothing needs
 downloading, unzipping or uploading by hand. It's a PowerShell script with a window drawn like one of the
 game's (WPF: a quest card that says what to do now, a check for everything that's in place, a bar to the next
-prices, your gold, and a tooltip on every part) and an icon by the clock, with nothing to install: the Addon page
+prices, what you're worth, and a tooltip on every part) and an icon by the clock, with nothing to install: the Addon page
 has it (`/downloads/ItemdexSync.zip`, with the site's address in `site.txt`), `Itemdex Sync.cmd` starts it, and
 `README.txt` in it is its manual.
 
@@ -282,8 +284,8 @@ has it (`/downloads/ItemdexSync.zip`, with the site's address in `site.txt`), `I
   of gear): the addon doesn't buy more while what it bought in the last 14 days is unsold. Your own list
   has an id (`list`), so what was bought from it counts until you send another.
 - **Your browser** can reach it, on that PC only, at `http://127.0.0.1:47815`: `GET /status`,
-  `GET /saved` (the addon's saved file, for Your bags), `POST /settings`, `POST /list` and
-  `POST /refresh`. It answers only pages of the site in `site.txt` (by their `Origin`, and the `Host`
+  `GET /saved` (the addon's saved file, for Your bags), `POST /settings`, `POST /list`, `POST /refresh` and, since 1.3,
+  `POST /journey` (`{"on": true, "name"}` or `{"on": false}`: join or leave [Who's getting rich](#whos-getting-rich)). It answers only pages of the site in `site.txt` (by their `Origin`, and the `Host`
   must be this PC). The pages ask only after you click **Connect**, since browsers ask you whether a
   website may reach apps on your device (Chrome's *Local Network Access*), and from then on by themselves.
 - It finds the game by the running process, the registry, Battle.net's records and the usual folders, or
@@ -291,6 +293,8 @@ has it (`/downloads/ItemdexSync.zip`, with the site's address in `site.txt`), `I
   or Horde). It knows whether the game has loaded the newest prices: the game saves the addon's file on the `/reload`
   that loads them. Your choices are kept in `%APPDATA%\Itemdex Sync\settings.json`. For testing: `-Once` does one round
   without a window, and `-Site`, `-Game`, `-SettingsFile` and `-Port` point it elsewhere.
+
+- **It sends one thing, and only if you join in:** your journey, since 1.3. See [Who's getting rich](#whos-getting-rich).
 
 ### By hand
 
@@ -323,12 +327,16 @@ ticked; your own gear doesn't, unless you type `/itemdex gear on`. Each stackabl
 line, and all of it goes up in one post. Since 2.5 each line has a check mark (it posts) or an X
 (held back; hovering says why) and three prices: **List today** (what it goes up at; grey on an X
 line, the price if you post it anyway), **Lowest now** (the cheapest someone else asks) and
-**Average** (`~` in front: an estimate; a grey `?`: the rough guess below), and since 3.2 its item level and how long
-you've had it. **Sell** posts the next ticked line, after checking it's still the same item in your bags. **Clicking a
+**Average** (`~` in front: an estimate; a grey `?`: the rough guess below), and since 3.2 its item level (since 3.3 in gold under its
+name) and how long you've had it. **Sell** posts the next ticked line, after checking it's still the same item in your bags. **Clicking a
 line**, ticked or not, makes it the next one, and since 3.2 the button goes on down the list from there (`NextRow`):
 the next ticked line below, wrapping to the top at the end; after an X you posted yourself, the X's below come up too.
-The page follows only onwards, never back to the first one. **Sort** orders the list (check marks first, X's
-first, what you've had the longest, or by bag), and **Tidy bags** puts the things themselves together in the bags the same
+Since 3.3 the same goes for lines without a tick (`My.Loose`): after one you posted yourself, the unticked ones below are
+next, but not those you unticked. Before, nothing was next then, and the highlight went out.
+The page follows only onwards, never back to the first one. **The card under the list** (3.3) shows the next line's item: its
+picture, item level, and what its tooltip says (`C_TooltipInfo.GetHyperlink`), so there's no need to hover. **Sort** orders the list
+(check marks first, X's first, what nobody else sells, the highest price or average, what you've had the longest, item level,
+name, or by bag; a click on a column's name does it, too), and **Tidy bags** puts the things themselves together in the bags the same
 way, by swapping them among their own places (`PickupContainerItem`, which needs no click).
 After each post the button waits 2 seconds ("Wait 2 s"): the auction house turns posts down when
 they come too fast. When it does anyway ("You're doing that too fast" in the error text or system
@@ -345,7 +353,7 @@ nothing that adds exactly the same stats gets a **rough guess** instead (since 2
 required level or up to 3 lower, at any item level. That gear adds the same stats or a point less,
 so its average is a floor to ask above; the addon never posts by it on its own. With nothing to
 price it by, it can only be skipped. The list is sorted once every price is in, check marks first
-(`/itemdex sort ready|waits|old|bag`, or the Sort button).
+(`/itemdex sort ready|waits|alone|price|average|old|level|name|bag`, the Sort button, or a click on a column's name).
 
 | On the auction house now | The addon (since 3.2: `FastPrice`) |
 |---|---|
@@ -413,9 +421,28 @@ What came in last is the newest lot; when some are gone, the oldest are. What's 
 after 3 days. The **Unsold** tab lists what's for sale, the oldest first, each line on the Sell tab says how long, and Your
 bags on the website shows it too.
 
+#### What you're worth
+
+Since 3.3 the addon keeps each character's net worth over time, and its **Wealth** tab (`/itemdex worth`) draws it: all
+characters together, how it grew in 24 hours, in 7 days and since the start, and a bar per hour, or per so many hours or days,
+with the gold below and the things on top.
+
+- **Gold** (liquid) is the purse plus the money in the mailbox. **Things** (illiquid, an estimate) is what's in the bags, in the
+  mailbox, in the character's own bank as last seen, and up for sale.
+- A thing counts at what the same ones sold for (`My.Avg`) less the auction house's cut, or at the vendor's price when that's
+  more. Without sales of its own, an estimate counts for at most 10 times the vendor's price (50 times for what stacks). What
+  Itemdex bought counts at what was paid until it sells (or at what it would bring, if that's less), so buying doesn't look like
+  earning. What's bound doesn't count.
+- It's worked out once things are quiet (nothing being bought or posted), at each visit and at logout, and kept by the hour at most. Things
+  only count once the whole mailbox was seen: before that a full mailbox would look like a windfall later.
+- `ItemdexSettings.gold["Name - Realm"]` has the points: `{t, c, m, v, w}`, for when, gold, how much of it was in the mailbox, what the
+  things count for, and what they'd bring if they all sold. `who[...]` has the character's `{id, class, level, faction}`; the `id` is the
+  game's own (`UnitGUID`), so two characters with one name are two. At logout `journeys[id]` gets it all as one string,
+  `"1;Name;Realm;CLASS;level;Faction;t,gold,things,all;..."` (the last 400 points), which Itemdex Sync and Your bags read.
+
 Commands: `/itemdex` opens the window; `scan` searches again; `keep 3` and `limit 40` as above;
 `patient on|off`, `high 150`, `band 10`, `undercut 1` and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
-armor to sell; `sort ready|bag` orders the Sell list; `reset` forgets what you bought from the
+armor to sell; `sort alone` and the like order the Sell list; `worth` and `unsold` open those tabs; `reset` forgets what you bought from the
 current list; `help` lists them all, with the Sell tab's marks. The
 game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button
 (**Refresh** when Itemdex Sync has newer prices) does a `/reload`.
@@ -527,6 +554,32 @@ in the week, and 60% or more of its own fairly priced auctions sold, of 5 or mor
 clicks** (the biggest profit per lot) and **First try** (up to five of the surest for at most 1g,
 to learn the addon). The page works them out in the browser from the same rows.
 
+### Who's getting rich
+
+`/#/rich` shows the players who joined in: what each is worth (gold and things), how much they made, and who grew the
+fastest for what they started with, with a chart of all of them and each one's journey, a character at a time. It's opt-in. You join
+in Itemdex Sync's window (*Join in*, once it has seen what you're worth; later under *Options*) or on the page, through the program,
+under a name you pick.
+
+- **What's sent:** `POST /api/journey` with `{key, name, characters: [{id, name, class, level, faction, points: [[t, gold, things, if
+  sold]]}]}`, right after joining and each time the game has saved. Not the realm, not the bags. All points go each time, and
+  they replace the ones kept from the first of them on, so a send that got lost needs no care. When the site can't be reached or
+  refuses, it tries again after 30 seconds, then ever more slowly, at most 10 minutes apart.
+- **Who's who:** the program makes a random secret on the PC (`shareKey` in its settings). The player's public id is a hash of
+  it, so only that PC can add to a journey or delete it, and nobody signs up for anything. A character's id is a hash of the player's and of
+  the game's own id for it, which the program scrambles before sending. Characters are shown with the start of theirs (`#a1b2c3`).
+- **Leaving** (`POST /api/journey/leave` with the `key`) deletes everything of that player. So does silence: 90 days without a
+  send. Points are kept by the hour for two weeks, then one a day, for two years.
+- **What's shown** (`GET /api/journeys`, `GET /api/journey?id=`) is what they sent, taken on trust: it's between friends. Growth counts
+  each character against its own first point, so a character that joins later doesn't look like income. If somebody sends nonsense
+  or a rude name, put their id (it's in the page's address, `#/rich?who=`) in the `JOURNEY_HIDE` environment variable (several with commas).
+- **Limits:** 200 players with 50 characters each, 500 points of a character in one send, 40 sends in 10 minutes and 10 new players a day
+  from one address, and no new players once there are 500,000 points in all. The list is worked out once for everybody who looks, again
+  when somebody sent something.
+- It's kept in a file of its own, `itemdex.journeys.db` next to `itemdex.db` (`journeys.py`). This is the players' own data, from their own
+  game, so the 30-day limit on Blizzard's API data isn't about it. What their things are worth is one sum a character and hour,
+  worked out in the game from the prices it had then; no item, price or auction is in it.
+
 ## How deals are found
 
 For every snapshot and every item, the collector stores the **lowest price**, the **market
@@ -622,7 +675,7 @@ and auctions that were already up when tracking began don't count toward time to
 
 ## Storage
 
-One SQLite file: `data/itemdex.db`. It keeps hourly stats for 21 days, then one row per day, and
+One SQLite file: `data/itemdex.db` (and the journeys of [who joined in](#whos-getting-rich) in `data/itemdex.journeys.db`). It keeps hourly stats for 21 days, then one row per day, and
 deletes everything before it is 30 days old (see below), so price charts go back about a month.
 Beyond that there is only the long-term average: one number per item and house. It also keeps every auction of the latest snapshot per house, which the Auction House page
 browses and the next snapshot is compared with to estimate sales. Estimated sales are kept per
@@ -723,7 +776,8 @@ would pause the collector.
 3. **Add your settings** in the service's **Variables** tab: `BLIZZARD_CLIENT_ID`,
    `BLIZZARD_CLIENT_SECRET`, `WOW_REGION` and `WOW_RULESET`, with the same values as in `.env`.
    Typing the secret into the dashboard keeps it out of your shell history. Railway redeploys
-   with them, and the collector starts.
+   with them, and the collector starts. (`JOURNEY_HIDE`, optional, takes players off
+   [Who's getting rich](#whos-getting-rich) by their id.)
 4. **Give it an address.** In the service's settings, under Networking, click *Generate Domain*.
    To choose the name, rename it with the CLI, putting the address Railway generated first:
    ```powershell
@@ -794,6 +848,8 @@ itemdex/longterm.py  long-term average price: one number per item and house, rec
 itemdex/suffixes.py  random suffix names for WoW: Forever bonus IDs (suffixes.json)
 itemdex/addon.py     the in-game addon's Data.lua (prices, shopping list, sell plan) and its zip download
 itemdex/addon/Itemdex/ the in-game addon (Lua): buying and selling at the auction house
+itemdex/sync/        Itemdex Sync, the Windows program (PowerShell) that keeps the addon's files fresh
+itemdex/journeys.py  who's getting rich: the players who joined in, their characters, what they were worth
 itemdex/items.py     itemdex: item details, icons, tooltips, namespace fallback, full-game crawl
 itemdex/web.py       local web server + JSON API (auction house browser, deals, history)
 itemdex/static/      the website (plain HTML/CSS/JS, SVG charts)

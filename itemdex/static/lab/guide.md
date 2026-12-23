@@ -46,13 +46,14 @@ Your bags are the cheapest test of all: nothing is bought, so the only gold at r
 **Steps**
 1. Have Itemdex Sync running. It knows your auction house by your characters' side. (By hand: on the [Addon page](#/addon), open *Rather do it by hand*, click **Download Data.lua for selling** just before you play, and save it as `Data.lua` in the Itemdex folder.)
 2. In game, click **Refresh** in the Itemdex window if it shows (or type `/reload`). Your own gear starts unticked: tick what you want to sell, or type `/itemdex gear on` once.
-3. Open the auction house. On the Sell tab each line has a check mark (it goes up) or an X (it waits), and three prices: **List today** (what it goes up at), **Lowest now** (the cheapest anyone else asks) and **Average** (what it sells for). At its end: the item level, and how long you've had it. **Hover a line** to see why.
-4. Press the button once per line. **Click any line**, X or not, to start there: after it comes the next ticked line below, and the page stays with you. **Skip** what you'd rather keep. Between posts the button waits 2 seconds, because the auction house refuses posts that come too fast.
-   - **Sort** puts the check marks on top, or the X's, or what you've had the longest.
+3. Open the auction house. On the Sell tab each line has a check mark (it goes up) or an X (it waits), and three prices: **List today** (what it goes up at), **Lowest now** (the cheapest anyone else asks) and **Average** (what it sells for). Under its name: the item level. At its end: how long you've had it. The card under the list shows what's next, so you needn't hover over it. **Hover a line** to see why it has its price.
+4. Press the button once per line. **Click any line**, X or not, to start there: after each post the light goes on to the next line below, and the page stays with you. **Skip** what you'd rather keep. Between posts the button waits 2 seconds, because the auction house refuses posts that come too fast.
+   - **Sort it** with a click on a column's name: *Lowest now* puts what nobody else sells on top, *List today* the highest price. The **Sort** button has more: the X's, what you've had the longest, the highest item level.
    - **Tidy bags** does it in your bags too: what's ready to sell sits together, then the X's, then what's for a vendor.
    - The **Unsold** tab lists everything that hasn't sold, wherever it is, the oldest first.
+   - The **Wealth** tab shows what you're worth, and how fast that grows.
 5. Click **Save** when you're done.
-6. Next time, open your mailbox first: the addon notes what sold, for how much after the cut, and what came back without its deposit. Click **Refresh** (or type `/reload`), then open [Your bags](#/bags), which reads the addon's file by itself once it's connected to Itemdex Sync: **Our experiment** on top says how it goes, **What hasn't sold yet?** shows what's been sitting and for how long, and **Your auctions** lists every post with its outcome. Then post what came back again: the same click loaded fresh prices.
+6. Next time, open your mailbox first: the addon notes what sold, for how much after the cut, and what came back without its deposit. Click **Refresh** (or type `/reload`), then open [Your bags](#/bags), which reads the addon's file by itself once it's connected to Itemdex Sync: **What are you worth?** on top says whether you're getting rich, **Our experiment** how our prices do, **What hasn't sold yet?** shows what's been sitting and for how long, and **Your auctions** lists every post with its outcome. Then post what came back again: the same click loaded fresh prices.
 
 **Send back:** click **Copy results** on [Your bags](#/bags) and paste them in our chat, around 26 and 29 December.
 
@@ -82,7 +83,9 @@ What you set: the **auction length** you'll post for (longer ones risk bigger de
 
 ## Keeping score
 
-Use two records that check each other (from the playbook):
+**The addon keeps score by itself now** (since 3.3). Its **Wealth** tab, and [Your bags](#/bags), show what you're worth over time: your gold, and about what your things would bring. What Itemdex bought counts at what you paid until it sells, so the line goes up when you earn, not when you buy. Want to compare? [Who's getting rich?](#/rich) shows everyone who joined in.
+
+By hand, for an experiment with a bank character of its own, use two records that check each other (from the playbook):
 
 1. **Wallet check, every session.** Write down the bank character's gold and what unsold stock you hold (at what it cost). Profit so far = gold now + unsold stock at cost − 250g.
 2. **Lot ledger.** One row per lot:
@@ -99,7 +102,7 @@ Send the wallet number and the ledger after each session, and the journal gets a
 
 ## First session (1g at risk)
 
-The addon has never run in game, so the first session only checks that it works. *Selling what's in your bags* (above) tests the Sell tab with nothing bought. To test buying too: on the [Gap flips](#/lab?tab=flips) page, set the budget to **1** and send the plan to the game. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon)'s shopping list instead: set the budget to 1, click **Tick the best**, and send the list to the game (step 4 then posts by the usual rules, without a plan's note).
+The first session only checks that everything works. *Selling what's in your bags* (above) tests the Sell tab with nothing bought. To test buying too: on the [Gap flips](#/lab?tab=flips) page, set the budget to **1** and send the plan to the game. It buys a few cheap units and has a sell plan for each, so one file tries every step. If the E1 list is empty, use the [Addon page](#/addon)'s shopping list instead: set the budget to 1, click **Tick the best**, and send the list to the game (step 4 then posts by the usual rules, without a plan's note).
 
 1. **Install the addon and restart the game.** At character select, check that Itemdex is ticked in the AddOns list. Take a screenshot if it says *Out of date*.
 2. **Open the auction house.** Screenshot the Itemdex window after its scan.

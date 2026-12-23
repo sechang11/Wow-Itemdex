@@ -265,6 +265,7 @@ async function render() {
     else if (view === 'dex') await renderDex(params, seq);
     else if (view === 'addon') await renderAddon(params, seq);
     else if (view === 'bags') await renderBags(params, seq);
+    else if (view === 'rich') await renderRich(params, seq);
     else if (view === 'sellers') await renderSellers(params, seq);
     else if (view === 'when') await renderWhen(params, seq);
     else if (view === 'pricing') await renderPricing(params, seq);
@@ -410,6 +411,7 @@ async function renderHome(params, seq) {
         <form class="home-search" id="home-search" role="search"><input type="search" placeholder="Runecloth, Flask of the Titans…" aria-label="Item name"><button type="submit" class="primary">Search</button></form>
         <p class="home-links"><a href="#/ah">Browse the auction house</a><a href="#/dex">All items</a></p></section>
       ${card('#/addon', 'Buy and sell in the game', 'The addon finds the bargains and prices what is in your bags. You click once for each buy or sale.', '', [['#/addon', 'Get the addon'], ['#/bags', 'What your bags are worth']])}
+      ${card('#/rich', "See who's getting rich", 'What each of us who plays with the addon is worth, and how fast it grows.', 'home-rich', [['#/rich', 'Everyone'], ['#/bags', 'What you are worth']])}
       ${card('#/lab?tab=journal', 'Follow the experiment', 'Can an AI find ways to make gold in a real player market? We try things, and write down what happens.', '', [['#/lab?tab=journal', 'Journal'], ['#/lab?tab=playbook', 'Playbook']])}
     </div>
     <section class="panel lab-body words-panel"><h2 class="lab-h">Words used here</h2><dl class="words">
@@ -426,8 +428,6 @@ async function renderHome(params, seq) {
     e.preventDefault();
     location.hash = hashFor('dex', { q: e.target.querySelector('input').value.trim() });
   });
-  if (!source) return;
-  $('#home-source').addEventListener('change', (e) => { rememberHouse(e.target.value); render(); });
   const fill = async (id, load) => {
     try {
       const html = await load();
@@ -438,6 +438,11 @@ async function renderHome(params, seq) {
       if (!stale(seq) && box) box.innerHTML = '';
     }
   };
+  fill('home-rich', async () => (await api('journeys')).players.slice(0, 3).map((p, n) => `<div class="home-line"><span class="medal ${'gsc'[n]}">${n + 1}</span>
+      <a class="name" href="${esc(hashFor('rich', { who: p.id }))}">${esc(p.name)}</a><span>${money(p.gold + p.things)} ${gain(p.grown.week === null ? p.grown.all : p.grown.week)}</span></div>`).join('')
+    || '<span class="muted">Nobody has joined in yet. Be the first!</span>');
+  if (!source) return;
+  $('#home-source').addEventListener('change', (e) => { rememberHouse(e.target.value); render(); });
   const line = (r, right) => `<div class="home-line"${tipAttr(r)}>${icon(r.icon, r.quality, 26)}<a class="name ${qClass(r.quality)}" href="${esc(itemHref({ ...r, source_id: source }))}">${esc(r.name)}</a><span>${right}</span></div>`;
   const d = status.defaults;
   fill('home-deals', async () => {
@@ -996,7 +1001,8 @@ async function toggleListings(tr, row, forceOpen = false) {
 // The program on your PC that keeps the addon's files fresh (sync/ItemdexSync.ps1). The Addon and Your
 // bags pages reach it there, once you click Connect: browsers ask whether a website may talk to apps on
 // your device. The addon's saved file, your bags and auctions, comes from it to this browser and no
-// further. What goes to it: which list to put in the game, or that you want fresh prices now.
+// further. What goes to it: which list to put in the game, that you want fresh prices now, or that you join in on
+// Who's getting rich? (or leave): the program then sends your journey to the website, not this page.
 const SYNC_AT = 'http://127.0.0.1:47815';
 const SYNC_KEY = 'itemdex.sync';  // you connected this browser before
 const sync = { st: null, state: 'off', error: '', busy: false, read: 0, seq: 0 };  // state: off, on or lost
@@ -1181,10 +1187,14 @@ async function renderAddon(params, seq) {
           <li><b>When:</b> any time will do, about twice a day: auctions last 24 hours. Only potions, elixirs, flasks and food are worth keeping for the evening: <a href="#/when">see why</a>.</li>
           <li><b>Its price:</b> 1 copper under the cheapest. Is that less than it sells for on average? Then it waits: an X. Nobody else sells one?
             Then it's scarce, and goes up for half more than usual.</li>
-          <li><b>Start where you like:</b> click any line, then just press on. The next one is the next ticked line below, and the page stays.
-            <b>Tidy bags</b> puts the check marks together in your bags, then the X's.</li>
+          <li><b>Start where you like:</b> click any line, then just press on. After each post the light goes on to the line below, and the
+            card under the list shows what's next: no need to hover over it.</li>
+          <li><b>Sort it your way:</b> click a column's name. <i>Lowest now</i> puts what nobody else sells on top. <b>Tidy bags</b> puts the
+            check marks together in your bags, then the X's.</li>
           <li><b>Lost track?</b> Every line says how long you've had it. The <i>Unsold</i> tab lists all that hasn't sold yet, the oldest first,
             wherever it is. So does <a href="#/bags">Your bags</a>.</li>
+          <li><b>What are you worth?</b> The <i>Wealth</i> tab shows your gold, about what your things would bring, and how that grows.
+            Want to see how your friends do? <a href="#/rich">Who's getting rich?</a></li>
           <li><b>You think it's worth more?</b> Don't keep it in your bags: press <b>+10%</b> next to the big button (right-click: 50%), then
             sell it. Itemdex remembers your price for that item.</li>
         </ul>
@@ -1783,7 +1793,8 @@ function heldFrom(entry) {
 // name, qty, each, hours, deposit, house, sold, soldAt, got, expired, canceled, outside}]; since 3.1 also what
 // its price was based on (RecordPost in Itemdex.lua): {rules, how, mine, usual, up, low, pace, back, stack, paid}, and
 // since 3.2 {avg, had}. buys: what Itemdex bought, on any of your characters, [{t, qty, total}]. held, since 3.2 (null
-// before): what hasn't sold yet, [{since, n, bag, mail, up, over, ends, each, back, paid, id, link}] (My.Track).
+// before): what hasn't sold yet, [{since, n, bag, mail, up, over, ends, each, back, paid, id, link}] (My.Track). journey,
+// since 3.3: what the character was worth over time, {class, level, points: [[t, gold, things, things if they all sold]]}.
 function bagsFromFile(text) {
   const saved = parseSavedVariables(text).ItemdexSettings;
   const chars = saved && saved.bags;
@@ -1792,6 +1803,13 @@ function bagsFromFile(text) {
   }
   const ledgers = saved.auctions && typeof saved.auctions === 'object' ? saved.auctions : null;
   const unsold = saved.held && typeof saved.held === 'object' ? saved.held : null;
+  const journeys = {};
+  for (const text of Object.values(saved.journeys || {})) {
+    const [format, name, realm, cls, level, , ...points] = String(text).split(';');
+    if (format !== '1') continue;
+    journeys[`${name} - ${realm}`] = { class: cls, level: Number(level) || 0, points: points.map((p) => p.split(',').map(Number))
+      .filter((p) => p.length === 4 && p.every((n) => n >= 0)).sort((a, b) => a[0] - b[0]) };
+  }
   const buys = Object.values(saved.log || {}).filter((e) => e && e.kind === 'buy')
     .map((e) => ({ t: Number(e.t) || 0, qty: Number(e.qty) || 0, total: Number(e.total) || 0 }));
   const out = {};
@@ -1802,6 +1820,7 @@ function bagsFromFile(text) {
       auctions: !ledgers ? null : Object.values((ledger && ledger.list) || {}).filter((a) => a && typeof a.name === 'string'),
       gold: Object.values((saved.gold && saved.gold[who]) || {}).filter((p) => p && p.t > 0 && p.c >= 0)
         .map((p) => ({ t: Number(p.t), c: Number(p.c) })).sort((x, y) => x.t - y.t),
+      journey: journeys[who] || null,
       buys, held: !unsold ? null : heldFrom(unsold[who]) };
   }
   return out;
@@ -2081,7 +2100,7 @@ async function renderBags(params, seq) {
   bags.source = pickHouse(status, params.source);
   app.innerHTML = `
     <h1>Your bags</h1>
-    <p class="lede">How much gold you have, what's in your bags and what it's worth, what sold, and what's been sitting for days. The addon saves all that in a file
+    <p class="lede">What you're worth and how fast that grows, what's in your bags, what sold, and what's been sitting for days. The addon saves all that in a file
       on your PC, and your browser reads it there: only the item numbers go to the website, to look up prices.</p>
     <div class="panel steps">
       <div class="sync-line" id="bags-sync"></div>
@@ -2236,25 +2255,28 @@ function heldPanel(list, at, prices, house) {
 }
 const AVERAGE_HELP = "What it sells for: what the middle one of last week's sales went for. With ~ in front: too few sold to say, so an estimate from what it's usually listed at. The addon marks a thing X, and waits, while it could only get less than this.";
 
-// Your gold, as the addon noted it at every login, reload and visit (3.0 on): now, what changed, and a line.
-function goldPanel(char) {
-  const pts = char.gold || [];
-  if (!pts.length) return '';
-  const now = pts[pts.length - 1];
-  const change = (secs, label) => {
-    const past = pts.filter((p) => p.t <= now.t - secs).pop();
-    if (!past) return '';
-    const d = now.c - past.c;
-    return `<span class="${d < 0 ? 'up' : 'down'}">${d < 0 ? '−' : '+'}${moneyText(Math.abs(d))}</span> in ${label}`;
-  };
-  const changes = [change(86400, 'a day'), change(7 * 86400, 'a week')].filter(Boolean).join(' · ');
-  const w = 600; const h = 70; const top = Math.max(...pts.map((p) => p.c), 1); const span = Math.max(1, now.t - pts[0].t);
-  const xy = pts.map((p) => [((p.t - pts[0].t) / span) * w, h - 4 - (p.c / top) * (h - 10)]);
-  const line = pts.length < 2 ? '' : `<svg class="gold-line" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img"
-      aria-label="Your gold from ${esc(moneyText(pts[0].c))} to ${esc(moneyText(now.c))}"><polyline points="${xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')}"/></svg>
-    <div class="sub gold-ends"><span>${esc(ago(pts[0].t))}: ${moneyText(pts[0].c)}</span><span id="gold-at">most: ${moneyText(top)}</span><span>${esc(ago(now.t))}</span></div>`;
-  return `<section class="panel lab-body gold"><h2 class="lab-h">How much gold do you have?</h2>
-    <p class="hist-finding"><b>${money(now.c)}</b>${changes ? ` · ${changes}` : ''}. What's in your bags and up for sale comes on top.</p>${line}</section>`;
+// What you're worth, as the addon noted it down (3.3 on, once it has seen your mailbox): all your characters together, the
+// same way Who's getting rich? shows it. Before that: only the gold.
+function worthPanel(chars, char) {
+  const characters = Object.entries(chars).filter(([, c]) => c.journey && c.journey.points.length)
+    .map(([who, c]) => ({ ...c.journey, name: who.split(' - ')[0] }));
+  const title = '<h2 class="lab-h">What are you worth?</h2>';
+  const gold = (char.gold || []).slice(-1)[0];
+  if (!characters.length) {
+    return !gold ? '' : `<section class="panel lab-body">${title}<p class="hist-finding"><b>${money(gold.c)} in gold,</b> and your things come on top.
+      Open your mailbox once with addon 3.3 or newer: then Itemdex has seen all you have, and your chart starts here.</p></section>`;
+  }
+  const now = Date.now() / 1000;
+  const shown = characters.map((c) => {
+    const points = together([c]);
+    const [t, g, things, ifSold] = points[points.length - 1];
+    return { ...c, gold: g, things, if_sold: ifSold, at: t, since: points[0][0], grown: grownIn(points, now) };
+  }).sort((a, b) => b.gold + b.things - a.gold - a.things);
+  const points = together(characters);
+  const [, g, things, ifSold] = points[points.length - 1];
+  bags.journey = { gold: g, things, if_sold: ifSold, since: points[0][0], grown: grownIn(points, now), points, characters: shown };
+  return `<section class="panel lab-body" id="bags-worth">${title}${journeyHtml(bags.journey, 'You')}
+    <p class="sub">All your characters together, as of the last time the game saved. How are the others doing? <a href="#/rich">Who's getting rich?</a></p></section>`;
 }
 
 async function copyResults(text) {
@@ -2268,21 +2290,6 @@ async function copyResults(text) {
     $('textarea', said).value = text;
     $('textarea', said).select();
   }
-}
-
-// Pointing at the line says how much it was then.
-function goldHover(el, pts) {
-  const svg = $('.gold-line', el);
-  if (!svg) return;
-  const at = $('#gold-at', el);
-  const rest = at.textContent;
-  svg.addEventListener('mousemove', (e) => {
-    const box = svg.getBoundingClientRect();
-    const t = pts[0].t + ((e.clientX - box.left) / box.width) * (pts[pts.length - 1].t - pts[0].t);
-    const p = pts.reduce((x, y) => (Math.abs(y.t - t) < Math.abs(x.t - t) ? y : x));
-    at.textContent = `${ago(p.t)}: ${moneyText(p.c)}`;
-  });
-  svg.addEventListener('mouseleave', () => { at.textContent = rest; });
 }
 
 async function drawBags() {
@@ -2405,8 +2412,8 @@ async function drawBags() {
       <label class="field"><span>Auction house</span><select name="source">${houseOptions(usable, bags.source)}</select></label>
     </form>
     ${char.faction ? '' : '<p class="sub">This file is from addon 2.4, which didn\'t note your faction: pick your own auction house. Addon 2.5 notes it, and then only your faction\'s house and Blackwater are offered.</p>'}
+    ${worthPanel(bags.chars, char)}
     ${auctions ? trialPanel(trial) : ''}
-    ${goldPanel(char)}
     ${heldPanel(char.held, heldAt, bags.prices, house)}
     <div class="panel">
       <div class="results-head"><span>${esc(bags.who)}'s bags, saved ${esc(when)} · ${fmtInt(lines.size)} items ·
@@ -2414,7 +2421,7 @@ async function drawBags() {
       <div class="table-scroll"><table class="grid bags"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
     </div>
     ${auctionsPanel(auctions, auctionAt, bags.prices, house)}`;
-  goldHover(body, char.gold || []);
+  if ($('#bags-worth')) drawJourney($('#bags-worth'), bags.journey);
   if ($('#held-more')) $('#held-more').addEventListener('click', (e) => { $$('.grid.held tr[hidden]', body).forEach((tr) => { tr.hidden = false; }); e.target.remove(); });
   if ($('#trial-copy')) $('#trial-copy').addEventListener('click', () => copyResults(trialText(trial)));
   const form = $('#bags-form');
@@ -2425,6 +2432,483 @@ async function drawBags() {
     history.replaceState(null, '', hashFor('bags', { source: bags.source }));
     try { await drawBags(); } catch (err) { $('#bags-error').textContent = `Couldn't look up prices: ${err.message}`; }
   });
+}
+
+// ------------------------------------------------------------------------------ who's getting rich
+
+// What somebody is worth: the gold they have (liquid), and what their things would bring (not liquid, an estimate): the
+// same two colors for them everywhere, in the game too. Points are [when, gold, things, things if they all sold, grown];
+// `grown` counts each character against its own first point, so one that joins later isn't something you earned. The
+// players who joined in with Itemdex Sync are the server's (journeys.py); on Your bags it's the file on your own PC.
+const ME_KEY = 'itemdex.me';  // which of the players you are, known once this browser reached your Itemdex Sync
+const CLASSES = { WARRIOR: 'Warrior', PALADIN: 'Paladin', HUNTER: 'Hunter', ROGUE: 'Rogue', PRIEST: 'Priest', SHAMAN: 'Shaman',
+  MAGE: 'Mage', WARLOCK: 'Warlock', DRUID: 'Druid', DEATHKNIGHT: 'Death Knight', MONK: 'Monk', DEMONHUNTER: 'Demon Hunter', EVOKER: 'Evoker' };
+const rich = { d: null, view: 'worth', who: '', seq: 0, sent: 0 };
+
+const inAll = (p) => p[1] + p[2];
+const playerColor = (p) => `var(--player-${p.nr < 5 ? p.nr + 1 : 'rest'})`;  // the first five to join have one of their own
+const gain = (c) => (c === null || c === undefined ? '<span class="muted">–</span>'
+  : c === 0 ? '<span class="muted">±0</span>' : `<span class="${c < 0 ? 'up' : 'down'}">${c < 0 ? '' : '+'}${money(c)}</span>`);
+const gainText = (c) => (c > 0 ? '+' : '') + moneyText(c);
+const goldAxis = (v) => (Math.abs(v) < 1 ? '0' : moneyText(v));
+const dayText = (t) => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const myId = () => { try { return localStorage.getItem(ME_KEY) || ''; } catch { return ''; } };
+const ofThem = (name) => `${name}${/s$/i.test(name) ? "'" : "'s"}`;
+
+// A player's characters together, at each moment one of them had a new point (as journeys.py does it).
+function together(characters) {
+  const moments = characters.flatMap((c, i) => c.points.map((p) => [p, i])).sort((a, b) => a[0][0] - b[0][0]);
+  const first = new Map();
+  const last = new Map();
+  const sum = (map, k) => [...map.values()].reduce((n, q) => n + q[k], 0);
+  const out = [];
+  for (const [p, i] of moments) {
+    if (!first.has(i)) first.set(i, p);
+    last.set(i, p);
+    const row = [p[0], sum(last, 1), sum(last, 2), sum(last, 3)];
+    row.push(inAll(row) - sum(first, 1) - sum(first, 2));
+    if (out.length && out[out.length - 1][0] === p[0]) out.pop();
+    out.push(row);
+  }
+  return out;
+}
+
+const pointAt = (points, t) => points.reduce((found, p) => (p[0] <= t ? p : found), null);
+function grownIn(points, now) {
+  const last = points[points.length - 1];
+  const since = (secs) => { const p = pointAt(points, now - secs); return p && last[4] - p[4]; };
+  return { day: since(86400), week: since(7 * 86400), all: last[4] };
+}
+
+// The last point of each day, in your own days: [midnight, point], the first day first.
+function byDay(points) {
+  const days = new Map();
+  for (const p of points) {
+    const d = new Date(p[0] * 1000);
+    d.setHours(0, 0, 0, 0);
+    days.set(d.getTime() / 1000, p);
+  }
+  return [...days];
+}
+
+// The frame of a chart over time: amounts along the side, days along the foot (`since`: days since the start).
+function timeFrame(el, { t0, t1, lo, hi, label, text, right = 16, since = false }) {
+  const W = Math.max(280, Math.round(el.clientWidth || 760));
+  const H = 260;
+  if (t1 - t0 < 3600) t1 = t0 + 3600;
+  const ticks = linearTicks(lo, hi, 4);
+  const m = { l: Math.max(...ticks.map((v) => text(v).length)) * 7 + 12, r: W < 520 ? 10 : right, t: 10, b: 28 };
+  const x = (t) => m.l + ((t - t0) / (t1 - t0)) * (W - m.l - m.r);
+  const y = (v) => m.t + ((hi - v) / (hi - lo)) * (H - m.t - m.b);
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0', 'aria-label': `${label} Arrow keys step through it.` });
+  for (const v of ticks) {
+    svgEl('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: Math.abs(v) < 1e-9 ? 'var(--axis)' : 'var(--line)', 'stroke-width': 1 }, svg);
+    svgEl('text', { x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end' }, svg).textContent = text(v);
+  }
+  const room = Math.max(2, Math.floor((W - m.l - m.r) / 90));
+  let marks;
+  if (since) {
+    const every = [1, 2, 5, 7, 14, 30, 60, 90].find((n) => (t1 - t0) / 86400 / n <= room) || 180;
+    marks = Array.from({ length: Math.floor((t1 - t0) / 86400 / every) + 1 }, (_, n) => [n * every * 86400, n ? `day ${n * every}` : 'start']);
+  } else {
+    const { ticks: times, step } = timeTicks(t0, t1, room);
+    marks = times.map((t) => [t, tickLabel(t, step)]);
+  }
+  for (const [t, name] of marks) {
+    svgEl('line', { x1: x(t), x2: x(t), y1: H - m.b, y2: H - m.b + 4, stroke: 'var(--axis)', 'stroke-width': 1 }, svg);
+    svgEl('text', { x: Math.max(m.l - 4, x(t)), y: H - m.b + 18, 'text-anchor': since && !t ? 'start' : 'middle' }, svg).textContent = name;
+  }
+  svgEl('line', { x1: m.l, x2: W - m.r, y1: H - m.b + 0.5, y2: H - m.b + 0.5, stroke: 'var(--axis)', 'stroke-width': 1 }, svg);
+  return { svg, x, y, W, H, m, t0, t1, wide: W >= 520 };
+}
+
+// Pointing at such a chart, or the arrow keys: a line at the nearest moment, a dot on every line there (`dots`: [amount,
+// color]) and a box with what `tell` says about it.
+function timeHover(el, f, times, dots, tell) {
+  const cross = svgEl('line', { y1: f.m.t, y2: f.H - f.m.b, stroke: 'var(--text-2)', 'stroke-width': 1, opacity: 0.6, visibility: 'hidden' }, f.svg);
+  const marks = svgEl('g', {}, f.svg);
+  const hit = svgEl('rect', { x: f.m.l - 6, y: 0, width: f.W - f.m.l - f.m.r + 12, height: f.H, fill: 'transparent' }, f.svg);
+  const tip = document.createElement('div');
+  tip.className = 'tooltip';
+  tip.hidden = true;
+  el.appendChild(tip);
+  let at = -1;
+  const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); marks.replaceChildren(); };
+  const show = (i) => {
+    at = Math.max(0, Math.min(times.length - 1, i));
+    const x = f.x(times[at]);
+    cross.setAttribute('x1', x);
+    cross.setAttribute('x2', x);
+    cross.setAttribute('visibility', 'visible');
+    marks.replaceChildren();
+    for (const [v, color] of dots(times[at])) svgEl('circle', { cx: x, cy: f.y(v), r: 4.5, fill: color, stroke: 'var(--surface)', 'stroke-width': 2 }, marks);
+    tip.innerHTML = tell(times[at]);
+    tip.hidden = false;
+    const box = f.svg.getBoundingClientRect();
+    const host = el.getBoundingClientRect();
+    const px = box.left - host.left + x * (box.width / f.W);
+    const left = px + 14 + tip.offsetWidth > el.clientWidth - 4 ? px - 14 - tip.offsetWidth : px + 14;
+    tip.style.left = `${Math.max(4, left)}px`;
+    tip.style.top = `${box.top - host.top + f.m.t + 4}px`;
+  };
+  hit.addEventListener('pointermove', (e) => {
+    const box = f.svg.getBoundingClientRect();
+    const t = f.t0 + ((((e.clientX - box.left) / box.width) * f.W - f.m.l) / (f.W - f.m.l - f.m.r)) * (f.t1 - f.t0);
+    show(times.reduce((best, x, i) => (Math.abs(x - t) < Math.abs(times[best] - t) ? i : best), 0));
+  });
+  hit.addEventListener('pointerleave', hide);
+  f.svg.addEventListener('focus', () => show(at < 0 ? times.length - 1 : at));
+  f.svg.addEventListener('blur', hide);
+  f.svg.addEventListener('keydown', (e) => {
+    const moves = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: times.length - 1 };
+    if (e.key === 'Escape') hide();
+    if (!(e.key in moves)) return;
+    e.preventDefault();
+    show(moves[e.key]);
+  });
+}
+
+const tableView = (head, rows) => `<details class="tableview"><summary>Show as a table</summary><div class="table-scroll"><table class="grid compact">
+  <thead><tr>${head.map((h, n) => `<th${n ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map((r) => `<tr>${r.map((c, n) => `<td${n ? ' class="num"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+const tipRow = (color, amount, name) => `<div class="row"><span class="key line" style="background:${color}"></span><b>${esc(amount)}</b><span>${esc(name)}</span></div>`;
+
+// What somebody's worth over time: gold at the foot, their things on top of it. joined: [when, name] of characters that came
+// later: what they had shows as a jump, so it says why.
+function drawWorth(el, points, joined = []) {
+  el._draw = () => drawWorth(el, points, joined);  // again when the window changes
+  el.innerHTML = '<div class="legend"><span><span class="key swatch" style="background:var(--liquid)"></span>Gold, to spend right now</span>'
+    + '<span><span class="key swatch" style="background:var(--things)"></span>Things, about what they\'d bring</span></div>';
+  const hi = Math.max(...points.map(inAll), 100) * 1.05;
+  const last = points[points.length - 1];
+  const f = timeFrame(el, { t0: points[0][0], t1: last[0], lo: 0, hi, text: goldAxis, right: 88,
+    label: `What it's worth over time: from ${moneyText(inAll(points[0]))} to ${moneyText(inAll(last))}, ${moneyText(last[1])} of it gold.` });
+  const line = (of) => points.map((p) => `${f.x(p[0]).toFixed(1)},${f.y(of(p)).toFixed(1)}`);
+  const all = line(inAll);
+  const gold = line((p) => p[1]);
+  const foot = line(() => 0);
+  const stroke = { fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
+  svgEl('path', { d: `M${all.join('L')}L${[...gold].reverse().join('L')}Z`, fill: 'var(--things)', 'fill-opacity': 0.22 }, f.svg);
+  svgEl('path', { d: `M${gold.join('L')}L${foot.reverse().join('L')}Z`, fill: 'var(--liquid)', 'fill-opacity': 0.3 }, f.svg);
+  svgEl('path', { ...stroke, d: `M${all.join('L')}`, stroke: 'var(--things)' }, f.svg);
+  svgEl('path', { ...stroke, d: `M${gold.join('L')}`, stroke: 'var(--liquid)' }, f.svg);
+  let free = 0;  // from where on the names have room
+  for (const [t, name] of joined) {
+    const x = f.x(t);
+    svgEl('line', { x1: x, x2: x, y1: f.m.t, y2: f.H - f.m.b, stroke: 'var(--text-2)', 'stroke-width': 1, opacity: 0.45 }, f.svg);
+    const text = `+ ${name}`;
+    const right = x + text.length * 7 + 8 < f.W - f.m.r;
+    const from = right ? x + 5 : x - 5 - text.length * 7;
+    if (from < free) continue;
+    free = from + text.length * 7 + 10;
+    svgEl('text', { x: right ? x + 5 : x - 5, y: f.H - f.m.b - 8, 'text-anchor': right ? 'start' : 'end', class: 'strong' }, f.svg).textContent = text;
+  }
+  if (f.wide) {
+    const ends = [['In all', inAll(last)], ['Gold', last[1]]];
+    if (Math.abs(f.y(ends[0][1]) - f.y(ends[1][1])) < 32) ends.pop();  // too close: the key says which is which
+    for (const [name, v] of ends) {
+      const y = Math.min(f.H - f.m.b - 10, Math.max(18, f.y(v)));
+      svgEl('text', { x: f.W - f.m.r + 10, y: y - 3 }, f.svg).textContent = name;
+      svgEl('text', { x: f.W - f.m.r + 10, y: y + 12, class: 'strong' }, f.svg).textContent = moneyText(v);
+    }
+  }
+  el.appendChild(f.svg);
+  timeHover(el, f, points.map((p) => p[0]), (t) => { const p = pointAt(points, t); return [[inAll(p), 'var(--things)'], [p[1], 'var(--liquid)']]; }, (t) => {
+    const p = pointAt(points, t);
+    const came = joined.filter(([then]) => then === t).map(([, name]) => `<div class="t">${esc(name)} joined, with what they had</div>`).join('');
+    return `<div class="t">${esc(fmtTime(t))}</div>${came}<div class="row"><span class="key line"></span><b>${esc(moneyText(inAll(p)))}</b><span>in all</span></div>
+      ${tipRow('var(--things)', moneyText(p[2]), 'in things')}${tipRow('var(--liquid)', moneyText(p[1]), 'in gold')}`;
+  });
+  el.insertAdjacentHTML('beforeend', tableView(['Day', 'Gold', 'Things', 'In all', 'If all of it sold'], byDay(points).reverse()
+    .map(([day, p]) => [esc(dayText(day)), money(p[1]), money(p[2]), `<b>${money(inAll(p))}</b>`, money(p[1] + p[3])])));
+}
+
+// How much richer each day: the last of a day against the last of the day before (days without a word count for the next).
+function drawDays(el, points) {
+  const days = byDay(points).map(([day, p], n, list) => ({ day, n: p[4] - (n ? list[n - 1][1][4] : points[0][4]) })).slice(-14);
+  if (days.length < 2) return false;
+  barChart(el, days.map(({ day, n }) => ({ label: new Date(day * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric' }),
+    short: String(new Date(day * 1000).getDate()), value: n, tip: `<div class="t">${esc(fmtTime(day, false))}</div><div class="row"><b>${esc(gainText(n))}</b></div>` })),
+  { format: goldAxis, label: `How much richer each day: ${days.map(({ day, n }) => `${dayText(day)} ${gainText(n)}`).join(', ')}`, unit: 'Richer by', signed: true });
+  return true;
+}
+
+// Everyone's line together. Three ways to look at it, each fair to somebody else.
+const RACE = {
+  worth: { name: "What we're worth", of: inAll, text: goldAxis, note: "Gold and things together. Who had more to begin with is ahead." },
+  grown: { name: 'What we made', of: (p) => p[4], text: goldAxis, start: true, note: "How much richer since each one's own first day, so who joined later isn't behind." },
+  times: { name: 'How many % richer', of: (p) => (p[4] / Math.max(10000, inAll(p) - p[4])) * 100, text: (v) => `${Math.round(v) < 0 ? '−' : ''}${fmtInt(Math.abs(Math.round(v)))}%`, start: true,
+    note: 'Against what each one began with: 100% is twice as rich. Fair to who started small.' },
+};
+
+function drawRace(el, players, view, me) {
+  el._draw = () => drawRace(el, players, view, me);
+  const r = RACE[view];
+  const lines = players.map((p) => ({ p, color: playerColor(p), name: p.name + (p.id === me ? ' (you)' : ''),
+    points: p.points.map((q) => [r.start ? q[0] - p.since : q[0], r.of(q), q]) })).sort((a, b) => a.p.nr - b.p.nr);
+  const all = lines.flatMap((l) => l.points);
+  const values = all.map((q) => q[1]);
+  const ended = (l) => l.points[l.points.length - 1][0];
+  const lo = Math.min(0, ...values);
+  const hi = Math.max(...values, view === 'times' ? 10 : 100);
+  el.innerHTML = `<div class="legend">${lines.map((l) => `<span><span class="key line" style="background:${l.color}"></span>${esc(l.name)}</span>`).join('')}</div>`;
+  const f = timeFrame(el, { t0: r.start ? 0 : Math.min(...all.map((q) => q[0])), t1: Math.max(...all.map((q) => q[0])), lo: lo * 1.05, hi: hi * 1.05,
+    text: r.text, since: r.start, right: Math.min(130, Math.max(...lines.map((l) => l.name.length)) * 7 + 20),
+    label: `${r.name}, by player: ${lines.map((l) => `${l.name} ${r.text(l.points[l.points.length - 1][1])}`).join(', ')}.` });
+  for (const l of [...lines].sort((a, b) => (a.p.id === me) - (b.p.id === me))) {  // yours on top
+    svgEl('path', { d: `M${l.points.map((q) => `${f.x(q[0]).toFixed(1)},${f.y(q[1]).toFixed(1)}`).join('L')}`, fill: 'none', stroke: l.color,
+      'stroke-width': l.p.id === me ? 3 : 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, f.svg);
+    const [x, y] = l.points[l.points.length - 1];
+    svgEl('circle', { cx: f.x(x), cy: f.y(y), r: 4.5, fill: l.color, stroke: 'var(--surface)', 'stroke-width': 2 }, f.svg);
+  }
+  if (f.wide) {  // names at the lines' ends, where there's room for them
+    const put = [];
+    for (const l of [...lines].sort((a, b) => b.points[b.points.length - 1][1] - a.points[a.points.length - 1][1])) {
+      const [t, v] = l.points[l.points.length - 1];
+      const at = { x: f.x(t) + 10, y: f.y(v) + 4 };
+      const wide = l.name.length * 7;
+      const taken = put.some((o) => Math.abs(o.y - at.y) < 15 && o.x < at.x + wide && at.x < o.x + o.wide)
+        || lines.some((o) => o !== l && [0, 1, 2, 3, 4].some((k) => {  // another line runs through there
+          const then = t + (((10 + (k * wide) / 4) / (f.W - f.m.l - f.m.r)) * (f.t1 - f.t0));
+          return then <= ended(o) && Math.abs(f.y((pointAt(o.points, then) || [0, lo])[1]) + 4 - at.y) < 13;
+        }));
+      if (taken) continue;
+      put.push({ ...at, wide });
+      svgEl('text', { ...at, class: l.p.id === me ? 'strong' : '' }, f.svg).textContent = l.name;
+    }
+  }
+  el.appendChild(f.svg);
+  const times = [...new Set(all.map((q) => q[0]))].sort((a, b) => a - b);
+  // who was there by then; after somebody's last word, what they had stays (but nobody has more days than they had)
+  const there = (t) => lines.map((l) => ({ l, q: r.start && t > ended(l) ? null : pointAt(l.points, t) })).filter((o) => o.q)
+    .sort((a, b) => b.q[1] - a.q[1]);
+  timeHover(el, f, times, (t) => there(t).map(({ l, q }) => [q[1], l.color]), (t) => `<div class="t">${esc(r.start ? (t < 86400 ? 'The first day' : `After ${Math.floor(t / 86400)} ${t < 172800 ? 'day' : 'days'}`) : fmtTime(t))}</div>
+    ${there(t).map(({ l, q }) => tipRow(l.color, r.text(q[1]), l.name)).join('')}`);
+  const cell = (l, t) => { const q = pointAt(l.points, t); return q ? esc(r.text(q[1])) : '–'; };
+  const rows = r.start
+    ? Array.from({ length: Math.floor(f.t1 / 86400) + 1 }, (_, n) => [n ? `day ${n}` : 'start',
+      ...lines.map((l) => ((n - 1) * 86400 >= ended(l) ? '–' : cell(l, n * 86400)))])
+    : byDay(all.sort((a, b) => a[0] - b[0])).reverse().map(([day]) => [esc(dayText(day)), ...lines.map((l) => cell(l, day + 86399))]);
+  el.insertAdjacentHTML('beforeend', tableView([r.start ? 'Since the start' : 'Day', ...lines.map((l) => l.name)], rows));
+}
+
+// A player's or a character's line: who, a bar of gold and things, what it comes to and how much more than a week ago.
+function wealthRow(x, most, { rank = 0, color = '', name, sub, pick = '', picked = false }) {
+  const all = x.gold + x.things;
+  const week = x.grown.week === null ? x.grown.all : x.grown.week;
+  const parts = [['liquid', x.gold], ['things', x.things]].filter(([, n]) => n > 0)
+    .map(([cls, n]) => `<i class="${cls}" style="flex-grow:${(n / Math.max(all, 1)).toFixed(4)}"></i>`).join('');
+  return `<li class="rich-row${rank ? '' : ' flat'}${pick ? ' pickable' : ''}${picked ? ' picked' : ''}"${pick ? ` data-pick="${esc(pick)}"` : ''}>
+    ${rank ? `<span class="medal ${['', 'g', 's', 'c'][rank] || 'n'}" title="${rank === 1 ? 'The richest' : `Number ${rank}`}">${rank}</span>` : ''}
+    <div class="rich-who">${color ? `<span class="dot" style="background:${color}"></span>` : ''}<div class="meta">${name}<div class="sub">${sub}</div></div></div>
+    <div class="rich-bar"><span class="split" style="--w:${(all / Math.max(most, 1)).toFixed(4)}">${parts}</span>
+      <span class="sub">${money(x.gold)} in gold · about ${money(x.things)} in things</span></div>
+    <span class="num rich-all"><b>${money(all)}</b></span>
+    <span class="num rich-gain">${gain(week)}${x.grown.week === null ? `<div class="sub">since ${esc(dayText(x.since))}</div>` : '<div class="sub small-only">in 7 days</div>'}</span></li>`;
+}
+const wealthHead = (ranked) => `<li class="rich-row rich-head sub${ranked ? '' : ' flat'}" aria-hidden="true">${ranked ? '<span></span><span>Player</span>' : '<span>Character</span>'}
+  <span>Gold and things</span><span class="num">Worth</span><span class="num">In 7 days</span></li>`;
+
+const charName = (c) => `<span class="name cls-${String(c.class || '').toLowerCase()}">${esc(c.name)}</span>`;
+const charSub = (c) => [c.level ? `level ${c.level}` : '', CLASSES[c.class] || ''].filter(Boolean).join(' ');
+
+// One player's journey: the answer in a sentence, the numbers, the chart, day by day, and each character. `who`: "You" or a name.
+function journeyHtml(p, who) {
+  const you = who === 'You';
+  const all = p.gold + p.things;
+  const days = (p.points[p.points.length - 1][0] - p.since) / 86400;
+  const is = you ? "You're" : `${esc(who)} is`;
+  const start = `since ${dayText(p.since)}`;
+  const tiles = [
+    tile('Worth in all', money(all), `${money(p.gold)} in gold, about ${money(p.things)} in things`, 'Gold can be spent right now: it is liquid. Things have to sell first, so what they bring is an estimate.'),
+    ...(p.grown.day === null ? [] : [tile('In 24 hours', gain(p.grown.day))]),
+    ...(p.grown.week === null ? [] : [tile('In 7 days', gain(p.grown.week))]),
+    ...(p.points.length > 1 ? [tile(`Since ${dayText(p.since)}`, gain(p.grown.all), days >= 2 ? `${gainText(Math.round(p.grown.all / days))} a day` : 'the first day on here')] : []),
+    tile('If all of it sold', money(p.gold + p.if_sold), 'at average prices, after the cut', "What was bought to resell counts at what it cost, until it sells: buying doesn't make you richer. This is with what it should bring instead."),
+  ].join('');
+  const most = Math.max(...p.characters.map((c) => c.gold + c.things), 1);
+  return `<p class="hist-finding"><b>${is} worth about ${money(all)}.</b> ${p.points.length < 2 ? `${you ? 'Your' : 'The'} chart starts here: it grows with every hour of play.`
+    : p.grown.all === 0 ? `The same as at the start, on ${dayText(p.since)}.`
+      : `That's ${money(Math.abs(p.grown.all))} ${p.grown.all > 0 ? 'more' : 'less'} than ${start.replace('since', 'on')}${days >= 2 && p.grown.all > 0 ? `, or ${money(Math.round(p.grown.all / days))} a day` : ''}.`}</p>
+    <div class="tiles rich-tiles">${tiles}</div>
+    ${p.points.length < 2 ? '' : '<div class="chart lab-chart" data-chart="worth"></div><div data-days><h3>How much richer each day?</h3><div class="chart lab-chart" data-chart="days"></div></div>'}
+    ${p.characters.length > 1 || p.characters[0].id ? `<h3>${p.characters.length > 1 ? 'Each character' : 'The character'}</h3><ol class="rich-list">${wealthHead(false)}${p.characters.map((c) => wealthRow(c, most, {
+      name: charName(c), sub: [charSub(c), c.id ? `<span title="Its own number: two characters with the same name never get mixed up">#${esc(c.id.slice(0, 6))}</span>` : ''].filter(Boolean).join(' · ') })).join('')}</ol>` : ''}`;
+}
+
+function drawJourney(box, p) {
+  const worth = $('[data-chart="worth"]', box);
+  if (!worth) return;
+  drawWorth(worth, p.points, p.characters.filter((c) => c.since > p.since + 3600).map((c) => [c.since, c.name]).sort((a, b) => a[0] - b[0]));
+  if (!drawDays($('[data-chart="days"]', box), p.points)) $('[data-days]', box).remove();
+}
+
+// ---- joining in, through Itemdex Sync on this PC: it makes your secret, sends your journey when the game has saved, and
+// deletes it from the website when you leave.
+const JOIN_SAYS = `Everyone who opens this website will see the name you pick, your characters (name, class, level, side) and how their gold and
+  things grow. Not your realm, your account, or what's in your bags. You can leave any time: that deletes it all from here.`;
+
+function drawJoin() {
+  const box = $('#rich-join');
+  if (!box) return;
+  const j = sync.st && sync.st.journey;
+  const known = rich.d && rich.d.players.find((p) => p.id === myId());
+  const typed = $('#join-name') && document.activeElement === $('#join-name');
+  if (typed && sync.state === 'on' && j && !j.on) return;  // you're typing: leave it alone
+  let html;
+  if (sync.state === 'on' && j && j.on) {
+    const next = 'when you log out, type <code>/reload</code>, or click <b>Refresh</b>';
+    html = `<div class="sync-line"><span class="dot on"></span><span>You're on here as <b>${esc(j.name)}</b>. ${j.trouble ? `<span class="up">The newest isn't here yet: ${esc(j.trouble)}.</span> It keeps trying.`
+      : j.sent ? `Last sent ${esc(ago(j.sent))}. A new point comes when the game saves: ${next}.`
+        : `Your line starts when you've opened your mailbox once in the game and it saved: ${next}.`}</span>
+      <button type="button" class="ghost" id="join-leave">Leave</button></div>`;
+  } else if (sync.state === 'on' && j) {
+    html = `<div class="panel lab-body rich-join"><h2 class="lab-h">Join in</h2>
+      <form class="addon-get" id="join-form" autocomplete="off"><label class="field"><span>The name others see</span><input id="join-name" type="text" maxlength="24" value="${esc(j.name || '')}" required></label>
+        <button type="submit" class="primary">Show my journey here</button></form>
+      <p class="sub">${JOIN_SAYS}</p><div class="sub up" id="join-error"></div></div>`;
+  } else if (sync.state === 'on') {
+    html = `<div class="sync-line"><span class="dot on"></span><span>Itemdex Sync on this PC is still an older one. It brings itself up to date within the hour, and then you can join in here.</span></div>`;
+  } else if (known && sync.state === 'off' && !sync.error) {
+    html = '';  // you're in, and it's not running on this PC right now
+  } else {
+    html = `<div class="sync-line"><span class="dot"></span><span>${sync.state === 'lost' || sync.error === 'denied' ? syncTrouble()
+      : 'Want to be on here too? Open <a href="#/addon">Itemdex Sync</a>, the program that brings your prices, and click <b>Join in</b> (or tick it under Options).<span class="wide-only"> Or connect this page to it, and do it here.</span>'}</span>
+      <button type="button" class="ghost wide-only" id="join-connect">Connect</button></div>`;
+  }
+  box.innerHTML = html;
+  const on = (id, event, run) => { const el = $(id, box); if (el) el.addEventListener(event, run); };
+  on('#join-connect', 'click', (e) => { e.target.disabled = true; connectSync(true, onRichSync); });
+  on('#join-leave', 'click', () => {
+    if (window.confirm('Leave? This deletes your journey from the website. The one in the game stays.')) tellSync({ on: false });
+  });
+  on('#join-form', 'submit', (e) => { e.preventDefault(); tellSync({ on: true, name: $('#join-name').value.trim() }); });
+}
+
+async function tellSync(body) {
+  $$('#rich-join button').forEach((b) => { b.disabled = true; });
+  let trouble = '';
+  try {
+    sync.st = await (await askSync('/journey', body)).json();
+    for (let n = 0; n < 20 && sync.st.journey.busy; n += 1) {  // it sends right away
+      await sleep(700);
+      sync.st = await (await askSync('/status')).json();
+    }
+  } catch (err) { trouble = `Itemdex Sync didn't take it: ${err.message}`; }
+  if (!$('#rich-join')) return;
+  $('#join-name')?.blur();
+  await onRichSync(true);
+  if (trouble && $('#join-error')) $('#join-error').textContent = trouble;
+}
+
+// Something changed at Itemdex Sync: remember who you are, and look again when it has sent something.
+async function onRichSync(again = false) {
+  const j = sync.st && sync.st.journey;
+  if (j) {
+    try { if (j.on && j.id) localStorage.setItem(ME_KEY, j.id); else if (!j.on) localStorage.removeItem(ME_KEY); } catch { /* private browsing */ }
+    if (again === true || (j.sent || 0) !== rich.sent) {
+      rich.sent = j.sent || 0;
+      const seq = renderSeq;
+      try { rich.d = await api('journeys'); } catch { /* what's there stays */ }
+      if (stale(seq) || !$('#rich-body')) return;
+      drawRich();
+    }
+  }
+  drawJoin();
+}
+
+async function renderRich(params, seq) {
+  rich.d = await api('journeys');
+  if (stale(seq)) return;
+  document.title = "Who's getting rich? · Itemdex";
+  rich.who = params.who || '';
+  app.innerHTML = `
+    <h1>Who's getting rich?</h1>
+    <p class="lede">We play the auction house with the same addon. Here's what each of us is worth, in gold and in things, and how fast it grows.</p>
+    <div id="rich-join"></div>
+    <div id="rich-body"></div>
+    <details class="panel howto"><summary>What counts, and what doesn't?</summary><div class="howto-body"><ul>
+      <li><b>Gold</b> is what's on a character and waiting in its mailbox. It can be spent right now (that's called liquid).</li>
+      <li><b>Things</b> are what's in the bags, the mailbox and the bank, and what's up for sale. They count for what the same things really sold for
+        lately, less the auction house's cut, or for what a vendor pays if that's more. It's an estimate: they have to sell first.</li>
+      <li><b>What was bought to resell</b> counts at what it cost until it sells. Buying doesn't make you richer, selling does.</li>
+      <li><b>Not counted:</b> what's bound to a character, because it can't be sold, and the bank until it's been opened once.</li>
+      <li><b>When:</b> the addon adds a point every hour of play. It gets here when the game saves: at log out, <code>/reload</code> or <b>Refresh</b>.</li>
+      <li><b>Is it true?</b> The numbers come from each player's own PC, and nobody checks them. It's between friends.</li></ul></div></details>`;
+  Object.assign(sync, { state: 'off', error: '' });
+  rich.sent = sync.st && sync.st.journey ? sync.st.journey.sent || 0 : 0;
+  drawJoin();
+  drawRich();
+  connectSync(false, onRichSync);
+}
+
+function drawRich() {
+  const { players } = rich.d;
+  const body = $('#rich-body');
+  if (!players.length) {
+    body.innerHTML = '<div class="panel empty">Nobody is on here yet. Be the first: your chart starts the day you join, with what the addon has noted down already.</div>';
+    return;
+  }
+  const mine = players.find((p) => p.id === myId());
+  const who = players.find((p) => p.id === rich.who) || mine || players[0];
+  const name = (p) => (p === mine ? 'You' : p.name);
+  const week = (p) => (p.grown.week === null ? p.grown.all : p.grown.week);
+  let html = '';
+  if (players.length > 1) {
+    const [top, next] = players;
+    const fast = players.reduce((a, b) => (week(b) > week(a) ? b : a));
+    const place = players.indexOf(mine);
+    const behind = place > 0 ? inAll([0, players[place - 1].gold - mine.gold, players[place - 1].things - mine.things]) : 0;
+    html = `<section class="panel lab-body"><p class="hist-finding"><b>${esc(name(top))} ${top === mine ? 'are' : 'is'} the richest: about ${money(top.gold + top.things)}</b>, ${money(top.gold + top.things - next.gold - next.things)}
+        more than ${next === mine ? 'you' : esc(next.name)}. ${week(fast) <= 0 ? '' : fast === top ? `${top === mine ? 'You' : 'They'} also made the most in the last 7 days: ${money(week(fast))}.`
+    : `${esc(name(fast))} made the most in the last 7 days: ${money(week(fast))}.`}
+        ${place > 0 ? `You're number ${place + 1}, ${money(behind)} behind ${esc(players[place - 1].name)}.` : ''}</p>
+      <div class="seg rich-views" role="group" aria-label="How to compare">${Object.entries(RACE).map(([k, r]) => `<button type="button" data-view="${k}" aria-pressed="${k === rich.view}">${r.name}</button>`).join('')}</div>
+      <p class="sub" id="race-note"></p>
+      <div class="chart lab-chart" id="race"></div>
+      <h2 class="lab-h">Everyone, the richest first</h2>
+      <p class="sub">Click a player to see their journey.</p>
+      <ol class="rich-list" id="rich-players">${wealthHead(true)}${players.map((p, n) => wealthRow(p, top.gold + top.things, { rank: n + 1, color: playerColor(p), pick: p.id, picked: p === who,
+        name: `<button type="button" class="linkbtn name">${esc(p.name)}</button>${p === mine ? ' <span class="pill you">you</span>' : ''}`,
+        sub: p.characters.slice(0, 4).map((c) => `${charName(c)}${c.level ? ` ${c.level}` : ''}`).join(', ') + (p.characters.length > 4 ? ` and ${p.characters.length - 4} more` : '') })).join('')}</ol></section>`;
+  }
+  html += `<section class="panel lab-body" id="rich-one"><h2 class="lab-h" id="rich-name"></h2><div id="rich-journey"><div class="empty">Loading…</div></div>
+    ${players.length > 1 ? '' : `<p class="sub">${who === mine ? "So far it's only you" : `So far it's only ${esc(who.name)}`}. Friends who use the addon can join in too, each from their own Itemdex Sync.</p>`}</section>`;
+  body.innerHTML = html;
+  if (players.length > 1) {
+    const race = () => {
+      $$('.rich-views button', body).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === rich.view)));
+      $('#race-note').textContent = RACE[rich.view].note;
+      drawRace($('#race'), players, rich.view, mine ? mine.id : '');
+    };
+    $('.rich-views', body).addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) { rich.view = b.dataset.view; race(); } });
+    $('#rich-players').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-pick]');
+      if (!row) return;
+      rich.who = row.dataset.pick;
+      history.replaceState(null, '', hashFor('rich', { who: rich.who }));
+      $$('.rich-row.pickable', body).forEach((x) => x.classList.toggle('picked', x === row));
+      loadJourney(players.find((p) => p.id === rich.who), true);
+    });
+    race();
+  }
+  loadJourney(who, false);
+}
+
+async function loadJourney(p, jump) {
+  const seq = ++rich.seq;
+  const you = p.id === myId();
+  $('#rich-name').textContent = you ? 'Your journey' : `${ofThem(p.name)} journey`;
+  const box = $('#rich-journey');
+  box.classList.add('loading');
+  let got;
+  try { got = await api('journey', { id: p.id }); } catch (err) { got = null; if (box.isConnected && seq === rich.seq) box.innerHTML = `<div class="empty error">Couldn't load it: ${esc(err.message)}</div>`; }
+  if (!box.isConnected || seq !== rich.seq) return;
+  box.classList.remove('loading');
+  if (!got) return;
+  box.innerHTML = journeyHtml(got, you ? 'You' : got.name);
+  drawJourney(box, got);
+  if (jump) $('#rich-one').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ------------------------------------------------------------------------------ itemdex
@@ -3759,27 +4243,29 @@ function hoursInLocalOrder() {
 
 // One-series bar chart with a hover tooltip per bar and a table view (dataviz: thin marks, 2px gaps,
 // rounded data ends on the baseline, recessive grid, one hue). Drawn at the width it has, so its text
-// stays readable on a phone. bars: [{label, short: for when the labels don't fit, value|null, tip}]
-function barChart(el, bars, { format, max = null, label = '', unit = '' } = {}) {
-  el._bars = [bars, { format, max, label, unit }];  // to draw again when the window changes
+// stays readable on a phone. bars: [{label, short: for when the labels don't fit, value|null, tip}]. signed: they can go
+// under zero too, and green is up, orange is down.
+function barChart(el, bars, { format, max = null, label = '', unit = '', signed: both = false } = {}) {
+  el._bars = [bars, { format, max, label, unit, signed: both }];  // to draw again when the window changes
   const W = Math.min(1100, Math.max(280, Math.round(el.clientWidth || 760))); const H = 230;
-  const m = { l: format(max ?? 100000).length * 7 + 10, r: 8, t: 10, b: 28 };
   const values = bars.map((b) => b.value).filter((v) => v !== null && v !== undefined);
-  if (!values.length || Math.max(...values) <= 0 && max === null) {
+  if (!values.length || (Math.max(...values) <= 0 && max === null && !both)) {
     el.innerHTML = '<div class="empty">Nothing measured yet: this fills in as snapshots come in.</div>';
     el.classList.add('chart-empty');
     return;
   }
-  const ticks = linearTicks(0, max ?? Math.max(...values), 4);
+  const low = both ? Math.min(0, ...values) : 0;
+  const ticks = linearTicks(low, max ?? Math.max(...values, both ? 100 : 0), 4);
   const top = Math.max(max ?? 0, ticks[ticks.length - 1], ...values);
+  const m = { l: (both ? Math.max(...ticks.map((t) => format(t).length)) : format(max ?? 100000).length) * 7 + 10, r: 8, t: 10, b: 28 };
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label });
-  const y = (v) => m.t + (H - m.t - m.b) * (1 - v / top);
+  const y = (v) => m.t + (H - m.t - m.b) * (1 - (v - low) / (top - low));
   for (const t of ticks) {
     svgEl('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: 'var(--line)', 'stroke-width': 1 }, svg);
     svgEl('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, svg).textContent = format(t);
   }
   const slot = (W - m.l - m.r) / bars.length;
-  const width = Math.max(2, slot - 2);
+  const width = Math.max(2, Math.min(slot - 2, both ? 24 : Infinity));
   const room = (texts) => Math.max(...texts.map((t) => t.length)) * 6.3 + 8;  // about what the longest takes
   const brief = bars.every((b) => b.short) && room(bars.map((b) => b.label)) > slot;
   const names = bars.map((b) => (brief ? b.short : b.label));
@@ -3788,13 +4274,14 @@ function barChart(el, bars, { format, max = null, label = '', unit = '' } = {}) 
   tip.className = 'tooltip';
   tip.hidden = true;
   bars.forEach((b, i) => {
-    const x = m.l + i * slot + 1;
-    const base = H - m.b;
+    const x = m.l + i * slot + (slot - width) / 2;
+    const base = y(0);
     if (b.value) {
       const yy = y(b.value);
-      const r = Math.min(4, width / 2, base - yy);
-      svgEl('path', { d: `M${x},${base}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + width - r}Q${x + width},${yy} ${x + width},${yy + r}V${base}Z`,
-        fill: 'var(--series-1)' }, svg);
+      const r = Math.min(4, width / 2, Math.abs(base - yy)) * (b.value < 0 ? -1 : 1);  // rounded where it ends, up or down
+      const a = Math.abs(r);
+      svgEl('path', { d: `M${x},${base}V${yy + r}Q${x},${yy} ${x + a},${yy}H${x + width - a}Q${x + width},${yy} ${x + width},${yy + r}V${base}Z`,
+        fill: both ? `var(--${b.value < 0 ? 'serious' : 'good'})` : 'var(--series-1)' }, svg);
     }
     if (i % every === 0) svgEl('text', { x: x + width / 2, y: H - 8, 'text-anchor': 'middle' }, svg).textContent = names[i];
     const hit = svgEl('rect', { x: m.l + i * slot, y: m.t, width: slot, height: H - m.t - m.b, fill: 'transparent' }, svg);
@@ -3808,7 +4295,7 @@ function barChart(el, bars, { format, max = null, label = '', unit = '' } = {}) 
     });
     hit.addEventListener('mouseleave', () => { tip.hidden = true; });
   });
-  svgEl('line', { x1: m.l, x2: W - m.r, y1: H - m.b + 0.5, y2: H - m.b + 0.5, stroke: 'var(--axis)', 'stroke-width': 1 }, svg);
+  svgEl('line', { x1: m.l, x2: W - m.r, y1: y(0) + 0.5, y2: y(0) + 0.5, stroke: 'var(--axis)', 'stroke-width': 1 }, svg);
   el.innerHTML = '';
   el.append(svg, tip);
   const rows = bars.map((b) => `<tr><td>${esc(b.label)}</td><td class="num">${b.value === null || b.value === undefined ? '–' : esc(format(b.value))}</td></tr>`).join('');
@@ -3917,7 +4404,7 @@ new ResizeObserver(measureBar).observe($('.topbar'));
 window.addEventListener('resize', debounce(() => {
   const el = $('#chart');
   if (el && el._history) drawChart(el, el._history);
-  $$('.lab-chart').forEach((c) => { if (c._bars) barChart(c, ...c._bars); });
+  $$('.lab-chart').forEach((c) => { if (c._draw) c._draw(); else if (c._bars) barChart(c, ...c._bars); });
 }, 150));
 refreshStatus();
 setInterval(refreshStatus, 60_000);

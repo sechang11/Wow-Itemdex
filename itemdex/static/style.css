@@ -13,6 +13,16 @@
   --series-1: #338ced;     /* market price */
   --series-2: #e76624;     /* lowest listing */
   --series-3: #00a888;     /* flagged deals */
+  /* what somebody's worth: gold (liquid) and things, the same two everywhere, in the game too; then the players' own line
+     colors, in the order they joined. Validated on --surface as well: worst neighbors 10.1 for the color-blind, 27 for others */
+  --liquid: #d28e05;
+  --things: var(--series-1);
+  --player-1: #00a888;
+  --player-2: #e76624;
+  --player-3: #9887ef;
+  --player-4: #0aac23;
+  --player-5: #e24d8b;
+  --player-rest: #7d8792;
   --good: #53c556;         /* price drop = good for buyers */
   --serious: #f18a59;      /* price spike */
   --gold: #f2c94c;
@@ -45,11 +55,11 @@ code { background: var(--surface-2); border: 1px solid var(--line); border-radiu
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; text-decoration: none; }
 .brand-mark { width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe9a6, var(--accent) 45%, #a87b12 100%); box-shadow: 0 0 0 3px rgba(240, 197, 82, 0.12); }
 /* every page, in groups that wrap whole; the page's first letters line up with the brand's */
-.nav-inner { max-width: 1240px; margin: 0 auto; padding: 0 14px 6px; display: flex; flex-wrap: wrap; gap: 2px 8px; }
-.nav-group { display: flex; align-items: center; gap: 1px; }
-.nav-group + .nav-group::before { content: ""; width: 1px; height: 16px; background: var(--line); margin-right: 8px; }
+.nav-inner { max-width: 1240px; margin: 0 auto; padding: 0 16px 6px; display: flex; flex-wrap: wrap; gap: 2px 5px; }
+.nav-group { display: flex; align-items: center; }
+.nav-group + .nav-group::before { content: ""; width: 1px; height: 16px; background: var(--line); margin-right: 5px; }
 .nav-label { color: var(--text-2); font-size: 12px; padding: 0 4px 0 2px; }
-.nav a { text-decoration: none; color: var(--text-2); padding: 4px 10px; border-radius: 6px; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.nav a { text-decoration: none; color: var(--text-2); padding: 4px 8px; border-radius: 6px; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
 .nav a:hover { color: var(--text); background: var(--hover); }
 .nav a.active { color: var(--text); background: var(--surface-2); box-shadow: inset 0 -2px 0 var(--accent); }
 .nav-toggle { display: none; }
@@ -494,9 +504,64 @@ details.howto summary { cursor: pointer; padding: 12px 16px; font-weight: 600; }
 .flip-controls #flip-total { flex: 1; align-self: center; }
 #flip-error { color: var(--serious); margin-bottom: 6px; }
 
-/* Addon page: the shopping list you make yourself, folded; Your bags: your gold over time */
+/* Addon page: the shopping list you make yourself, folded; When to sell: a price over the day */
 details.own-list > summary { padding: 12px 0; color: var(--accent); }
 .steps ul { padding-left: 20px; }
+/* Who's getting rich: a line per player or character, its bar in gold and things, medals like the game's coins */
+.rich-list { list-style: none; margin: 8px 0 4px; padding: 0; }
+.rich-row { display: grid; grid-template-columns: 30px minmax(0, 250px) minmax(0, 1fr) 84px 84px; gap: 14px; align-items: center; padding: 9px 8px;
+  border-bottom: 1px solid var(--line); }
+.rich-row.flat { grid-template-columns: minmax(0, 250px) minmax(0, 1fr) 84px 84px; padding-left: 0; padding-right: 0; }
+.rich-row:last-child { border-bottom: 0; }
+.rich-row.rich-head { padding-top: 4px; padding-bottom: 5px; }
+.rich-row.pickable { cursor: pointer; border-radius: 6px; }
+.rich-row.pickable:hover, .rich-row.picked { background: var(--hover); }
+.rich-row.picked { box-shadow: inset 3px 0 0 var(--accent); }
+.rich-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rich-who .meta { min-width: 0; }
+.rich-who .linkbtn.name { color: var(--text); text-decoration: none; font-size: 15px; }
+.rich-who .linkbtn.name:hover { text-decoration: underline; }
+.rich-who .sub .name { font-weight: 500; }
+.split { display: flex; gap: 2px; height: 12px; width: max(4px, calc(100% * var(--w))); margin-bottom: 3px; }
+.split i { flex: 0 1 0; min-width: 2px; }
+.split i:last-child { border-radius: 0 4px 4px 0; }
+.split .liquid { background: var(--liquid); }
+.split .things { background: var(--things); }
+.medal { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #1a1405; font-weight: 700; font-size: 12.5px;
+  font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35), inset -1px -2px 2px rgba(0, 0, 0, 0.25); }
+.medal.g { background: radial-gradient(circle at 35% 30%, #fff3b0, #f2c94c 50%, #b8860f 100%); }
+.medal.s { background: radial-gradient(circle at 35% 30%, #ffffff, #c9d1d9 50%, #848d97 100%); }
+.medal.c { background: radial-gradient(circle at 35% 30%, #ffd3ad, #d08b5b 50%, #9a5526 100%); }
+.medal.n { background: var(--surface-2); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line); }
+.pill.you { color: #1a1405; background: var(--accent); border-color: var(--accent); }
+.rich-views { margin: 10px 0 4px; flex-wrap: wrap; }
+.rich-tiles { margin: 12px 0; grid-template-columns: repeat(auto-fit, minmax(min(175px, 47%), 1fr)); }
+.small-only { display: none; }
+.rich-tiles .tile { background: var(--surface-2); }
+#rich-one { scroll-margin-top: calc(var(--bar, 82px) + 12px); }
+.lab-body h3 { font-size: 15px; margin: 14px 0 2px; }
+.key.swatch { width: 12px; height: 12px; border-radius: 3px; }
+.chart svg text.strong { fill: var(--text); font-weight: 600; }
+#rich-join:not(:empty) { margin-bottom: 16px; }
+#rich-join .sync-line { margin: 0; }
+.rich-join .addon-get { margin: 8px 0 6px; }
+.rich-join p { margin: 0; max-width: 780px; }
+/* the game's class colors, the darkest ones a little lighter to read on dark */
+.cls-warrior { color: #c69b6d; } .cls-paladin { color: #f48cba; } .cls-hunter { color: #aad372; } .cls-rogue { color: #fff468; } .cls-priest { color: #ffffff; }
+.cls-shaman { color: #3d8eff; } .cls-mage { color: #3fc7eb; } .cls-warlock { color: #8788ee; } .cls-druid { color: #ff7c0a; } .cls-deathknight { color: #e8485f; }
+.cls-monk { color: #00ff98; } .cls-demonhunter { color: #c26be0; } .cls-evoker { color: #45b89d; }
+@media (max-width: 760px) {
+  .rich-row.rich-head { display: none; }
+  .rich-row, .rich-row.flat { grid-template-columns: 30px minmax(0, 1fr) auto; gap: 4px 10px; }
+  .rich-row.flat { grid-template-columns: minmax(0, 1fr) auto; }
+  .rich-row .rich-bar { grid-column: 1 / -1; grid-row: 2; }
+  .rich-row .rich-gain { grid-column: 1 / -1; grid-row: 3; display: flex; justify-content: flex-end; align-items: baseline; gap: 6px; }
+  .small-only { display: block; }
+  .wide-only { display: none; }
+  .rich-tiles .tile { padding: 10px 12px; }
+  .rich-tiles .tile:first-child { grid-column: 1 / -1; }
+  .rich-row .rich-bar + .rich-all { grid-column: -2; grid-row: 1; }
+}
 .gold-line { display: block; width: 100%; height: 70px; margin-top: 10px; }
 .gold-line polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .gold-ends { display: flex; justify-content: space-between; gap: 12px; }

@@ -10,12 +10,13 @@ import threading
 import time
 import traceback
 import webbrowser
+from collections import deque
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import addon, analyze, buying, categories, collect, db, lab, retention, suffixes
+from . import addon, analyze, buying, categories, collect, db, journeys, lab, retention, suffixes
 
 QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"]
 # Equipment slots in body order. Some API inventory types share one in-game slot.
@@ -49,6 +50,30 @@ class BadRequest(ValueError):
 
 class Missing(LookupError):
     pass
+
+
+class TooMany(Exception):
+    pass
+
+
+class Pace:
+    """At most `most` in `seconds` for each of whoever asks: journeys come from other people's PCs."""
+
+    def __init__(self, most: int, seconds: float):
+        self.most, self.seconds, self.seen, self.lock = most, seconds, {}, threading.Lock()
+
+    def take(self, who: str) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            if len(self.seen) > 5000:  # who hasn't been here lately is forgotten
+                self.seen = {k: t for k, t in self.seen.items() if t and t[-1] > now - self.seconds}
+            times = self.seen.setdefault(who, deque())
+            while times and times[0] <= now - self.seconds:
+                times.popleft()
+            if len(times) >= self.most:
+                return False
+            times.append(now)
+            return True
 
 
 def _int(q: dict, key: str, default=None, lo=None, hi=None):
@@ -92,6 +117,12 @@ class Api:
         self.db_path = Path(settings.db_path)
         self.check = check  # collect.CheckNow when this process collects, else None (no Check-now button)
         db.connect(self.db_path).close()  # create the schema once
+        # who's getting rich: players' own data, in its own file; JOURNEY_HIDE takes a player's page off the site
+        self.journeys_path = journeys.beside(self.db_path)
+        journeys.connect(self.journeys_path, init=True).close()
+        self.hidden = frozenset(filter(None, re.split(r"[\s,]+", os.environ.get("JOURNEY_HIDE", ""))))
+        self.sends, self.joins = Pace(40, 600), Pace(10, 86400)
+        self.rich, self.rich_new, self.rich_lock = (None, 0.0, 0.0), False, threading.Lock()  # see get_journeys
 
     def handle(self, route: str, q: dict):
         name = route.replace("/", "_")
@@ -802,6 +833,51 @@ class Api:
         with closing(db.connect(self.db_path, init=False)) as conn:
             return addon.bag_prices(conn, body["items"])
 
+    # --- who's getting rich: the players who joined in with Itemdex Sync, see journeys.py ------
+
+    def get_journeys(self, conn, q):
+        """Everybody who joined in, the richest first. Worked out once for all who ask: again after a minute, and when
+        somebody sent something. (Should that ever take long, not at every send.)"""
+        with self.rich_lock:
+            got, at, took = self.rich
+            start = time.monotonic()
+            if got is None or start - at > 60 or self.rich_new and (took < 0.5 or start - at > 10 * took):
+                self.rich_new = False
+                with closing(journeys.connect(self.journeys_path)) as own:
+                    got = journeys.everyone(own, hide=self.hidden)
+                end = time.monotonic()
+                self.rich = got, end, end - start
+            return got
+
+    def get_journey(self, conn, q):
+        """One player's journey (`id`), with each character's own."""
+        with closing(journeys.connect(self.journeys_path)) as own:
+            got = journeys.one(own, q.get("id") or "", hide=self.hidden)
+        if got is None:
+            raise Missing("nobody by that id has joined in (or they left)")
+        return got
+
+    def journey(self, body, sender: str) -> dict:
+        """What an Itemdex Sync sends for a player who joined in (POST /api/journey)."""
+        if not self.sends.take(sender):
+            raise TooMany("too many journeys from here at once: try again in ten minutes")
+        with closing(journeys.connect(self.journeys_path)) as own:
+            known = own.execute("SELECT 1 FROM players WHERE id = ?", (journeys.player_id(body),)).fetchone()
+            if not known and not self.joins.take(sender):
+                raise TooMany("too many new players from here today: try again tomorrow")
+            saved = journeys.save(own, body)
+        self.rich_new = True
+        return saved
+
+    def leave(self, body, sender: str) -> dict:
+        """Deletes a player's journey, at their own request (POST /api/journey/leave)."""
+        if not self.sends.take(sender):
+            raise TooMany("too many requests from here at once: try again in ten minutes")
+        with closing(journeys.connect(self.journeys_path)) as own:
+            left = journeys.leave(own, body)
+        self.rich_new = True
+        return left
+
     # --- the Lab: market statistics for trading experiments, see lab.py ---------------------
 
     def get_lab_top(self, conn, q):
@@ -927,8 +1003,8 @@ def make_handler(api: Api):
                 self.wfile.write(body)
 
         def do_POST(self):
-            """What the site does on request: check Blizzard for a new snapshot now, and make the
-            addon's data file for a shopping list."""
+            """What the site does on request: check Blizzard for a new snapshot now, make the addon's data file
+            for a shopping list, price what's in your bags, and keep the journeys of those who joined in."""
             path = urlsplit(self.path).path
             if path == "/api/check":
                 try:
@@ -938,7 +1014,7 @@ def make_handler(api: Api):
                 except Exception:  # noqa: BLE001 - report, don't kill the server
                     traceback.print_exc()
                     return self._json(500, {"error": "internal error (details in the server console)"})
-            if path not in ("/api/addon/data", "/api/bags"):
+            if path not in ("/api/addon/data", "/api/bags", "/api/journey", "/api/journey/leave"):
                 return self._json(404, {"error": "not found"})
             length = int(self.headers.get("Content-Length") or 0)
             if not 0 < length <= MAX_POST:
@@ -947,15 +1023,25 @@ def make_handler(api: Api):
                 body = json.loads(self.rfile.read(length))
                 if path == "/api/bags":
                     return self._json(200, api.bag_prices(body))
+                if path.startswith("/api/journey"):
+                    return self._json(200, (api.leave if path.endswith("/leave") else api.journey)(body, self._sender()))
                 text, synced = api.addon_data(body)
             except (ValueError, TypeError, AttributeError) as e:
                 return self._json(400, {"error": str(e) or "bad request"})
             except LookupError as e:
                 return self._json(404, {"error": str(e)})
+            except TooMany as e:
+                return self._json(429, {"error": str(e)})
             except Exception:  # noqa: BLE001 - report, don't kill the server
                 traceback.print_exc()
                 return self._json(500, {"error": "internal error (details in the server console)"})
             self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8", filename="Data.lua", synced=synced)
+
+        def _sender(self) -> str:
+            """Where a request comes from, to keep one from flooding the site. Only counted, never stored."""
+            if os.environ.get("RAILWAY_PUBLIC_DOMAIN") and self.headers.get("X-Real-IP"):  # Railway's proxy says
+                return self.headers["X-Real-IP"]
+            return self.client_address[0]
 
         def _site(self) -> str:
             """This website's address, for Itemdex Sync to call: the public one, or where it was asked."""
@@ -1018,6 +1104,10 @@ def _enforce_retention(db_path: Path, settings) -> None:
                 removed = retention.enforce(conn, settings)
             if removed:
                 print(f"  30-day limit: removed {retention.describe(removed)}")
+            with closing(journeys.connect(journeys.beside(db_path), init=True)) as conn:
+                gone = journeys.prune(conn)
+            if gone:
+                print(f"  journeys: {gone} deleted, silent for {journeys.SILENT // journeys.DAY} days")
         except sqlite3.Error as e:
             print(f"  30-day limit check failed, will retry: {e}")
         time.sleep(600)

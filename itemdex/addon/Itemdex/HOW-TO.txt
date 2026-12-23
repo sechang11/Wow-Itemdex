@@ -72,6 +72,8 @@ Press the big button. The line over it always says what the next press does, for
 or    Next: buy 1 x Gypsy Tunic of the Eagle at 1g 5s each = 1g 5s
       Should sell for about 2g each
 Don't want that one? Skip leaves it out for this visit.
+The card under the list shows that next thing: its picture, its item level and what's on it, so you needn't
+hover over it. Once it's posted, the light goes on to the next line, and the card with it.
 
 ABOUT TWICE A DAY, AT ANY TIME
 - Empty the mailbox: your gold is in it, what you bought, and what came back.
@@ -95,8 +97,7 @@ YOUR GOLD
   "Keep 3g" changes that: click for more, right-click for less.
 - "Limit 40" is how many things you'd have to sell at most: auctions, what's ticked in your bags, and
   what's in your mailbox. With that many it stops buying until some have sold.
-- It notes your gold at every visit. The website's Your bags page draws it, once the game has saved
-  (Refresh, /reload or logout).
+- What you're worth in all, and how fast that grows: the Wealth tab (below).
 
 
 SELLING (Sell tab)
@@ -130,12 +131,18 @@ SELLING (Sell tab)
       List today   what it goes up at now
       Lowest now   the cheapest anyone else asks for this very item
       Average      what it sells for; "~" in front: an estimate; a grey "?" in front: a rough guess
-  At its end: the item level (weapons and armor), and how long you've had it: orange from 3 days on, red
-  from 7.
-- Start where you like. Click any line, ticked or not, and it's the next one. Then just press on: after it comes
-  the next ticked line below, and the page stays with you. After an X you posted yourself, the X's below it come
-  up too, at their grey prices. By itself the button never posts an X.
-- "Sort" under the list: check marks on top, X's on top, what you've had the longest on top, or as in your bags.
+  Under its name, in gold: the item level (weapons and armor). At its end: how long you've had it, orange from
+  3 days on, red from 7.
+- Start where you like. Click any line, ticked or not, and it's the next one. Then just press on: after each post
+  the light goes on to the next line below, and the page stays with you. That's the next ticked one. After one
+  without a tick that you picked yourself, the ones below without a tick come up too (not what you unticked), and
+  after an X you posted yourself, the X's below it, at their grey prices. By itself the button never posts an X.
+- Click a column's name to sort by it. Click it again for the check marks on top:
+      List today   the highest price on top
+      Lowest now   what nobody else sells ("none") on top: it's scarce, so it goes up for half more
+      Average      what sells for the most on top
+  "Sort", under the list, has those and more: X's on top, what you've had the longest, the highest item level, by
+  name, or as in your bags.
 - "Tidy bags" does it in your bags, too: what's ready to sell sits together, then the X's, then what's for a vendor.
   What you haven't ticked stays where it is.
 - One bag only: click its button under the list ("All" shows every bag again).
@@ -162,6 +169,21 @@ WHAT HASN'T SOLD (Unsold tab)
 - Open your mailbox now and then: only there can Itemdex see what sold and what came back.
 
 
+WHAT YOU'RE WORTH (Wealth tab)
+- One number for all your characters that use Itemdex, and how it grew: in 24 hours, in 7 days, and since it began.
+      Gold     what's on you and in your mailbox. You can spend it now.
+      Things   about what your things would bring, after the auction house's cut: what's in your bags, your
+               mailbox and your bank (as you last saw it), and what's up for sale.
+- It's careful about things. They count at what the same things sold for, or at what a vendor pays if that's more.
+  What Itemdex bought counts at what you paid until it sells, so buying a lot doesn't make you look rich. What's
+  bound to you doesn't count: you can't sell it.
+- Open your mailbox once. Before that Itemdex hasn't seen all you have, and the chart doesn't start.
+- Each bar is an hour, or more when there's more to show. Point at one to see its numbers.
+- /itemdex worth opens it anywhere. The website draws it, too, on Your bags.
+- Who's getting rich? On that page of the website you and your friends can see how everyone is doing. You're only
+  on it if you join in: click "Join in" in the window of Itemdex Sync.
+
+
 BUYING (Buy tab)
 - What it buys: things that sell at least 4 times in 10, for at least 30% more than they cost, after the
   auction house's cut and the deposits. A little of each: one of a piece of gear, and of cloth or ore no
@@ -180,10 +202,11 @@ THE WINDOW'S OTHER BUTTONS
   Scan bags / Scan list     Checks the prices again. It never buys or posts.
   Save / Refresh            Same as /reload: the game saves what Itemdex noted (your bags, auctions and
                             gold) and loads the newest prices. "Refresh" shows when newer ones are in.
-  Sort                      Under the Sell list: which lines are on top.
+  Sort                      Under the Sell list: which lines are on top. A click on a column's name sorts by that.
   Tidy bags                 Puts what's ready to sell together in your bags, then the X's.
   ?                         Prints the settings and commands in chat.
   The corner                Drag it for a bigger window. The mouse wheel turns the pages.
+  The number in the title   The version you have. Older than the website's? Click Refresh, or type /reload.
 
 
 SLASH COMMANDS (defaults in brackets)
@@ -194,9 +217,11 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex undercut 1      how many copper under the cheapest [1]
   /itemdex gear on         tick your own weapons and armor to sell, too [off]
   /itemdex autoscan off    don't search by itself when the auction house opens [on]
-  /itemdex sort waits      order the Sell list: ready, waits (X's first), old (longest first) or bag [ready]
+  /itemdex sort alone      order the Sell list: ready, waits (X's first), alone (what nobody else sells first),
+                           price, average, old (longest first), level, name or bag [ready]
   /itemdex tidy            put what's ready to sell together in your bags, then the X's
   /itemdex unsold          what hasn't sold yet, and how long you've had it
+  /itemdex worth           what you're worth, and how it grows
   /itemdex patient on      hold out for more, as before version 3: 150% of the average when nobody else
                            sells one, and nothing at all while others sell within 10% of it. Bags fill
                            up faster [off]. /itemdex high 150 and /itemdex band 10 are its numbers
@@ -281,7 +306,9 @@ after the cut), "Auction expired" and "Auction canceled". Each mail counts once,
 open the mailbox, and taking the gold or the items out doesn't undo it. Mail about an auction you
 posted some other way (the auction house's own Sell tab) goes on the list too. It keeps 30 days,
 and nobody else's name, not even a buyer's. Under "held" (since 3.2) it keeps what hasn't sold, and since
-when you've had it: the Unsold tab.
+when you've had it: the Unsold tab. And under "gold" and "journeys" (since 3.3) what each character was worth over
+time, by the hour at most: the Wealth tab. That file stays on your PC. Only what you're worth ever goes further, and
+only if you join in on Who's getting rich? with Itemdex Sync.
 
 To see them on the website:
   1. In game, open your mailbox. Itemdex says in chat what it found, e.g.
@@ -293,11 +320,11 @@ To see them on the website:
      open "Rather pick the file yourself?" and pick
        World of Warcraft\_forever_\WTF\Account\<your account>\SavedVariables\Itemdex.lua
      (not the Itemdex.lua in Interface\AddOns), again whenever you want it fresh.
-Your browser reads the file: only the item numbers go to the website. It lists each item in
-your bags with its usual price on your faction's auction house, the cheapest listing, sales per
+Your browser reads the file: only the item numbers go to the website. First comes what you're worth, over
+time. It lists each item in your bags with its usual price on your faction's auction house, the cheapest listing, sales per
 day, and how much more it would net at Blackwater after its 15% cut (Alliance and Horde never
 trade, so the other faction's house isn't offered). Under that, Your auctions: when each went up,
 its price against the usual price, what happened (sold, sold 15 of 40, expired, canceled, on sale,
 or ended with its mail not read yet) and what came to you; and in all, how many sold and came back,
-the gold that came to you after the cut, and the deposits lost. On top, our experiment: how much of
+the gold that came to you after the cut, and the deposits lost. Over your bags, our experiment: how much of
 what the addon listed sold, and at what price, against what we expected. "Copy results" copies it.
