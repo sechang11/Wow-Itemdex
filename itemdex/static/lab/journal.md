@@ -24,6 +24,10 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **What we expect, before the first one:** 10g or a little more in four days, looking in twice a day, with some 70 clicks, and 1 in 8 loses gold. Fast money makes about twice as much per click. So this one is for finding out whether you're right, and we know after three.
 
+**Buy straight from the list (addon 3.5).** You asked for it: every line on the Buy tab has a Buy button of its own now, and says what the thing costs, what it should sell for and what that leaves you. A click on a line makes it the next one for the big button. And your own idea works too: a double-click looks for it in the auction house's own window.
+
+**It remembers.** You noticed that it looked everything up again each time you came back from the mailbox. Now the prices are still there. What's older than ten minutes it checks again quietly, one thing at a time, as others may have bought or sold in the meantime: an X can turn into a check mark, and a cheap one can come up. How it prices things stays the same, so E5 goes on as it was.
+
 **Blizzard's clock moved.** Since 22 December, 16:15 UTC, new prices come at about :16 past the hour, not :32. The site follows by itself. Only *When to sell* counted some of them in the hour next to the right one; that's fixed.
 
 ## Day 5: Tuesday 2026-12-22

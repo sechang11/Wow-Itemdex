@@ -18,7 +18,7 @@ The AI does the thinking: what to buy, at what price, and where to sell it. You 
    - The page needs to be connected to Itemdex Sync once, on the [Addon page](#/addon). Without the program, the same pages have a download instead: save it in the Itemdex addon folder, named exactly `Data.lua` and replacing the old one.
 2. **In game:** open the auction house and press the big button, or [your key for it](#/addon), one press per thing.
    - **It sells first.** What's ticked goes up, 1 copper under the cheapest; what would go for less than its average waits (an X). The box over the list ticks every line, a bag's button under it shows that bag only, and clicking a line starts there.
-   - **Then it buys** down the list. The line over the button says what the next press does, like "Next: buy 1 x Gypsy Tunic of the Eagle at 1g 5s". A stack takes one press too, unless its final price is higher than the button said: then the button asks again, with the new price. **Skip** leaves one out.
+   - **Then it buys** down the list. The line over the button says what the next press does, like "Next: buy Gypsy Tunic of the Eagle for 1g 5s". Rather this one than that? Every line on the Buy tab has its own **Buy** button. A stack takes one press too, unless its final price is higher than the button said: then the button asks again, with the new price. **Skip** leaves one out.
    - **It keeps 3g back** for deposits, and stops buying once you have 40 things to sell. Both are buttons on the Buy tab.
    - No addon can do a whole list in one press: the game takes one buy or post per click or key press.
    - Click **Save** when you're done. It's a `/reload`, which is when the game saves what the addon noted.

@@ -318,17 +318,29 @@ has it (`/downloads/ItemdexSync.zip`, with the site's address in `site.txt`), `I
    Save the file in the Itemdex folder named exactly `Data.lua` (replacing the old one), and type
    `/reload` in game.
 3. At the auction house the Itemdex window opens and searches by itself. Each purchase or post is
-   one click; stackable goods take a second click to confirm the final price.
+   one click; stackable goods take a second one only when the final price is higher than the button said.
 
 ### At the auction house
 
-**Buying** (*Buy* tab): the line under the list says what the next click does, e.g. "Next: buy 3 x
-Runecloth at 1g 18s each = 3g 54s". Click **Buy**, or **Skip** it. For stackable goods the game
+**Buying** (*Buy* tab): since 3.5 every line has a **Buy** button of its own (`buy.Now`), and says what it costs, what it
+should sell for and what that leaves. The big button buys the lit line, and the line under the list says what its next click
+does, e.g. "Next: buy 3 x Runecloth at 1g 18s each = 3g 54s". A click on a line lights it (`buy.Clicked`), and the light goes on
+down from there; one that's still to be looked up goes first then; one you skipped comes back. A double-click looks for the thing in
+the auction house's own window (`ui.LookFor`: its search box and its search, as if you typed the name). A line's button works past
+the limit of things to sell, too: that limit is for the big one. **Skip** leaves a line out. For stackable goods the game
 first quotes the final price: at what the button said or less it's bought, above it the button turns
 into **Confirm 3g 60s**. The addon cancels the quote if it's over your max, more than 5% above what
 the scan showed (the game's own rule), over a budget or over the gold you can spend. A purchase counts
 only when the game confirms it. The automatic list (`buying.quick`, `GET /api/quick`) goes by expected
 profit ÷ (its share of your gold + its share of the room left under your limit), worked out in the game.
+
+**What it remembers** (3.5): every search's answer, by auction house key (`search.Remember`, `search.Recall`), until you
+`/reload`, and for an hour at most. So coming back from the mailbox costs no searches, and what you bought has its price at once,
+from the search that found it. Up to ten minutes old it's used as it is; older, it shows at once and is checked again quietly
+(`search.Ahead`): first the line under your mouse and what's next, then, one every three seconds, what waits with an X and the rest
+of the list, never while you press buttons or search for something yourself. An auction is bought only when it was seen this visit, and
+nothing is posted at a price over ten minutes old. **Scan** looks everything up anew. Searches step aside when your mouse gets to a
+button that sells or buys (`My.PressDue`), as the auction house takes one request at a time.
 
 **Selling** (*Sell* tab, where the window opens): everything in your bags that can be auctioned,
 priced item by item. What Itemdex bought, trade goods, consumables and anything in the sell plan start

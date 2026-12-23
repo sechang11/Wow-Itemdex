@@ -65,13 +65,15 @@ Open the auction house. The Itemdex window opens next to it and checks prices by
 in your bags, then what's worth buying. While it searches, the auction house window's own list may
 change; that's Itemdex. Drag the window anywhere: it remembers. Escape closes it, and the "Itemdex"
 button under the auction house window opens it again.
+Off to the mailbox? It remembers the prices, too: come back, and they're still there. What's older than ten
+minutes it checks again by itself, one thing at a time, while you go on. New prices (Refresh) start afresh.
 
 Press the big button. The line over it always says what the next press does, for example
       Next: post 20 x Thorium Ore at 1g 99s each (24 Hours)
       1c under the cheapest, 2g 0s 0c
-or    Next: buy 1 x Gypsy Tunic of the Eagle at 1g 5s each = 1g 5s
-      Should sell for about 2g each
-Don't want that one? Skip leaves it out for this visit.
+or    Next: buy Gypsy Tunic of the Eagle for 1g 5s
+      Should sell for about 2g
+Don't want that one? Skip leaves it out for this visit. (A click on its line brings it back.)
 The card under the list shows that next thing: its picture, its item level and what's on it, so you needn't
 hover over it. Once it's posted, the light goes on to the next line, and the card with it.
 
@@ -185,6 +187,14 @@ WHAT YOU'RE WORTH (Wealth tab)
 
 
 BUYING (Buy tab)
+- Buy right from the list: every line has a Buy button of its own. It buys that one, there and then.
+- Or let the big button do it: it buys the lit line, then the light goes on to the one below. Click a line to light it
+  and go on from there.
+- Each line says what it costs, what it should sell for, and about what that leaves you (after the auction house's cut,
+  and counting that not everything sells).
+- Want to look for yourself? Double-click a line: the auction house's own window searches for that thing.
+- An hourglass: it's still being looked up. Click it, and it goes first. Grey, without a button: nothing cheap enough
+  is up right now; the line says what the cheapest one asks.
 - What it buys: things that sell at least 4 times in 10, for at least 30% more than they cost, after the
   auction house's cut and the deposits. A little of each: one of a piece of gear, and of cloth or ore no
   more than sells in half a day. The list is made anew every hour.
@@ -218,7 +228,8 @@ CORNER A SUFFIX (Corner tab, an experiment)
 
 
 THE WINDOW'S OTHER BUTTONS
-  Scan bags / Scan list     Checks the prices again. It never buys or posts.
+  Scan bags / Scan list     Looks everything up again, now. You seldom need it: Itemdex remembers what it looked
+                            up, and checks what's older than ten minutes by itself. It never buys or posts.
   Save / Refresh            Same as /reload: the game saves what Itemdex noted (your bags, auctions and
                             gold) and loads the newest prices. "Refresh" shows when newer ones are in.
   Sort                      Under the Sell list: which lines are on top. A click on a column's name sorts by that.
@@ -261,14 +272,20 @@ MESSAGES
   "You still have what your list wants, unsold"
         An hourly list wants no more of what Itemdex bought before and you haven't sold. Sell it, then
         open your mailbox so Itemdex sees it sold.
-  "Scan done: 5 to buy"                       Click Buy.
+  "Scan done: 5 to buy"                       Click Buy: the big button, or the one on a line.
+  "5 to buy. Prices from your last look, 25 min ago: Itemdex checks them again while you go on"
+        What it looked up at your last visit is still there. Just go on.
+  "One moment: is ... still there? Click again to buy it."
+        It was up a while ago, so it's looked up once more first. That takes half a second.
+  "... is gone: somebody was faster."         On to the next one, or the next cheapest, if there's another.
   "Bought 3 x Runecloth for 3g 54s"          Done. It's in your mailbox.
   "the price went up...", "the price jumped...", "isn't for sale at that price any more",
   "didn't go through", "The auction house refused..."
         Nothing was bought. Click Scan list to check prices again.
   "The price quote ran out"                   Click Buy for a fresh quote.
   "You have 42 things to sell already (your limit: 40)"
-        Sell first, or raise the limit: the "Limit 40" button on the Buy tab.
+        The big button buys no more until some have sold. Want one anyway? The Buy button on its line still works.
+        Or raise the limit: the "Limit 40" button on the Buy tab.
   "What's left costs more than the 2g you can spend (Itemdex keeps 3g for deposits)"
         Sell something, or keep less back: the "Keep 3g" button on the Buy tab.
   "What's left on your list costs more than your budget has left", "budget ... is used up"
@@ -306,7 +323,8 @@ MESSAGES
                                               Skip it.
   "You have 15 x ... now. Check the line above, then click Sell again."
         Your bags changed since the check. Nothing was posted.
-  "The price for ... is over 10 minutes old; checking it again"   Click Sell once it shows a price.
+  "One moment: the price for ... is from 12 min ago, so it's looked up again. Then click Sell."
+        Somebody may be cheaper by now. It takes half a second.
   "The auction house isn't taking new auctions right now"          Maintenance is coming.
   "This visit: bought ... Type /reload to save"
         The game saves addon data only on /reload or logout. If the game crashes first, Itemdex

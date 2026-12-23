@@ -1209,6 +1209,9 @@ async function renderAddon(params, seq) {
           <li><b>Your gold:</b> it keeps 3g back for the auction house's deposits and may use the rest.</li>
           <li><b>Your bags:</b> it stops buying once you have 40 things to sell, counting auctions, bags and mail. Change both
             numbers with the two buttons on its <i>Buy</i> tab.</li>
+          <li><b>Buy what you like:</b> on the <i>Buy</i> tab every line has its own <b>Buy</b> button. Click a line, and the big button goes on
+            from there. Double-click it to look for that thing in the auction house's own window.</li>
+          <li><b>Off to the mailbox?</b> It remembers the prices it looked up. Come back, and they're still there.</li>
           <li><b>What it sells:</b> what's ticked. That's everything it bought, and cloth, ore, herbs and the like. Your own gear starts
             unticked. The box over the list ticks it all.</li>
           <li><b>When:</b> any time will do, about twice a day: auctions last 24 hours. Only potions, elixirs, flasks and food are worth keeping for the evening: <a href="#/when">see why</a>.</li>
