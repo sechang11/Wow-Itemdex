@@ -221,9 +221,9 @@ class BuyingTests(unittest.TestCase):
             self.conn.rollback()
 
     def test_what_the_addon_sells_to_a_vendor_is_worth_what_one_pays(self):
-        # from 30% of the usual price on for gear that hardly sells, from 80% for what stacks
+        # from 50% of what it's worth on for gear that hardly sells, from 80% for what stacks
         try:
-            for tunic, silk, vendor in ((5_900, 159, False), (6_000, 160, True)):
+            for tunic, silk, vendor in ((9_900, 159, False), (10_000, 160, True)):
                 self.conn.execute("UPDATE items SET sell_price = ? WHERE id = ?", (tunic, TUNIC))
                 self.conn.execute("UPDATE items SET sell_price = ? WHERE id = ?", (silk, SILK))
                 rows = self.rows()
@@ -496,7 +496,7 @@ class BuyingTests(unittest.TestCase):
                     self.assertIn(f' pick = "{pick}",', r.read().decode("utf-8"))
             top = quick["rows"][0]
             self.assertIn(f"hold = {top['cap']}, gain = {top['profit']}, sells = {top['resale']}, "
-                          f"usual = {top['ways']['usual']['price']} }},", text)
+                          f"usual = {top['ways']['usual']['price']}, chance = {top['chance']:.2f} }},", text)
             with urllib.request.urlopen(f"{base}quick?source={self.source}", timeout=10) as r:  # the Addon page's preview
                 shown = json.loads(r.read())
             self.assertEqual([r["name"] for r in shown["rows"]], [r["name"] for r in quick["rows"]])

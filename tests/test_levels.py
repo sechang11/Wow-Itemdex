@@ -234,21 +234,52 @@ class LevelsTests(unittest.TestCase):
         self.assertEqual(self.lot(got["rows"])["ways"]["levels"]["above"]["level"], 38)
         text, _ = self.api.addon_sync({"source": str(self.source), "basket": "auto"})
         entry = next(line for line in text.splitlines() if "Huntsman's Tunic of the Eagle" in line and "max = " in line)
-        self.assertIn("sells = 15000, usual = 100000, near = { 30, 20000, 38, 30000 } }", entry)
+        self.assertRegex(entry, r"sells = 15000, usual = 100000, chance = 0\.\d\d, near = \{ 30, 20000, 38, 30000 \} \}")
 
     def test_not_on_the_automatic_list_when_the_addon_would_hold_it_back(self):
-        # two others at 5g and 10g: 5g is under three quarters of its usual 10g, so once bought it would only wait
-        self.day(lambda h: [100_000] + [5_000, 50_000] * (h == 12))
+        # Usually listed at 10g, but the same suffix goes for 2g and 3g a level down and up: worth about 3g 20s. Of the two others
+        # the cheapest asks 2g 40s: under three quarters of that, so once bought it would only wait
+        self.day(lambda h: [100_000] + [5_000, 24_000] * (h == 12))
         self.sells_well()
         self.assertEqual(self.lot(buying.plan(self.conn, self.source)["rows"])["verdict"], "buy")
         self.assertIsNone(self.lot(buying.quick(self.conn, self.source)["rows"]))
-        self.assertTrue(addon.would_wait(49_999, 100_000, False, True, False))
+        worth = addon.value(100_000, 20_000, 30_000)
+        self.assertEqual(round(worth), 32_269)
+        self.assertTrue(addon.would_wait(23_999, worth, False, True, False))
+        self.day(lambda h: [100_000] + [5_000, 25_000] * (h == 12))  # 2g 50s is enough
+        self.sells_well()
+        self.assertIsNotNone(self.lot(buying.quick(self.conn, self.source)["rows"]))
 
-    def test_nor_without_an_average_for_the_addon_to_go_by(self):
-        self.day(lambda h: [5_000] if h == 12 else [])  # new: the addon couldn't price it once it's yours
+    def test_a_new_green_is_on_it_too(self):
+        # nobody ever listed one: the addon prices it by the levels around it once it's yours (3.6 on)
+        self.day(lambda h: [5_000] if h == 12 else [])
         self.sells_well()
         self.assertEqual(self.lot(buying.plan(self.conn, self.source)["rows"])["verdict"], "buy")
-        self.assertIsNone(self.lot(buying.quick(self.conn, self.source)["rows"]))
+        lot = self.lot(buying.quick(self.conn, self.source)["rows"])
+        self.assertEqual((lot["resale_basis"], lot["ways"]["usual"]), ("levels", None))
+        text, _ = self.api.addon_sync({"source": str(self.source), "basket": "auto"})
+        self.assertIn("Huntsman's Tunic of the Eagle", text)
+
+    def test_what_your_bags_say_a_green_is_worth(self):
+        # listed at 10g all day long, and the same suffix goes for 2g and 3g a level down and up
+        with self.conn:
+            self.conn.execute("UPDATE items SET item_level = required_level + 5")
+        self.day(lambda h: [100_000])
+
+        def here():
+            found = addon.bag_prices(self.conn, [{"id": MINE, "bonus": [EAGLE]}, {"id": ORE}])
+            got = found["items"][f"{MINE}:{EAGLE}"]["houses"][str(self.source)]
+            return got["worth"], got["value"], got["basis"]
+        self.assertEqual(here(), (100_000, round(addon.value(100_000, 20_000, 30_000)), "regular"))
+        # the addon works out the same from its file: the levels around it in `similar`
+        text = addon.data_file(self.conn, self.source, [], 0)
+        group = text[text.index('["4:2:INVTYPE_CHEST:2:12718"] = {'):].split("\n")[0]
+        for level, price in ((30, 20_000), (38, 30_000)):
+            self.assertIn(f"[{level}] = {{ n = 1, avg = {price},", group)
+        with self.conn:  # enough sold last week to know: that's what it's worth
+            self.conn.execute("INSERT OR REPLACE INTO sold_week (source_id, variant_id, item_id, taken_at, sale_price, sold7, sold_day, normal) "
+                              "VALUES (?, ?, ?, ?, 45000, 7, 1, 100000)", (self.source, self.row()["variant_id"], MINE, T0))
+        self.assertEqual(here(), (100_000, 45_000, "sales"))
 
     def test_a_proven_price_never_counts_for_more_than_the_levels(self):
         self.day(lambda h: [60_000, 61_000, 62_000] + [12_000] * (h == 12))

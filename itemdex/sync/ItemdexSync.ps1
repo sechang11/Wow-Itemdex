@@ -28,7 +28,7 @@ param(
   [string]$Next            # the version before this one, which has just updated itself and is on its way out
 )
 
-$Version = '1.4.0'
+$Version = '1.4.1'
 $ErrorActionPreference = 'Stop'
 $Script = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Script
@@ -1427,10 +1427,15 @@ $Hints = @(
   "Click any line on the Sell tab to start there. Then just press on: the page stays with you.",
   "An X waits for a better price. Half of them can go up again within a day.",
   "Empty your mailbox before you sell: your gold is in it, and what came back.",
-  "Nobody else sells one? Then it's scarce, and goes up for half more than usual.",
+  "Nobody else sells one? Then it's scarce: a green goes up for about double, or half more over level 40.",
   "Give the big button a key: Options, Keybindings, AddOns, Itemdex.",
-  "You think it's worth more? Press +10% next to the big button. Right-click makes it 50%.",
-  "Tidy bags puts what's ready to sell together in your bags, then the X's.",
+  "You think it's worth more? Type your price in the box next to the big button, or press +10%.",
+  "Back from the mailbox? What you took out is on top of the Sell list, marked new.",
+  "Where is it in your bags? Point at its line on the Sell tab, and it lights up.",
+  "Click a thing in your bags with the Sell tab open, and the list goes to its line.",
+  "Tidy bags sorts your bags: what's ready to sell first, or by suffix and then type.",
+  "Undercut? The Auctions tab shows it in red. Leave it up: 4 in 10 of those still sell.",
+  "Sold a day: click that column's name on the Sell tab, and what sells fastest is on top.",
   "Lost track of what you have? The Unsold tab shows it all, the oldest first.",
   "Going past a vendor? Open them: Itemdex says in chat what to sell there.",
   "Potions, elixirs, flasks and food bring more in the evening. The rest sells at any time.",

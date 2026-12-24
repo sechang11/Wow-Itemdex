@@ -2,6 +2,18 @@
 
 What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
 
+## Day 7: Thursday 2026-12-24
+
+**Has somebody undercut you? (addon 3.6, live since today.)** You asked for your auctions on the website, with a color when somebody went under you, and whether the addon should have a tab for it. Yes: the auction house's own Auctions tab lists what you have up, but not whether somebody asks less. So the new **Auctions** tab says it for each one. Red: undercut, and by how much. Green: yours is the cheapest. Gold: nobody else has one up. A red number on the tab says how many are undercut without opening it. And [Your auctions](#/auctions) here shows the same while you're not playing: it looks again with every new hour of prices.
+
+**What do you do about a red one? Nothing.** We followed 128,000 greens at the Alliance auction house from the 17th to the 23rd, hour by hour. Of those that were alone when they went up, 6 in 10 got undercut within a day, so it isn't bad luck, it's normal. And 4 in 10 of the undercut ones still sold before their day was over: the cheaper one goes first, and then yours is next. Taking one down loses its deposit, and the one you put up again gets undercut, too. There's a **Cancel** button all the same, for when you want a thing back. The numbers are in the [playbook](#/lab?tab=playbook&at=Undercut).
+
+**Does it sell at all?** Your idea, too: **Sold a day** is a column of its own now, right in the Sell window. 2.1 is about two a day, 0.5 one every two days, and a grey 0 says none sold all week. A click on its name puts what sells fastest on top. The website has it on [Your bags](#/bags) and Your auctions.
+
+**What we haven't seen yet:** how the real game answers. All of this ran in our stand-in for it only. If the Auctions tab stays empty, or keeps saying *looking...*, tell us.
+
+**Next:** as before. Twice a day: empty the mailbox, press until it says *All done*, and leave the red ones up. Around the 26th, send us *Copy results* from Your bags.
+
 ## Day 6: Wednesday 2026-12-23
 
 **Two more ways to spot a cheap green.** You told us how you shop. **One:** look at the same suffix a level down and a level up. Way cheaper than both? Then it's cheap. **Two:** look at the others for sale. Three are up, and one costs way less than the other two? Cheap. And in both cases it has to be under our average as well.
@@ -29,6 +41,20 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 **It remembers.** You noticed that it looked everything up again each time you came back from the mailbox. Now the prices are still there. What's older than ten minutes it checks again quietly, one thing at a time, as others may have bought or sold in the meantime: an X can turn into a check mark, and a cheap one can come up. How it prices things stays the same, so E5 goes on as it was.
 
 **Blizzard's clock moved.** Since 22 December, 16:15 UTC, new prices come at about :16 past the hour, not :32. The site follows by itself. Only *When to sell* counted some of them in the hour next to the right one; that's fixed.
+
+**You were right about the X's (addon 3.6).** You sorted by what nobody else sells, found a lot of X's there, and put them up for more all the same. We checked with 88,410 greens nobody else had up since the 17th: 7 in 10 got an X, and more than half of those were wrong. The rule said "a vendor pays 30% of its usual price, so sell it to one". That number came from greens other people were selling, too. When you're the only one, they bring about twice what the vendor pays. Now a vendor has to pay 60% of what it's worth, and two in three of those greens go up.
+
+**And you were right to ask more.** On the same greens, double beat half more for everything up to level 40; over that, half more did best. Together with the X's that's 27% more gold on paper. The other side of it: a green at double sells about 1 time in 3 a day, so more of them come back. That's fine, as the listing fee is small.
+
+**What about the check marks you don't agree with?** Most of those go up 1 copper under somebody else. On paper 3 to 6 in 10 of those sell within a day at about what the thing is worth, so they aren't mistakes. But you can see for yourself on the 29th: every price you set by hand is counted apart from Itemdex's own, so *Copy results* will say which of you sold better.
+
+**Why Buy sometimes did nothing.** Three reasons, all ours. After each purchase the button slept for four tenths of a second, so that a double click can't buy two. It turned grey while the auction house was still answering the last one. And while a search was on its way it couldn't buy at all. In our stand-in for the game, half the clicks of somebody who clicks fast in one place did nothing, most of them without a word. Now none do. *You'd make* was off, too: it showed what a purchase makes on average, with the ones that never sell taken off, next to a price that didn't say so. Now it's simple: what it sells for, less the auction house's cut, less what it costs you.
+
+**The first minute at the auction house.** You found out why nothing could be posted right after opening: Itemdex was looking up everything in your bags, one by one, and the auction house does one thing at a time. Now it asks for all of them in one question, and has every price after a second or two. The wait between posts is a quarter of a second instead of two. In our stand-in 40 things went up in 24 seconds, one press each. We haven't seen that question work in the real game yet. So the first few prices get a second look, one by one, and if it doesn't work at all Itemdex goes on the old way by itself.
+
+**From the mailbox to the list.** What you take out of the mailbox is on top of the Sell list when you come back, marked *new*. Point at a line, and it lights up in your bags. Click a thing in your bags, and the list goes to its line, whatever page it's on. *Tidy bags* can sort by suffix, then type, as you asked, and a small gold button in the backpack does that anywhere. And you can type your own price now. If you raise one thing nobody else sells, *Same for all* asks as much more for all of those. (Itemdex Sync 1.4.1 comes with it: only its tips are new.)
+
+**For our experiment:** what nobody else sells is priced in a new way from here on, so it's counted apart, with a forecast of its own in the [playbook](#/lab?tab=playbook&at=E5). The rest goes on as it was.
 
 ## Day 5: Tuesday 2026-12-22
 

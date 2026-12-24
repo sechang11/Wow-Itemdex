@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from itemdex import addon, analyze, collect, db, items, longterm, web  # noqa: E402
+from itemdex import addon, analyze, collect, db, items, levels, longterm, web  # noqa: E402
 from itemdex.config import Settings  # noqa: E402
 
 NOW = 1_800_000_000
@@ -193,7 +193,7 @@ class LuaTests(unittest.TestCase):
         self.assertIn("## SavedVariables: ItemdexSettings", toc)
         self.assertNotIn("AllowLoadGameType", "\n".join(toc))  # "forever" isn't a game type the client knows
         self.assertEqual([x for x in toc if x and not x.startswith("#")], ["Data.lua", "Itemdex.lua"])
-        self.assertIn(f'local My = {{ version = "{addon.addon_version()}" }}', lua)  # what the window's title says
+        self.assertIn(f'local My = {{ version = "{addon.addon_version()}", ', lua)  # what the window's title says
         howto = (folder / "HOW-TO.txt").read_text(encoding="utf-8")
         for words in ("_forever_\\Interface\\AddOns", "Itemdex\\Itemdex", "Load out of date AddOns", "Data.lua",
                       "/reload", "/itemdex undercut 1", "Confirm post", "Skip"):
@@ -277,6 +277,12 @@ class DataFileTests(unittest.TestCase):
         self.assertEqual(lua_balance(text), [])
         self.assertIn('  ["70:12727"] = 5000,', text.split(" prices = {")[1].split(" worth = {")[0])
         self.assertIn(' worth = {\n  ["70:12727"] = 10000,\n },\n sales = true,\n pace = {\n  ["70:12727"] = 21.33,\n },', text)
+        # how many sell a day, also under one: the addon's Sold a day (`pace_all` says that what isn't there didn't sell)
+        for day, said in ((1 / 7, "0.14"), (0.996, "1"), (1, "1"), (12.345, "12.35"), (0, None)):
+            with conn:
+                conn.execute("UPDATE sold_week SET sold_day = ?", (day,))
+            pace = addon.data_file(conn, house, [], 0, now=NOW).split(" pace = {\n")[1].split(" listed = ")[0]
+            self.assertEqual(pace, (f'  ["70:12727"] = {said},\n' if said else "") + " },\n pace_all = true,\n")
         # `worth` tells what has a sales average: also when the two are the same, and not for what sold too rarely
         for sold, price, there in ((8, 10_000, True), (4, 5_000, False)):
             with conn:
@@ -295,23 +301,37 @@ class DataFileTests(unittest.TestCase):
         lua = (addon.ADDON_DIR / "Itemdex.lua").read_text(encoding="utf-8")
         fast = lua[lua.index("local FAST = {"):].split("\n}")[0]
         self.assertEqual({k: float(re.search(rf"\b{k} = ([\d.]+)", fast)[1]) for k in addon.ASK}, addon.ASK)
+        self.assertEqual([float(re.search(rf"\b{k} = ([\d.]+)", fast)[1]) for k in ("young", "lean", "reach")], [addon.YOUNG, addon.LEAN, levels.REACH])
         app = (Path(addon.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
-        a = addon.ASK
-        self.assertIn(f"const ASK = {{ gear: {a['gear']}, plain: {a['plain']}, stacks: {a['stacks']}, scarce: {a['scarce']} }};", app)
+        self.assertIn(f"const ASK = {{ {', '.join(f'{k}: {v}' for k, v in addon.ASK.items())} }};", app)
+        self.assertIn(f"const YOUNG = {addon.YOUNG};", app)
+
+    def test_what_a_green_is_worth(self):
+        self.assertEqual([addon.lean(None, None), addon.lean(5, None), addon.lean(None, 7)], [None, 5, 7])
+        self.assertAlmostEqual(addon.lean(10_000, 160_000), 20_000)  # three quarters of the way to the cheaper one
+        self.assertAlmostEqual(addon.lean(160_000, 10_000), 20_000)
+        # last week's sales say it best; without them its own price together with the levels under and over it
+        self.assertEqual(addon.value(90_000, 10_000, 20_000, sold=50_000), 50_000)
+        self.assertAlmostEqual(addon.value(160_000, 10_000, 10_000), 20_000)
+        self.assertAlmostEqual(addon.value(None, 10_000, 160_000), 20_000)
+        self.assertEqual((addon.value(30_000, None, None), addon.value(None, None, None)), (30_000, None))
 
     def test_what_goes_to_a_vendor(self):
-        # gear, gear that sells under once a day, and what stacks: just under its share, and on it
-        for usual, day, stacks, share in ((1_000, 1, False, 600), (1_000, 0.9, False, 300), (1_000, None, False, 300), (1_000, 50, True, 800)):
-            self.assertEqual([addon.to_vendor(share + n, usual, day, stacks) for n in (-1, 0)], [False, True], (day, stacks))
+        # gear, gear that sells under once a day while others have one up, a green we know the sales of, and what stacks: just
+        # under its share, and on it
+        for day, stacks, alone, sure, share in ((1, False, False, False, 600), (0.9, False, False, False, 500), (None, False, False, False, 500),
+                                                (0.9, False, True, False, 600), (5, False, False, True, 700), (0.9, False, True, True, 700),
+                                                (0.9, False, False, True, 500), (50, True, False, False, 800)):
+            self.assertEqual([addon.to_vendor(share + n, 1_000, day, stacks, alone=alone, sure=sure) for n in (-1, 0)], [False, True],
+                             (day, stacks, alone, sure))
         self.assertEqual((addon.to_vendor(0, 0, 5, False), addon.to_vendor(None, 100, 5, False), addon.to_vendor(50, None, 5, False)), (False,) * 3)
         # the addon and the site's hints go by the same numbers
         lua = (addon.ADDON_DIR / "Itemdex.lua").read_text(encoding="utf-8")
         fast = lua[lua.index("local FAST = {"):].split("\n}")[0]
-        found = {key: float(re.search(rf"\b{name} = ([\d.]+)", fast)[1]) for key, name in (("gear", "vendor"), ("slow", "slow"), ("stack", "stack"))}
+        found = {key: float(re.search(rf"\b{name} = ([\d.]+)", fast)[1]) for key, name in (("gear", "vendor"), ("slow", "slow"), ("sure", "sure"), ("stack", "stack"))}
         self.assertEqual(found, addon.VENDOR_SHARE)
         app = (Path(addon.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
-        s = addon.VENDOR_SHARE
-        self.assertIn(f"it.stacks ? {s['stack']} : soldDay >= 1 ? {s['gear']} : {s['slow']}", app)
+        self.assertIn(f"const VENDOR_SHARE = {{ {', '.join(f'{k}: {v}' for k, v in addon.VENDOR_SHARE.items())} }};", app)
 
     def test_a_file_for_itemdex_sync(self):
         cloak = {"variant_id": self.tiger, "max": 30_000, "units": 1}
@@ -381,9 +401,11 @@ class DataFileTests(unittest.TestCase):
         here = str(self.source)
         cloak = found["items"]["50:12727"]
         self.assertEqual((cloak["name"], cloak["quality"], cloak["vendor"]), ("Abjurer's Cloak of the Tiger", "UNCOMMON", 900))
-        self.assertEqual(cloak["houses"][here], {"avg": 40_000, "basis": "regular", "worth": 40_000, "cheapest": 9_000, "listed": 2,
+        self.assertEqual(cloak["houses"][here], {"avg": 40_000, "basis": "regular", "worth": 40_000, "value": 40_000, "cheapest": 9_000, "listed": 2,
                                                  "sold_day": cloak["houses"][here]["sold_day"]})  # the 9,000 one listed now
         self.assertEqual(found["items"]["2589"]["houses"][here]["avg"], 30)
+        week = addon.bag_prices(self.conn, [{"id": 2589}, {"id": 50, "bonus": [12751]}, {"id": 777}])["items"]
+        self.assertEqual([week[k]["houses"][here]["sold_day"] for k in ("2589", "50:12751", "777")], [480, 0, None])  # none sold isn't "not known"
         self.assertEqual([found["items"][k]["stacks"] for k in ("50:12727", "777")], [False, False])
         unknown = found["items"]["777"]  # never seen here: no name, no prices
         self.assertEqual((unknown["known"], unknown["variant_id"], unknown["houses"][here]["avg"]), (False, None, None))
@@ -391,6 +413,20 @@ class DataFileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 addon.bag_prices(self.conn, bad)
         self.assertEqual(len(addon.bag_prices(self.conn, [{"id": 2589}] * (addon.MAX_BAG_ITEMS + 9))["items"]), 1)
+
+    def test_every_auction_of_your_things(self):
+        # for the Your auctions page: the browser finds yours among them, the website isn't told which those are
+        asked = [{"id": 50, "bonus": [12727]}, {"id": 2589}, {"id": 777}]
+        found, here = addon.bag_prices(self.conn, asked, listings=True), str(self.source)
+        self.assertEqual({k: (it["houses"][here]["up"], it["houses"][here]["more"]) for k, it in found["items"].items()},
+                         {"50:12727": ([[99, 1, 9_000], [41, 1, 40_000]], False), "2589": ([[42, 20, 30]], False), "777": ([], False)})
+        self.assertEqual([h["taken"] for h in found["houses"]], [NOW + 4 * 3600])  # what went up since isn't in it
+        with unittest.mock.patch.object(addon, "MAX_LISTINGS", 1):
+            few = addon.bag_prices(self.conn, asked, listings=True)["items"]["50:12727"]["houses"][here]
+        self.assertEqual((few["up"], few["more"]), ([[99, 1, 9_000]], True))
+        plain = addon.bag_prices(self.conn, asked)["items"]["50:12727"]["houses"][here]  # the bags page doesn't need them
+        self.assertNotIn("up", plain)
+        self.assertEqual({k: v for k, v in found["items"]["50:12727"]["houses"][here].items() if k not in ("up", "more")}, plain)
 
     def test_deals_carry_what_the_list_needs(self):
         deals, _ = analyze.find_deals(self.conn, self.settings, source_id=self.source, sort="profit")
@@ -426,11 +462,13 @@ class DataFileTests(unittest.TestCase):
             self.assertEqual(post({"source": self.source, "targets": "nope"})[0], 400)
             self.assertEqual(post({"source": self.source, "targets": [{"variant_id": self.tiger, "price": 0}]})[0], 400)
             self.assertEqual(post({"source": self.source, "items": [{"variant_id": self.tiger, "max": 9, "units": 0}]})[0], 400)
-            # the My bags page's price lookup
-            req = urllib.request.Request(base + "/api/bags", data=json.dumps({"items": [{"id": 2589, "bonus": []}]}).encode(),
-                                         method="POST", headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                self.assertEqual(json.loads(r.read())["items"]["2589"]["houses"][str(self.source)]["avg"], 30)
+            # the Your bags page's price lookup, and with every auction of those things for Your auctions
+            for more, up in (({}, None), ({"listings": True}, [[42, 20, 30]]), ({"listings": "x"}, None)):
+                req = urllib.request.Request(base + "/api/bags", data=json.dumps({"items": [{"id": 2589, "bonus": []}], **more}).encode(),
+                                             method="POST", headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    linen = json.loads(r.read())["items"]["2589"]["houses"][str(self.source)]
+                self.assertEqual((linen["avg"], linen.get("up")), (30, up))
             for body in (b'{"items": "nope"}', b"[]"):
                 req = urllib.request.Request(base + "/api/bags", data=body, method="POST")
                 with self.assertRaises(urllib.error.HTTPError) as caught:

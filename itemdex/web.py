@@ -774,7 +774,7 @@ class Api:
         ways = r["ways"] or {}
         usual, around = ways.get("usual"), ways.get("levels")
         return {"variant_id": r["variant_id"], "max": r["max"], "units": r["units"], "hold": r["cap"],
-                "cost": r["cost"], "profit": r["profit"], "sells": r["resale"], "usual": usual["price"] if usual else 0,
+                "cost": r["cost"], "profit": r["profit"], "sells": r["resale"], "chance": r["chance"], "usual": usual["price"] if usual else 0,
                 "near": [around[side][k] for side in ("below", "above") for k in ("level", "price")] if around else None}
 
     @staticmethod
@@ -914,12 +914,13 @@ class Api:
                 "addon": addon.addon_version(), "sync": addon.sync_version()}
 
     def bag_prices(self, body) -> dict:
-        """Prices on every house for the items in your bags (the My bags page reads the addon's saved
-        file in the browser and sends only item IDs and bonus IDs). body: {"items": [{"id", "bonus"}]}"""
+        """Prices on every house for the items in your bags (the Your bags page reads the addon's saved
+        file in the browser and sends only item IDs and bonus IDs). body: {"items": [{"id", "bonus"}]}; with "listings":
+        true also every auction of those items, for the Your auctions page."""
         if not isinstance(body, dict) or not isinstance(body.get("items"), list):
             raise ValueError('send {"items": [{"id": item id, "bonus": [bonus ids]}]}')
         with closing(db.connect(self.db_path, init=False)) as conn:
-            return addon.bag_prices(conn, body["items"])
+            return addon.bag_prices(conn, body["items"], listings=body.get("listings") is True)
 
     # --- who's getting rich: the players who joined in with Itemdex Sync, see journeys.py ------
 

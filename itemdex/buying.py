@@ -386,8 +386,11 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
         vendor = r["sell_price"] or 0
         deposit = vendor * rate
         stackable = bool(r["stackable"])
-        to_vendor = addon.to_vendor(vendor, addon.worth(there["normal"], there["sale_price"], there["sold7"]),
-                                    there["sold_day"], stackable)
+        value = addon.worth(there["normal"], there["sale_price"], there["sold7"])  # what the addon takes it to be worth
+        sold = there["sale_price"] if demand["kind"] == "suffix" and (there["sold7"] or 0) >= sales.MIN_SALES else None
+        if demand["kind"] == "suffix":
+            value = addon.value(value, there["below"], there["above"], sold)
+        to_vendor = addon.to_vendor(vendor, value, there["sold_day"], stackable, sure=bool(sold))
         week = (there["sold_day"] or 0) * sales.WINDOW_DAYS
         cap = max(1, round(week * WEEK_SHARE)) if stackable else 1  # gear: one at a time, sold before the next
         if small and stackable:
@@ -433,8 +436,8 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
                 break
             price, capped = lower, "rival"
         profit = round(net * units - cost)
-        # would the addon hold it back once it's yours? What it goes by: the sales' average, else a share of the usual price
-        average = there["sale_price"] if basis == "sales" else there["normal"]
+        # would the addon hold it back once it's yours? What it goes by: the sales' average, else a share of what it's worth
+        average = there["sale_price"] if basis == "sales" else value if demand["kind"] == "suffix" else there["normal"]
         waits = not to_vendor and (not average or rival is not None and addon.would_wait(
             rival - 1, average, basis == "sales", demand["kind"] == "suffix", stackable))
         if demand["p"] < MIN_SELL:
