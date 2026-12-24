@@ -367,7 +367,7 @@ next, but not those you unticked. Before, nothing was next then, and the highlig
 The page follows only onwards, never back to the first one. **The card under the list** (3.3) shows the next line's item: its
 picture, item level, and what its tooltip says (`C_TooltipInfo.GetHyperlink`), so there's no need to hover. **Sort** orders the list
 (check marks first, X's first, what nobody else sells, the highest price or average, what you've had the longest, item level,
-suffix, name, or by bag; a click on a column's name does it, too), and **Tidy bags** puts the things themselves together in the bags the
+suffix, name, or by bag; a click on a column's name does it, too), and **Tidy** puts the things themselves together in the bags the
 same way, by swapping them among their own places (`PickupContainerItem`, which needs no click). Since 3.6 it can also sort the bags by
 suffix, then by type (`My.SortBags`, `My.SortKey`; also the gold button in the backpack, anywhere): part stacks go together first, and bags
 that take only some things, or that the game's own sort should ignore, stay as they are.
@@ -407,10 +407,10 @@ price it by, it can only be skipped. The list is sorted once every price is in, 
 its usual price held against the same suffix up to ten levels down and up, of which the lower counts three quarters. Never listed and
 never sold? Then what those levels around it say. For everything else it's the usual price.
 
-**Your own price** (since 3.6): type it in the box beside the big button (`2g 50s`, `2.5`), or use **+10%** and **-10%** (right-click:
-50%). For what nobody else sells it's remembered as a share of Itemdex's own price in `ItemdexSettings.mine`, and **Same for all** makes
-that the share for everything nobody else sells (`ItemdexSettings.scarce`); where others set the price it holds for the visit. A price
-of your own turns an X into a check mark.
+**Your own price** (since 3.6): type it in the box in the row under the list (`2g 50s`, `2.5`), or use **1c under** (the cheapest other
+seller), **Average** (both since 3.7), **+10%** and **-10%** (right-click: 50%). For what nobody else sells it's remembered as a share of
+Itemdex's own price in `ItemdexSettings.mine`, and **Same for all** makes that the share for everything nobody else sells
+(`ItemdexSettings.scarce`); where others set the price it holds for the visit. A price of your own turns an X into a check mark.
 The rule is the player's own. The line for an X and the leeway for what stacks come from a replay on five days of real hourly prices of
 629 greens (the playbook's strategy 7), each rule knowing only the prices from before a listing: with two visits a day it gets 1% to 6%
 less gold per item than 3.1's, which put its own price over a cheap one and let that go first; in return no gear goes for less than it
@@ -465,7 +465,26 @@ What came in last is the newest lot; when some are gone, the oldest are. What's 
 after 3 days. The **Unsold** tab lists what's for sale, the oldest first, each line on the Sell tab says how long, and Your
 bags on the website shows it too.
 
-**Sold a day** (since 3.6): a column of its own on the Sell, Auctions and Unsold tabs, and in the Buy tab's tooltips. It's the number
+**Your bank** (since 3.7) is a waiting room for what doesn't go up now: the X's, and the check marks the player leaves. The window opens at
+the bank by itself, on the **Bank** tab, with three buttons, and one click moves many things (`My.bank.Go`, `PickupContainerItem` from place to
+place, ten every quarter of a second, as moving things needs no click of its own):
+- **Put in:** what's in the bags, but for what's bound, on the Don't touch list, for quests, junk, for a vendor, or the corner's.
+- **Take out what sells now:** the lines the selling rule gives a check mark (`sell.Reprice`, the same as on the Sell tab), at the newer of two prices:
+  what others asked when Itemdex last looked at the auction house, or `low` in `Data.lua`. At the auction house it asks for all of them in one
+  question, once a visit and every ten minutes. What had a check mark and was passed over counts again once it brings 1.2 times that price, or
+  after two days (`FAST.better`, `FAST.rest`).
+- **Take all out:** everything on the list, what sells now first, until the bags are full.
+
+`ItemdexSettings.bank["Name - Realm"] = {t, slots, free, items = {[key] = {id, link, n, paid, vendor, stack, ah}}}` is the character's own bank as
+last seen (not the one all characters share). What's in it doesn't count toward `limit`. The Unsold tab, what you're worth and
+Your bags on the website count it, too; the website works out for itself what sells by now, with every new hour of prices.
+
+**Don't touch** (since 3.7): what Itemdex neither sells nor puts in the bank. Four kinds are on it from the start (`My.KEPT`: food, drink and
+bandages; wizard and mana oils; reagents; tools, fishing poles and ammo), unless it was bought to be sold, and each can be taken off. A
+right-click on a line of the Sell, Unsold or Bank tab puts that thing on it, and so does dropping it from the bags on the button. Kept in
+`ItemdexSettings.leave` and `.kinds`. `/itemdex donttouch` shows the list.
+
+**Sold a day** (since 3.6): a column of its own on the Sell, Buy, Auctions and Unsold tabs. It's the number
 sold in the last 7 days over 7 (`pace` in `Data.lua`), so a grey 0 says none did. `/itemdex sort sells` puts the fastest on top.
 
 #### Your auctions
@@ -512,7 +531,7 @@ with the gold below and the things on top.
 
 Commands: `/itemdex` opens the window; `scan` searches again; `keep 3` and `limit 40` as above;
 `patient on|off`, `high 150`, `band 10`, `undercut 1` and `duration 24` change the selling rules; `autoscan on|off`; `gear on|off` ticks weapons and
-armor to sell; `sort alone` and the like order the Sell list; `auctions`, `worth` and `unsold` open those tabs; `reset` forgets what you bought from the
+armor to sell; `sort alone` and the like order the Sell list; `auctions`, `worth`, `unsold`, `bank` and `donttouch` open those tabs and lists; `reset` forgets what you bought from the
 current list; `help` lists them all, with the Sell tab's marks. The
 game saves the addon's record of what you bought only on `/reload` or logout: the **Save** button
 (**Refresh** when Itemdex Sync has newer prices) does a `/reload`.
@@ -529,7 +548,9 @@ from the Lab's experiment plans, through `POST /api/addon/data` with
 `{"class:subclass:INVTYPE_slot:quality:suffix": {required level: {n, avg, low, key, name}}}`, where
 `suffix` is the lowest suffix bonus ID with those stats and shares; `same_stats`, the bonus IDs that
 share a lower one's stats (`{13202 = 12691}`); and `listed`, when the snapshot behind `low` was
-taken. Addons before 2.1 skip these; 2.1 grouped by suffix name, so it finds nothing in a newer file.
+taken. Since 3.7 there's a `low` of its own, too: the cheapest listing of everything that's up (some
+27,000), for what waits in the bank. Addons before 2.1 skip these; 2.1 grouped by suffix name, so it
+finds nothing in a newer file.
 
 `Data.lua` holds Blizzard API data, so the addon refuses one older than 29 days. The prices are
 for the auction house you picked on the website: use them at that house.
@@ -544,10 +565,11 @@ keeps what it read in the browser's local storage until **Forget my bags**, and 
 and the bonus IDs of their links to `POST /api/bags` (`{"items": [{"id", "bonus"}]}`), which answers
 with each item's usual price, average sale, cheapest listing, units listed and sales per day on every house (0 when none sold
 in the last 7 days). The
-page lists the items by bag on the character's own faction's house (Alliance and Horde are separate
+page shows what's in the character's bank first (since 3.7), what sells by now on top, and then
+lists the items by bag on the character's own faction's house (Alliance and Horde are separate
 markets that never trade, so the other faction's house isn't offered; with a 2.4 file, any house),
-with their worth, how much more each would net at Blackwater after its 15% cut (an arbitrage
-check), and what the addon's rules would do with them at their default numbers.
+with their worth, how much more each would net at Blackwater after its 15% cut (an arbitrage check),
+and what the addon's rules would do with them at their default numbers.
 
 **What became of your auctions** (since 2.7), on [Your auctions](#your-auctions): the addon records each post in the
 same file (`ItemdexSettings.auctions["Name - Realm"].list = {{t, id, link, name, qty, each, hours,

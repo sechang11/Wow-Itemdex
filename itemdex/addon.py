@@ -215,6 +215,18 @@ def market_table(conn, source_id: int) -> dict[str, tuple[int | None, float]]:
     return out
 
 
+def low_table(conn, source_id: int) -> dict[str, int]:
+    """{item key: the cheapest one listed at the house's last snapshot}: the addon's Bank tab goes by it when it hasn't
+    seen the auction house itself since. What isn't in there, nobody has up."""
+    out: dict[str, int] = {}
+    for item_id, bonus_key, low in conn.execute(
+            "SELECT v.item_id, v.bonus_key, c.min_price FROM current c JOIN variants v ON v.id = c.variant_id "
+            "WHERE c.source_id = ? AND v.pet_species = 0 AND c.min_price > 0", (source_id,)):
+        key = price_key(item_id, bonus_key)
+        out[key] = min(low, out.get(key, low))
+    return out
+
+
 def equip_slot(inventory_type: str | None) -> str | None:
     """The game's name for where an item is worn (INVTYPE_CHEST) from Blizzard's API one (CHEST),
     robes counting as chests; None for what isn't worn."""
@@ -595,7 +607,9 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     lines += [f"  [{lua_string(key)}] = {w}," for key, (w, _) in market.items() if w and key in by_sales]
     lines += [" },", " sales = true,", " pace = {"]
     lines += [f"  [{lua_string(key)}] = {day:.{4 if day >= 1 else 2}g}," for key, (_, day) in market.items() if day > 0]
-    lines += [" },", " pace_all = true,", f" listed = {int(src['last_taken_at'] or 0)},", " same_stats = {"]
+    lines += [" },", " pace_all = true,", f" listed = {int(src['last_taken_at'] or 0)},", " low = {"]
+    lines += [f"  [{lua_string(key)}] = {low}," for key, low in low_table(conn, source_id).items()]
+    lines += [" },", " same_stats = {"]
     lines += [f"  [{bonus}] = {group}," for bonus, group in sorted(suffixes.twins().items())]
     lines += [" },", f" similar_v = {SIMILAR_VERSION},", " similar = {"]
     for group, item_levels in sorted(similar.items()):

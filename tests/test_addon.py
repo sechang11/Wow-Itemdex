@@ -253,6 +253,21 @@ class DataFileTests(unittest.TestCase):
         self.assertTrue(text.rstrip().endswith("}"))
         self.assertEqual(lua_balance(text), [])
 
+    def test_the_cheapest_of_everything(self):
+        # what's in your bank goes by it: the cheapest one up now, and since when that's known. What isn't there, nobody has up
+        low = addon.data_file(self.conn, self.source, [], 0, now=NOW).split(f" listed = {NOW + 4 * 3600},\n low = {{\n")[1].split(" },")[0]
+        self.assertEqual(sorted(low.splitlines()), ['  ["2589"] = 30,', '  ["50:12727"] = 9000,'])
+        # one with another bonus to it is the same thing to the addon: the cheapest of the two. What only takes bids has no price
+        conn = db.connect(Path(self.tmp.name) / "low.db")
+        self.addCleanup(conn.close)
+        house, other = (db.upsert_source(conn, f"forever:{n}", str(n), "house", faction="alliance")["id"] for n in (1, 2))
+        up = [{"id": n, "item": {"id": item, "bonus_lists": bonus}, "quantity": 1, "time_left": "LONG", kind: price} for n, (item, bonus, kind, price) in enumerate((
+            (50, [12727], "buyout", 7_000), (50, [1, 12727], "buyout", 6_000), (50, [12751], "bid", 100), (50, [12752], "buyout", 8_000)))]
+        collect.ingest(conn, house, up, NOW, self.settings)
+        collect.ingest(conn, other, up[:1], NOW, self.settings)
+        self.assertEqual(addon.low_table(conn, house), {"50:12727": 6_000, "50:12752": 8_000})
+        self.assertEqual(addon.low_table(conn, other), {"50:12727": 7_000})
+
     def test_what_things_are_worth_and_how_fast_they_go(self):
         # what it's normally listed at, not its middle sale: bargains go first
         self.assertEqual((addon.worth(10_000, 5_000, 20), addon.worth(None, 5_000, 5), addon.worth(None, 5_000, 4),
@@ -305,6 +320,9 @@ class DataFileTests(unittest.TestCase):
         app = (Path(addon.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn(f"const ASK = {{ {', '.join(f'{k}: {v}' for k, v in addon.ASK.items())} }};", app)
         self.assertIn(f"const YOUNG = {addon.YOUNG};", app)
+        # what you left unsold waits in your bank for so much more, or so long: the page says what the game does
+        better, rest = re.search(r"\bbetter = ([\d.]+), rest = ([\d* ]+),", fast).groups()
+        self.assertIn(f"const FETCH = {{ better: {better}, rest: {rest} }};", app)
 
     def test_what_a_green_is_worth(self):
         self.assertEqual([addon.lean(None, None), addon.lean(5, None), addon.lean(None, 7)], [None, 5, 7])

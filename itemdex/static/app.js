@@ -1205,6 +1205,8 @@ async function renderAddon(params, seq) {
             each press buys one thing that sells fast.</li>
           <li>It says <i>All done</i>? Empty your mailbox: your gold and what you bought are in it. Then press on until it says so again.
             What has an X waits for a better price.</li>
+          <li><b>No room for your mail?</b> Open your bank. The window opens there, too, and one click puts away what you're not selling now. It
+            tells you when something in there sells.</li>
           <li>Going past a vendor? Open them, and Itemdex says in chat what to sell there: things the auction house would leave you less for.</li>
         </ol>
         <p class="sub"><b>Even quicker: a key.</b> In the game, <i>Options, Keybindings, AddOns, Itemdex</i>. One press does one thing. The
@@ -1214,7 +1216,7 @@ async function renderAddon(params, seq) {
         <h2>Good to know</h2>
         <ul>
           <li><b>Your gold:</b> it keeps 3g back for the auction house's deposits and may use the rest.</li>
-          <li><b>Your bags:</b> it stops buying once you have 40 things to sell, counting auctions, bags and mail. Change both
+          <li><b>Your bags:</b> it stops buying once you have 40 things to sell, counting auctions, bags and mail (not your bank). Change both
             numbers with the two buttons on its <i>Buy</i> tab.</li>
           <li><b>Buy what you like:</b> on the <i>Buy</i> tab every line has its own <b>Buy</b> button. Click a line, and the big button goes on
             from there. Double-click it to look for that thing in the auction house's own window.</li>
@@ -1233,17 +1235,21 @@ async function renderAddon(params, seq) {
           <li><b>Undercut?</b> The <i>Auctions</i> tab shows what you have up: red when somebody asks less than you, green when yours is the
             cheapest, gold when it's the only one. Leave the red ones up: many still sell, and taking one down loses its deposit. When you're not
             playing, <a href="#/auctions">Your auctions</a> shows the same here, with every new hour of prices.</li>
-          <li><b>Sort it your way:</b> click a column's name. <i>Lowest now</i> puts what nobody else sells on top. <b>Tidy bags</b> sorts your
+          <li><b>Sort it your way:</b> click a column's name. <i>Lowest now</i> puts what nobody else sells on top. <b>Tidy</b> sorts your
             bags: check marks together, or by suffix, then type. The small gold button in your backpack does that one anywhere.</li>
           <li><b>Lost track?</b> Every line says how long you've had it. The <i>Unsold</i> tab lists all that hasn't sold yet, the oldest first,
             wherever it is. So does <a href="#/bags">Your bags</a>.</li>
+          <li><b>Your bank</b> is a waiting room for the X's. The green number on the <i>Bank</i> tab says how many things in there sell by now.
+            At the bank one click takes those out, or everything.</li>
+          <li><b>Don't touch:</b> your food, oils, runes and tools are yours. Itemdex doesn't sell them, and doesn't put them in your bank.
+            Something else to leave alone? Right-click its line, or drag it from your bags onto the <i>Don't touch</i> button.</li>
           <li><b>What are you worth?</b> The <i>Wealth</i> tab shows your gold, about what your things would bring, and how that grows.
             Want to see how your friends do? <a href="#/rich">Who's getting rich?</a></li>
-          <li><b>You think it's worth more?</b> Don't keep it in your bags: type your price in the box next to the big button (2g 50s), or
-            press <b>+10%</b>. Itemdex remembers it for what nobody else sells, and <b>Same for all</b> asks as much more for all of those.</li>
+          <li><b>You want another price?</b> Under the list, one click sets it: <b>1c under</b> the lowest, the <b>Average</b>, 10% less or 10% more.
+            Or type your own in the box (2g 50s). For what nobody else sells Itemdex remembers it, and <b>Same for all</b> asks as much more for all of those.</li>
         </ul>
-        <p class="sub"><b>Bags and mailbox full?</b> Press the button until it says <i>All done</i>: what's for sale leaves your bags. Then empty
-          the mailbox and do it again. Mail waits 30 days, so nothing gets lost.</p>
+        <p class="sub"><b>Bags and mailbox full?</b> Press the button until it says <i>All done</i>. Then put the rest in your bank with one click, and
+          empty the mailbox. Mail waits 30 days, so nothing gets lost.</p>
       </div>
     </div>
     <h2 class="section-title">What it would buy right now</h2>
@@ -1341,8 +1347,8 @@ async function renderAddon(params, seq) {
         and similar gear.</p>
       <p><b>Your call wins.</b> Each line on the Sell tab shows three prices: <b>List today</b> (what it goes up at), <b>Lowest now</b>
         (the cheapest anyone else asks) and <b>Average</b>. A check mark goes up, an X waits (hover it to see why). <b>Click any line</b>,
-        X or not, to make it the next one, and press on down the list from there. <b>+10%</b> and <b>-10%</b> beside the big button change its
-        price (right-click: 50%), and Itemdex remembers that for the item.</p>
+        X or not, to make it the next one, and press on down the list from there. The buttons under the list change its price: <b>1c under</b>
+        the lowest, the <b>Average</b>, or 10% less or more (right-click: 50%). For what nobody else sells Itemdex remembers yours.</p>
       <p class="sub">Your own auctions don't count as others. Change the numbers in game: <code>/itemdex keep 3</code>,
         <code>/itemdex limit 40</code>, <code>/itemdex duration 24</code> (2, 8 or 24 hours). <code>/itemdex help</code> lists the rest.</p>
     </div></details>`;
@@ -1837,10 +1843,25 @@ const bags = { chars: null, who: '', source: '', prices: null, saved: 0, text: '
 function heldFrom(entry) {
   return Object.values((entry && entry.items) || {}).filter((e) => e && e.id && e.sale && e.n > 0).map((e) => {
     const lots = Object.values(e.lots || {}).filter((l) => l && l.t > 0);
-    return { since: lots.length ? Math.min(...lots.map((l) => Number(l.t))) : 0, n: Number(e.n), bag: Number(e.bag) || 0, mail: Number(e.mail) || 0,
+    return { since: lots.length ? Math.min(...lots.map((l) => Number(l.t))) : 0, n: Number(e.n), bag: Number(e.bag) || 0, mail: Number(e.mail) || 0, bank: Number(e.bank) || 0,
       up: Number(e.up) || 0, over: Number(e.over) || 0, ends: Number(e.ends) || 0, each: Number(e.each) || 0, back: Number(e.back) || 0,
       paid: Number(e.paid) || 0, id: Number(e.id), link: e.link || '' };
   }).filter((e) => e.since).sort((a, b) => a.since - b.since);
+}
+
+// What's in a character's bank, as you last saw it (addon 3.7 on; null before you opened it with that): how many places it has, how many are free,
+// and what's in it but for what's on your Don't touch list: each with what others asked for one when the addon last looked (low, lowAt; 0:
+// nobody had one), what you left it unsold at (was, wasAt), and whether you unticked it (off).
+function bankFrom(saved, who) {
+  const bank = saved.bank && saved.bank[who];
+  if (!bank || !(bank.t > 0) || !(bank.slots > 0)) return null;
+  const held = (saved.held && saved.held[who] && saved.held[who].items) || {};
+  return { t: Number(bank.t), slots: Number(bank.slots), free: Number(bank.free) || 0,
+    items: Object.entries(bank.items || {}).filter(([key, e]) => e && e.id && e.n > 0 && !(held[key] && held[key].leave)).map(([key, e]) => {
+      const h = held[key] || {};
+      return { id: Number(e.id), link: e.link || '', n: Number(e.n), stack: Boolean(e.stack), paid: Number(e.paid) || 0, low: Number(h.low) || 0,
+        lowAt: Number(h.lowAt) || 0, was: Number(h.was) || 0, wasAt: Number(h.wasAt) || 0, off: Boolean(saved.sell && saved.sell[key] === false) };
+    }) };
 }
 
 // What a character had up for sale when the addon last asked the auction house (3.6 on: `up`), and how each stood then: the lowest
@@ -1863,7 +1884,8 @@ function upFrom(entry) {
 // since 3.3: what the character was worth over time, {class, level, points: [[t, gold, things, things if they all sold]]}.
 // corners, since 3.4: the suffixes it bought up for experiment E6, [{at, key, name, t: its first buy, hours, purse, over: when it
 // ended or 0, asks, usual: {"item:suffix": price}, names, search, buys: [{t, key, each, link}]}] (corner in Itemdex.lua); what
-// became of them is in its auctions, the ones with `corner`.
+// became of them is in its auctions, the ones with `corner`. Since 3.7: bank (bankFrom), and leave, the keys of what it has
+// that's on your Don't touch list.
 function bagsFromFile(text) {
   const saved = parseSavedVariables(text).ItemdexSettings;
   const chars = saved && saved.bags;
@@ -1894,7 +1916,8 @@ function bagsFromFile(text) {
       gold: Object.values((saved.gold && saved.gold[who]) || {}).filter((p) => p && p.t > 0 && p.c >= 0)
         .map((p) => ({ t: Number(p.t), c: Number(p.c) })).sort((x, y) => x.t - y.t),
       journey: journeys[who] || null, corners: corners.filter((c) => c.who === who),
-      buys, held: !unsold ? null : heldFrom(unsold[who]), up: upFrom(saved.up && saved.up[who]) };
+      buys, held: !unsold ? null : heldFrom(unsold[who]), up: upFrom(saved.up && saved.up[who]), bank: bankFrom(saved, who),
+      leave: Object.entries((unsold && unsold[who] && unsold[who].items) || {}).filter(([, e]) => e && e.leave).map(([key]) => key) };
   }
   return out;
 }
@@ -2160,7 +2183,7 @@ async function renderBags(params, seq) {
   bags.source = pickHouse(status, params.source);
   app.innerHTML = `
     <h1>Your bags</h1>
-    <p class="lede">What you're worth and how fast that grows, what's in your bags, and what's been sitting for days. The addon saves all that in a file
+    <p class="lede">What you're worth and how fast that grows, what's in your bags and your bank, and what's been sitting for days. The addon saves all that in a file
       on your PC, and your browser reads it there: only the item numbers go to the website, to look up prices.</p>
     ${savedPanel(`Open your mailbox first, to catch what sold or came back: the addon reads the
         auction house's mail ("Auction successful", "Auction expired") when the mailbox shows it.`)}`;
@@ -2232,7 +2255,7 @@ const averageOf = (here, it) => {
   return { value: Math.max(1, Math.floor((here.value || here.worth || here.avg) * (it.key.includes(':') ? ASK.gear : ASK.plain))), about: true };
 };
 
-// What the addon would ask for it, roughly: its rule (FastPrice in Itemdex.lua) on the snapshot
+// What the addon would ask for it, roughly: its rule (FastPrice in Itemdex.lua) on the snapshot. [what to do, why, and the price if it goes up]
 const bagHint = (here, it, cut) => {
   const worth = here.value || here.worth;
   const vendor = it.vendor || 0;
@@ -2246,14 +2269,14 @@ const bagHint = (here, it, cut) => {
   const rare = suffix && (it.required_level || 0) <= YOUNG;
   const most = Math.floor(Math.max(worth * (rare ? ASK.rare : ASK.scarce), average));
   const what = `${rare ? 'double' : 'half more than'} what it's worth, ${moneyText(worth, false)}`;
-  if (!here.listed) return [`sell at ${money(most)}`, `Nobody else sells one: ${what}. If it came back unsold: what it's worth.`];
+  if (!here.listed) return [`sell at ${money(most)}`, `Nobody else sells one: ${what}. If it came back unsold: what it's worth.`, most];
   const under = here.cheapest - 1;
-  if (under > most) return [`sell at ${money(most)}`, `The cheapest wants even more, so ${what}.`];
+  if (under > most) return [`sell at ${money(most)}`, `The cheapest wants even more, so ${what}.`, most];
   if (under < average * (it.stacks ? ASK.stacks : 1)) {
     return ['wait <span class="muted">(X)</span>', `The cheapest asks ${moneyText(here.cheapest, false)}, and it sells for more than that on average: wait for a better day.`];
   }
   if (under * (1 - cut) < vendor) return ['wait <span class="muted">(X)</span>', 'A vendor pays more than that, after the cut.'];
-  return [`sell at ${money(under)}`, '1 copper under the cheapest.'];
+  return [`sell at ${money(under)}`, '1 copper under the cheapest.', under];
 };
 
 // ---- what hasn't sold yet, and since when you've had it (addon 3.2 keeps track: My.Track): the answer in a sentence, how
@@ -2267,7 +2290,7 @@ function heldWhere(e, now) {
   const running = e.up > 0 && e.ends > now;
   return [...some(e.bag, 'in your bags'),
     ...some(e.up, running ? `up for ${moneyText(e.each)}, ${spanText(e.ends - now)} left` : "its auction is over: look in your mailbox"),
-    ...some(e.over, 'its auction is over: look in your mailbox'), ...some(e.mail, 'in your mailbox')].join(', ');
+    ...some(e.over, 'its auction is over: look in your mailbox'), ...some(e.mail, 'in your mailbox'), ...some(e.bank, 'in your bank')].join(', ');
 }
 
 function heldPanel(list, at, prices, house) {
@@ -2302,6 +2325,53 @@ function heldPanel(list, at, prices, house) {
     <div class="trial-rows">${bars}</div>
     <div class="table-scroll"><table class="grid held"><thead><tr><th>Item</th><th class="num" title="Since Itemdex first saw it in your bags, or bought it for you. It counts on while it's up for sale or in your mailbox.">You've had it</th>
       <th title="As of the last time the game saved">Where it is</th><th class="num" title="${esc(AVERAGE_HELP)}">Average, each</th><th class="num" title="${esc(SALE_HELP)}">Sold a day</th></tr></thead><tbody>${body}</tbody></table></div>
+    ${showAll(lines.length)}</section>`;
+}
+
+// What's in your bank, and what of it sells now, that on top: what the Bank tab in the game says (bank.Rows in Itemdex.lua). It goes by
+// Blizzard's last hourly prices or, on your own auction house (`home`), by what the addon saw there since. What you left unsold waits
+// till it brings a fifth more, or for two days (FAST.better, FAST.rest).
+const FETCH = { better: 1.2, rest: 2 * 86400 };
+function bankPanel(bank, at, prices, house, home) {
+  if (!bank) return '';  // an addon before 3.7, or you haven't opened your bank with it yet
+  const title = "<h2 class=\"lab-h\">What's in your bank?</h2>";
+  const places = `${fmtInt(bank.free)} of its ${fmtInt(bank.slots)} places ${bank.free === 1 ? 'is' : 'are'} free, as you last saw it ${esc(ago(bank.t))}.`;
+  if (!bank.items.length) return `<section class="panel lab-body held">${title}<p class="hist-finding"><b>Nothing for sale.</b> ${places}</p></section>`;
+  const now = Date.now() / 1000;
+  const lines = bank.items.map((e, n) => {
+    const it = at[n] >= 0 ? prices.items[prices.keys[at[n]]] : null;
+    const last = it && it.known ? it.houses[String(house.id)] : null;
+    const seen = Boolean(last && home && e.lowAt > (house.taken || 0));
+    const here = seen ? { ...last, cheapest: e.low || null, listed: e.low ? Math.max(1, last.listed || 0) : 0 } : last;
+    const [hint, why, price] = last ? bagHint(here, it, house.cut) : ['<span class="muted">–</span>', 'Not seen on the auction house yet.'];
+    const line = { ...e, it, here, seen, hint, why, price: price || 0, avg: it && averageOf(here, it), sells: Boolean(price) };
+    if (e.off) return { ...line, sells: false, hint: 'unticked', why: 'You took its check mark off, so Itemdex leaves it.' };
+    if (price && e.was && now - e.wasAt < FETCH.rest && price < e.was * FETCH.better) {
+      return { ...line, sells: false, hint: 'wait', why: `You left it unsold at ${moneyText(e.was, false)}. It's back among what sells when it brings a fifth more, or after two days.` };
+    }
+    return line;
+  }).sort((a, b) => b.sells - a.sells || b.price - a.price || (b.avg ? b.avg.value : 0) - (a.avg ? a.avg.value : 0));
+  const count = (rows) => rows.reduce((sum, e) => sum + (e.stack ? 1 : e.n), 0);
+  const ready = lines.filter((e) => e.sells);
+  const n = count(ready);
+  const all = count(lines);
+  const brings = lines.reduce((sum, e) => sum + (e.avg ? e.avg.value * e.n : 0), 0);
+  const them = n === 1 ? 'it' : 'them';
+  const said = !n ? 'Nothing in it sells for enough right now.' : n < all ? `${fmtInt(n)} of the ${fmtInt(all)} things in it ${n === 1 ? 'sells' : 'sell'} now: fetch ${them}.`
+    : n === 1 ? 'The one thing in it sells now: fetch it.' : `All ${fmtInt(n)} things in it sell now: fetch them.`;
+  const body = lines.map((e, i) => `<tr${i >= SHOWN ? ' hidden' : ''}><td>${ownCell(e.it, e, house, e.n > 1 ? `${fmtInt(e.n)} of them` : '')}</td>
+      <td class="num" title="${esc(e.why)}">${e.sells ? `<span class="down">${e.hint}</span>` : e.hint}</td>
+      <td class="num"${e.seen ? ' title="Itemdex saw this at the auction house, after Blizzard\'s last hourly prices."' : ''}>${!e.here ? '<span class="muted">–</span>'
+    : e.here.cheapest ? `${money(e.here.cheapest)}<div class="sub">${e.seen ? `seen ${esc(ago(e.lowAt))}` : `${fmtInt(e.here.listed)} listed`}</div>` : '<span class="muted">none</span>'}</td>
+      <td class="num">${e.avg ? `${e.avg.about ? '~' : ''}${money(e.avg.value)}` : '<span class="muted">–</span>'}${e.paid ? `<div class="sub">you paid ${money(e.paid)}</div>` : ''}</td>
+      <td class="num">${perDay(e.here)}</td></tr>`).join('');
+  return `<section class="panel lab-body held">${title}
+    <p class="hist-finding"><b>${said}</b>
+      ${n ? `At your bank, one button in the Itemdex window takes ${them} out.` : 'Itemdex watches the prices for you, here and in the game.'}
+      At average prices, all that's in it would bring about ${money(brings)}. ${places}</p>
+    <div class="table-scroll"><table class="grid held"><thead><tr><th>Item</th><th class="num" title="What the addon's rules say. Hover one to see why.">What to do</th>
+      <th class="num" title="The lowest listing at the last hourly snapshot, or what Itemdex saw at the auction house since">Cheapest now</th>
+      <th class="num" title="${esc(AVERAGE_HELP)}">Average, each</th><th class="num" title="${esc(SALE_HELP)}">Sold a day</th></tr></thead><tbody>${body}</tbody></table></div>
     ${showAll(lines.length)}</section>`;
 }
 const AVERAGE_HELP = "What it sells for: what the middle one of last week's sales went for. With ~ in front: too few sold to say, so an estimate from what it's usually listed at, and for a green also from what the same suffix goes for a level down and a level up. The addon marks a thing X, and waits, while it could only get less than this.";
@@ -2353,14 +2423,18 @@ async function drawBags() {
   const char = bags.chars[bags.who];
   const sellable = char.items.filter((x) => !x.bound);
   const parsed = sellable.map((x) => parseItemLink(x.link) || { id: x.id, bonus: [], name: '' });
-  // what hasn't sold goes in the same price lookup, after the bags (500 at most in all)
-  const lookup = parsed.map((p) => ({ id: p.id, bonus: p.bonus }));
-  const heldAt = (char.held || []).map((e) => {
-    const l = parseItemLink(e.link) || { id: e.id, bonus: [] };
-    if (lookup.length >= 500) return -1;
-    lookup.push({ id: l.id, bonus: l.bonus });
-    return lookup.length - 1;
-  });
+  // what's in the bags, what hasn't sold and what's in the bank go in one price lookup, each thing once (500 at most in all): where each is in it
+  const lookup = [];
+  const places = new Map();
+  const place = ({ id, bonus }) => {
+    const name = `${id}:${bonus}`;
+    if (!places.has(name)) places.set(name, lookup.length < 500 ? lookup.push({ id, bonus }) - 1 : -1);
+    return places.get(name);
+  };
+  const placeOf = (e) => place(parseItemLink(e.link) || { id: e.id, bonus: [] });
+  const bagAt = parsed.map(place);
+  const heldAt = (char.held || []).map(placeOf);
+  const bankAt = char.bank ? char.bank.items.map(placeOf) : [];
   const taken = takenOf(status);
   if (!bags.prices || bags.prices.who !== bags.who || bags.prices.taken !== taken) {
     body.innerHTML = '<div class="panel empty">Looking up prices…</div>';
@@ -2381,7 +2455,7 @@ async function drawBags() {
   // one line per item and bag (stacks of it added up), soulbound items too
   const lines = new Map();
   sellable.forEach((x, n) => {
-    const key = keys[n];
+    const key = keys[bagAt[n]];
     const id = `${x.bag}|${key}`;
     const line = lines.get(id) || { bag: x.bag, key, count: 0, link: parsed[n] };
     line.count += Number(x.n) || 1;
@@ -2395,6 +2469,7 @@ async function drawBags() {
   }
   const net = (it, h) => { const p = it && h && it.houses[String(h.id)]; return p && p.worth ? p.worth * (1 - h.cut) : 0; };
   // what a corner that's on still has to sell: the addon puts that up on its own tab
+  const leave = new Set(char.leave || []);  // your Don't touch list
   const cornered = new Set((char.corners || []).filter((k) => !k.over).flatMap((k) => cornerBooks(bags.chars, k).greens.filter((g) => g.left).map((g) => g.key)));
   let worth = 0;
   let gain = 0;  // what selling there instead of here nets in all, for the lines where there nets more
@@ -2439,7 +2514,8 @@ async function drawBags() {
     const bestCell = !away || !net(it, away) ? '<span class="muted">–</span>'
       : more <= 0 ? '<span class="muted">no gain</span>'
         : `+${money(more)}<div class="sub">${net(it, house) ? `+${Math.round((net(it, away) / net(it, house) - 1) * 100)}% net` : 'none here'}</div>`;
-    const [hint, why] = cornered.has(it.key) ? ['on the Corner tab', 'It\'s from your corner: it goes up there, for double what it usually sells for.'] : bagHint(here, it, house.cut);
+    const [hint, why] = cornered.has(it.key) ? ['on the Corner tab', 'It\'s from your corner: it goes up there, for double what it usually sells for.']
+      : leave.has(it.key) ? ["<span class=\"muted\">don't touch</span>", "It's on your Don't touch list in the game: Itemdex doesn't sell it, and doesn't put it in your bank."] : bagHint(here, it, house.cut);
     const avg = averageOf(here, it);
     rows += `<tr>${cell}<td class="num">${fmtInt(line.count)}</td>
       <td class="num"${here.worth ? ` title="${esc(`Usually listed at ${moneyText(here.worth)}`)}"` : ''}>${avg ? `${avg.about ? '~' : ''}${money(avg.value)}` : '<span class="muted">–</span>'}</td>
@@ -2460,6 +2536,7 @@ async function drawBags() {
     ${worthPanel(bags.chars, char)}
     ${char.auctions ? trialPanel(trial) : ''}
     ${heldPanel(char.held, heldAt, bags.prices, house)}
+    ${bankPanel(char.bank, bankAt, bags.prices, house, !char.faction || (status.sources.find((s) => s.id === house.id) || {}).faction === char.faction)}
     <div class="panel">
       <div class="results-head"><span>${esc(bags.who)}'s bags, saved ${esc(when)} · ${fmtInt(lines.size)} items ·
         worth about ${money(worth)} here${gain > 0 ? ` · ${money(gain)} more if the lines that net more at ${esc(awayName)} sell there` : ''}</span></div>

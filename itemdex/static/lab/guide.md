@@ -50,9 +50,12 @@ Your bags are the cheapest test of all: nothing is bought, so the only gold at r
 4. Press the button once per line. **Click any line**, X or not, to start there: after each post the light goes on to the next line below, and the page stays with you. **Skip** what you'd rather keep. No need to wait between posts: press on.
    - **Back from the mailbox?** What you took out is on top of the list, marked *new*. Point at any line, and it lights up in your bags; click a thing in your bags, and the list goes to its line.
    - **Sort it** with a click on a column's name: *Lowest now* puts what nobody else sells on top, *List today* the highest price. The **Sort** button has more: the X's, what you've had the longest, the highest item level, by suffix.
-   - **Tidy bags** does it in your bags too: what's ready to sell together, then the X's, then what's for a vendor. Or everything by suffix, then type.
+   - **Tidy** does it in your bags too: what's ready to sell together, then the X's, then what's for a vendor. Or everything by suffix, then type.
+   - **Another price?** The row under the list: *1c under* the lowest, the *Average*, 10% less or more, or type your own.
+   - **Never sell this one?** Right-click its line, and Itemdex leaves it alone. Your food, oils, runes and tools are on that list (*Don't touch*) already.
    - The **Auctions** tab shows what you have up. Red: somebody asks less than you. Leave those up: 4 in 10 still sell, and taking one down loses its deposit ([the numbers](#/lab?tab=playbook&at=Undercut)).
    - The **Unsold** tab lists everything that hasn't sold, wherever it is, the oldest first.
+   - **No room for your mail?** Open your bank. The Itemdex window opens there, too: one click puts away what's left, the X's included. The green number on the **Bank** tab says how many of them sell by now, and one click at the bank takes those out.
    - The **Wealth** tab shows what you're worth, and how fast that grows.
 5. Click **Save** when you're done.
 6. Next time, open your mailbox first: the addon notes what sold, for how much after the cut, and what came back without its deposit. Click **Refresh** (or type `/reload`), then open [Your bags](#/bags), which reads the addon's file by itself once it's connected to Itemdex Sync: **What are you worth?** on top says whether you're getting rich, **Our experiment** how our prices do, and **What hasn't sold yet?** shows what's been sitting and for how long. [Your auctions](#/auctions) says who undercut you, with every new hour of prices, and lists every post with its outcome. Then post what came back again: the same click loaded fresh prices.

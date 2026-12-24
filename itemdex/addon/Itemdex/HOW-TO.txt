@@ -91,15 +91,18 @@ A KEY IS QUICKER
 - For a macro: /click ItemdexActionButton clicks the big button.
 
 BAGS AND MAILBOX FULL?
-- Press the button until the Sell list is empty: what's for sale leaves your bags. Then empty the
-  mailbox, and do it again. Mail from the auction house waits 30 days, so nothing gets lost.
-- Itemdex won't buy more until you have fewer than 40 things to sell.
+  1. Sell: press the button until it says "All done".
+  2. Open your bank. The Itemdex window opens there, too. "Put 23 in the bank" puts away what's left in one click: the
+     X's, and the check marks you didn't want to sell at that price. (More about it under YOUR BANK.)
+  3. Now there's room. Empty the mailbox, go back to the auction house, and press on.
+- Mail from the auction house waits 30 days, so nothing gets lost.
+- Itemdex won't buy more until you have fewer than 40 things to sell. What's in your bank doesn't count.
 
 YOUR GOLD
 - It keeps 3g back, for the deposits you pay when you sell, and may use the rest. On the Buy tab,
   "Keep 3g" changes that: click for more, right-click for less.
 - "Limit 40" is how many things you'd have to sell at most: auctions, what's ticked in your bags, and
-  what's in your mailbox. With that many it stops buying until some have sold.
+  what's in your mailbox (not your bank). With that many it stops buying until some have sold.
 - What you're worth in all, and how fast that grows: the Wealth tab (below).
 
 
@@ -130,10 +133,15 @@ SELLING (Sell tab)
   or because it knew no price. On a week of real prices of the Alliance auction house those would have brought about
   twice what a vendor pays, so now they go up. How it goes in the game is our experiment: the website's Your bags page
   shows it.
-- You think it's worth more? Don't keep it in your bags. Type your own price in the box beside the line that says
-  what's next (2g 50s, or 2.5 for the same) and press Enter. "+10%" and "-10%" do it in steps (right-click: 50%).
+- You want another price? Don't keep it in your bags: the row under the list has the price of the one that's next.
+      the box        type your own (2g 50s, or 2.5 for the same) and press Enter. Empty it for Itemdex's own again
+      1c under       1 copper under the lowest anyone else asks now
+      Average        what it sells for on average
+      -10%, +10%     a bit less, a bit more (right-click: 50%)
+  A lit button: that's what it goes up at. With a price of yours an X goes up, too.
   Nobody else sells one? Then Itemdex remembers your price for that item, and "Same for all" asks as much more for
-  everything nobody else sells, from now on. Empty the box, and it's back at Itemdex's own price.
+  everything nobody else sells, from now on.
+- You don't want to sell it at all? Right-click its line: then Itemdex leaves it alone (see DON'T TOUCH).
 - Where is it in my bags? Point at a line, and it lights up in your bags. Click a thing in your bags, and the list goes
   to its line. Point at a thing in your bags, and it says what Itemdex would do with it.
 - Each line has a mark, three prices, and how fast it sells:
@@ -144,8 +152,7 @@ SELLING (Sell tab)
       Lowest now   the cheapest anyone else asks for this very item
       Average      what it sells for; "~" in front: an estimate; a grey "?" in front: a rough guess
       Sold a day   how many of these sell a day at your auction house, by the last 7 days. 0.5 is one every two days.
-                   A grey 0: none sold all week, so it may take a while. (The Unsold tab has it, too, and on the Buy
-                   tab it's in the hover.)
+                   A grey 0: none sold all week, so it may take a while. (The Buy, Auctions and Unsold tabs have it, too.)
   Under its name, in gold: the item level (weapons and armor). At its end: how long you've had it, orange from
   3 days on, red from 7.
 - Start where you like. Click any line, ticked or not, and it's the next one. Then just press on: after each post
@@ -159,7 +166,7 @@ SELLING (Sell tab)
       Sold a day   what sells the fastest on top
   "Sort", under the list, has those and more: X's on top, what you've had the longest, the highest item level, by
   suffix, by name, or as in your bags. What's new in your bags is above all that when you come back.
-- "Tidy bags" does it in your bags, too, one of two ways:
+- "Tidy" does it in your bags, too, one of two ways:
       Check marks together     what's ready to sell sits together, then the X's, then what's for a vendor. What you
                                haven't ticked stays where it is.
       By suffix, then type     everything: greens by suffix from A to Z, each by type (cloth, leather, mail, ..., rings,
@@ -167,7 +174,7 @@ SELLING (Sell tab)
                                gold button at the bottom of your backpack does the same, anywhere.
 - One bag only: click its button under the list ("All" shows every bag again).
 - Auctions last 24 hours: 6 in 10 sell, against 4 in 10 in 8 hours. The deposit is three times as big; when
-  you can't pay it, Itemdex lists for 8 or 2 hours instead. The button next to the tabs changes it (2, 8
+  you can't pay it, Itemdex lists for 8 or 2 hours instead. The button beside Skip changes it (2, 8
   or 24 hours). At Blackwater pick 8: its deposits are five times as big.
 - You can press on right away: the next one goes up a quarter of a second after the last. Should the auction house
   find that too fast, nothing was posted: Itemdex waits 2 seconds then, and gets quicker again once a few went well.
@@ -202,12 +209,43 @@ HAVE YOU BEEN UNDERCUT? (Auctions tab)
 
 
 WHAT HASN'T SOLD (Unsold tab)
-- Everything you have for sale that hasn't sold, wherever it is: in your bags, up at the auction house, or in your
-  mailbox. What you've had the longest comes first, with how long that is and how often it came back unsold.
+- Everything you have for sale that hasn't sold, wherever it is: in your bags, up at the auction house, in your mailbox
+  or in your bank. What you've had the longest comes first, with how long that is and how often it came back unsold.
 - Click a line to find it in the Sell list. /itemdex unsold opens this anywhere, not only at the auction house.
 - It counts from when Itemdex first saw a thing (or bought it), and goes on while it's up, comes back, or waits in the
   mail. When some of them sell, the oldest ones did. What you use, sell to a vendor or give away drops off after 3 days.
 - Open your mailbox now and then: only there can Itemdex see what sold and what came back.
+
+
+YOUR BANK (Bank tab)
+- The Itemdex window opens at your bank by itself, with three buttons. One click moves many things:
+      Put 23 in the bank     what's in your bags goes into your bank, so there's room for your mail. What stays with you:
+                             your Don't touch list, what's bound to you, quest things, and what's for a vendor. Point at
+                             the button, and what goes lights up in your bags
+      Take out 5 that sell   what sells for enough now comes out. It's on top of the Sell list at the auction house
+      Take all 23 out        everything in the list comes out, what sells now first, till your bags are full
+  "Take" on a line takes out that one.
+- So your bank is the waiting room for the X's: Itemdex keeps an eye on their prices. The green number on the Bank tab says
+  how many of them would sell now, and "All done" at the auction house reminds you to fetch them.
+- A check mark you skipped, or went past, wasn't worth that price to you. In the bank it counts as ready again when it
+  brings a fifth more, or after two days.
+- /itemdex bank shows the list anywhere, as you last saw your bank. The website has it, too, on Your bags.
+- It's this character's own bank. If all your characters share another one, that stays as it is.
+- You closed the window there? Then it stays closed at the bank, until you click the "Itemdex" button under the bank.
+
+
+DON'T TOUCH: WHAT ITEMDEX LEAVES ALONE
+- What you carry for yourself. Itemdex doesn't sell it, and doesn't put it in your bank. On the list from the start:
+      food, drink and bandages
+      wizard and mana oils
+      reagents: runes, powders, candles...
+      tools, fishing poles and ammo
+- Put more on it: right-click its line on the Sell, Unsold or Bank tab. Or drag it from your bags onto the "Don't touch"
+  button under the list.
+- Click that button to see the list. "Remove" takes a thing off again (so does a right-click). Take away the tick of a whole
+  kind, and that's for sale like everything else. /itemdex donttouch opens it anywhere.
+- Food that Itemdex bought to sell isn't for you to eat: that goes up as always. What you put on the list yourself it
+  doesn't buy any more.
 
 
 WHAT YOU'RE WORTH (Wealth tab)
@@ -229,8 +267,9 @@ BUYING (Buy tab)
 - Buy right from the list: every line has a Buy button of its own. It buys that one, there and then.
 - Or let the big button do it: it buys the lit line, then the light goes on to the one below. Click a line to light it
   and go on from there.
-- Each line says what it costs, what it should sell for, and what that leaves you: what it sells for, less the auction
-  house's cut and what it costs you now. (Not everything sells. That's why it buys a little of each.)
+- Each line says what it costs, what it should sell for, what that leaves you, and how many sell a day. What it leaves you is
+  what it sells for, less the auction house's cut and what it costs you now. (Not everything sells. That's why it buys a
+  little of each.)
 - Want to look for yourself? Double-click a line: the auction house's own window searches for that thing.
 - An hourglass: it's still being looked up. Click it, and it goes first. Grey, without a button: nothing cheap enough
   is up right now; the line says what the cheapest one asks.
@@ -245,7 +284,7 @@ BUYING (Buy tab)
   what the button said, or less, it's bought; when it's more, the button asks "Confirm" with the new
   price, and your next press pays it.
 - What you buy arrives in your mailbox.
-- Your own list, picked on the website: a button at the top of the Buy tab switches between the lists.
+- Your own list, picked on the website: a button under the list on the Buy tab switches between the lists.
 
 
 CORNER A SUFFIX (Corner tab, an experiment)
@@ -272,7 +311,8 @@ THE WINDOW'S OTHER BUTTONS
   Save / Refresh            Same as /reload: the game saves what Itemdex noted (your bags, auctions and
                             gold) and loads the newest prices. "Refresh" shows when newer ones are in.
   Sort                      Under the Sell list: which lines are on top. A click on a column's name sorts by that.
-  Tidy bags                 Puts what's ready to sell together in your bags, or sorts them by suffix, then type.
+  Tidy                      Puts what's ready to sell together in your bags, or sorts them by suffix, then type.
+  Don't touch               What Itemdex leaves alone: click it for the list, or drop a thing from your bags on it.
   ?                         Prints the settings and commands in chat.
   The corner                Drag it for a bigger window. The mouse wheel turns the pages.
   The number in the title   The version you have. Older than the website's? Click Refresh, or type /reload.
@@ -291,8 +331,10 @@ SLASH COMMANDS (defaults in brackets)
                            bag [ready]
   /itemdex tidy            put what's ready to sell together in your bags, then the X's
   /itemdex tidy suffix     sort your bags by suffix, then by type (works anywhere)
+  /itemdex donttouch       what Itemdex leaves alone
   /itemdex auctions        what you have up, and whether somebody asks less for it
   /itemdex unsold          what hasn't sold yet, and how long you've had it
+  /itemdex bank            what's in your bank, and what of it sells now
   /itemdex worth           what you're worth, and how it grows
   /itemdex corner          the Corner tab, for the experiment you switch on in Itemdex Sync. /itemdex corner stop ends the
                            one that's on
@@ -361,12 +403,19 @@ MESSAGES
                                               looking at. Press, or click a line on this page.
   "Bags tidied: 12 ready to sell, then 5 with an X"
                                               Done. "Stopped tidying: you're holding something":
-                                              put it down and click Tidy bags again.
+                                              put it down and click Tidy again.
+  "23 things put away. Your bags have 60 free places now: get your mail."
+        Done, at your bank.
+  "... Your bank is full: 4 didn't fit."      Those are still in your bags. Sell something, or buy more room in the bank.
+  "... Your bags are full: 3 are still in your bank."
+        Put up what you have, then come back for the rest.
+  "... The rest wouldn't move: click again."  The game was busy with them. Nothing is lost.
+  "... is on your Don't touch list now"       You right-clicked its line, or dropped it there. "Remove" on that list undoes it.
   "Posted ... posted anyway"                  Done: you posted a line Itemdex had held back.
   "..." on the button                         The auction house is busy for a moment: under a second.
   "The auction house says that was too fast..."
         Nothing was posted. The button turns back on after the wait it names.
-  "Itemdex has no price for ..."              Type one in the box beside it, or Skip it.
+  "Itemdex has no price for ..."              Type one in the price box, or Skip it.
   "That's no price Itemdex can read"          Type it like 2g 50s, or 2.5 for the same.
   "You have 15 x ... now. Check the line above, then click Sell again."
         Your bags changed since the check. Nothing was posted.
@@ -383,6 +432,7 @@ MESSAGES
 
 SAFETY
 - One click makes at most one purchase or one post, or takes one auction down. None of that happens on a timer.
+- At your bank one click moves many things, as the game's own sort button does: only between your bags and your bank.
 - Your gold and its highest price are checked before every purchase. For stackable goods the final price
   is checked too: it never pays more than the button said without another press of yours.
 - Itemdex keeps a log of what it bought and posted (time, item, amount, price) in
@@ -390,9 +440,9 @@ SAFETY
 
 
 YOUR BAGS AND AUCTIONS ON THE WEBSITE
-Itemdex also writes down what's in each character's bags (not the bank) in that same file, under
-"bags": the item links and counts and the character's faction, kept up to date as your bags
-change. Since 2.7 it keeps your auctions there too, under "auctions": each one it posts (item,
+Itemdex also writes down what's in each character's bags in that same file, under "bags": the item links and
+counts and the character's faction, kept up to date as your bags change. Under "bank" it keeps what was in your
+bank when you last had it open. Since 2.7 it keeps your auctions there too, under "auctions": each one it posts (item,
 count, price, length, deposit, and since 3.1 what the price was based on: the usual price and the
 average, how many others were up and the cheapest of them, how many sell a day, how often yours came
 back, what it cost you, and since when you had it), and what the auction house's mail says became of it. It reads
@@ -422,6 +472,7 @@ Your browser reads the file: only the item numbers go to the website.
   It looks again with every new hour of prices, also while you're not playing. The browser tab says how many are undercut.
   Under that, what sold and what came back: what each brought after the cut, and the deposits lost.
 - Your bags: first what you're worth, over time. Then our experiment: how much of what the addon listed sold, and at what
-  price, against what we expected ("Copy results" copies it). Then each item in your bags with its usual price on your
+  price, against what we expected ("Copy results" copies it). Then what hasn't sold, and what's in your bank with what of
+  it sells now. Then each item in your bags with its usual price on your
   faction's auction house, the cheapest listing, how many sell a day, and how much more it would net at Blackwater
   after its 15% cut (Alliance and Horde never trade, so the other faction's house isn't offered).

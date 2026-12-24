@@ -10,9 +10,17 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **Does it sell at all?** Your idea, too: **Sold a day** is a column of its own now, right in the Sell window. 2.1 is about two a day, 0.5 one every two days, and a grey 0 says none sold all week. A click on its name puts what sells fastest on top. The website has it on [Your bags](#/bags) and Your auctions.
 
-**What we haven't seen yet:** how the real game answers. All of this ran in our stand-in for it only. If the Auctions tab stays empty, or keeps saying *looking...*, tell us.
+**Mailbox full, bags full: your bank is the waiting room now (addon 3.7).** You keep the X's, and the check marks you don't believe in, so there was no room left for your mail. Now Itemdex opens at your bank, too, with three buttons. One puts all of that away. One takes out what sells by now. One takes everything out. In between it watches the prices of what's in there: a green number on the new **Bank** tab says how many would sell. [Your bags](#/bags) shows your bank as well, with every new hour of prices.
 
-**Next:** as before. Twice a day: empty the mailbox, press until it says *All done*, and leave the red ones up. Around the 26th, send us *Copy results* from Your bags.
+**Is waiting worth it?** On paper, yes, as long as somebody looks. 1 in 4 greens starts as an X. Half of those had a price above their average again within a day, and after two and a half days 86% of all of them were gone. In a bag an X takes the place of something that does sell. In the bank it takes nothing.
+
+**Don't touch.** Your food, oils, runes and tools are for you, so Itemdex keeps its hands off them: it doesn't sell them, and it doesn't put them away. Is there more to leave alone? Right-click its line, or drag it from your bags onto the *Don't touch* button.
+
+**Two more buttons for the price:** *1c under* the lowest, and the *Average*. One click instead of typing. A price you set that way counts as yours, not as Itemdex's, so E5 goes on as it was.
+
+**What we haven't seen yet:** how the real game answers. All of this ran in our stand-in for it only. If the Auctions tab stays empty, or keeps saying *looking...*, tell us. The same if things at your bank stop halfway: click again, and tell us.
+
+**Next:** as before. Twice a day: empty the mailbox, press until it says *All done*, and leave the red ones up. No room for your mail? Go by the bank in between. Around the 26th, send us *Copy results* from Your bags.
 
 ## Day 6: Wednesday 2026-12-23
 
