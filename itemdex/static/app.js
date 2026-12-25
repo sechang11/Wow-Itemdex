@@ -1147,7 +1147,8 @@ async function loadQuick() {
     <div class="table-scroll"><table class="grid compact"><thead><tr><th>Item</th><th title="${esc(TICKS_HELP)}">Cheaper than</th><th class="num">Buy at</th><th class="num">Sells for</th>
       <th class="num" title="${esc(CHANCE_HELP)}">How often it sells</th></tr></thead><tbody>${d.rows.slice(0, first).map(row).join('')}</tbody></table></div>
     ${d.rows.length > first ? `<button type="button" class="ghost more-bars">Show ${fmtInt(d.rows.length - first)} more</button>` : ''}
-    <p class="sub">${esc(d.text)} Only things that sell at least 4 times in 10, for at least 30% more than they cost after all fees.</p>`;
+    <p class="sub">${esc(d.text)} Only things that sell at least 4 times in 10, for at least 30% more than they cost after all fees. In the game
+      Itemdex adds what came up since: it looks through the auction house itself while its Buy tab is open.</p>`;
   const more = $('.more-bars', el);
   if (more) more.addEventListener('click', () => { $('tbody', el).insertAdjacentHTML('beforeend', d.rows.slice(first).map(row).join('')); more.remove(); });
 }
@@ -1179,8 +1180,8 @@ async function renderAddon(params, seq) {
         <li>Start the game (restart it if it was open: a new addon needs that once). If the AddOns list says <i>Out of date</i>,
           tick <i>Load out of date AddOns</i>.</li>
       </ol>
-      <p><b>From then on it updates by itself,</b> prices and what to buy, every hour. One thing is yours: when the Itemdex window in the
-        game shows a <b>Refresh</b> button, click it. The game only reads new files then.</p>
+      <p><b>From then on it updates by itself,</b> prices and what to buy, every hour. One thing is yours: once or twice a day, click
+        <b>Refresh</b> in the Itemdex window in the game. The game only reads new files then.</p>
       <div class="sync-line" id="sync-line"></div>
       <details class="by-hand"><summary>Rather do it by hand, without the program?</summary>
         <ol>
@@ -1202,7 +1203,8 @@ async function renderAddon(params, seq) {
         <ol>
           <li>Open the auction house. The Itemdex window opens next to it and checks the prices by itself.</li>
           <li>Press its <b>big button</b>, again and again. Each press sells one thing from your bags. When those are gone,
-            each press buys one thing that sells fast.</li>
+            each press buys one thing that sells fast. It says <i>Looking...</i>? Then it's searching the auction house for more to buy: give it a
+            minute or two.</li>
           <li>It says <i>All done</i>? Empty your mailbox: your gold and what you bought are in it. Then press on until it says so again.
             What has an X waits for a better price.</li>
           <li><b>No room for your mail?</b> Open your bank. The window opens there, too, and one click puts away what you're not selling now. It
@@ -1220,6 +1222,9 @@ async function renderAddon(params, seq) {
             numbers with the two buttons on its <i>Buy</i> tab.</li>
           <li><b>Buy what you like:</b> on the <i>Buy</i> tab every line has its own <b>Buy</b> button. Click a line, and the big button goes on
             from there. Double-click it to look for that thing in the auction house's own window.</li>
+          <li><b>It finds more by itself:</b> the list below is up to an hour old, and what's cheap goes fast. So with the <i>Buy</i> tab open, Itemdex
+            looks through all weapons and armor at the auction house, in a minute or two, and adds what's cheap by now, marked <i>found live</i>. Leave
+            the tab open and it looks again every 5 minutes. You'll hear it when something comes in.</li>
           <li><b>Off to the mailbox?</b> What you take out of it is on top of the <i>Sell</i> list when you come back, marked
             <i>new</i>. Just press on. The prices it looked up are still there, too.</li>
           <li><b>Where is it in my bags?</b> Point at a line, and it lights up in your bags. Click a thing in your bags, and the list
@@ -1883,8 +1888,9 @@ function upFrom(entry) {
 // auctions}} (the faction since addon 2.5: "Alliance" or "Horde"). auctions, since 2.7 (null before):
 // what you posted with the addon and what the auction house's mail said became of it, [{t, id, link,
 // name, qty, each, hours, deposit, house, sold, soldAt, got, expired, canceled, outside}]; since 3.1 also what
-// its price was based on (RecordPost in Itemdex.lua): {rules, how, mine, usual, up, low, pace, back, stack, paid}, and
-// since 3.2 {avg, had}. buys: what Itemdex bought, on any of your characters, [{t, qty, total}]. held, since 3.2 (null
+// its price was based on (RecordPost in Itemdex.lua): {rules, how, mine, usual, up, low, pace, back, stack, paid},
+// since 3.2 {avg, had}, and since 3.9 {live}: the live search had found it. buys: what Itemdex bought, on any of your
+// characters, [{t, qty, total, live}]. looks, since 3.9: how its live searches went (live.Done). held, since 3.2 (null
 // before): what hasn't sold yet, [{since, n, bag, mail, up, over, ends, each, back, paid, id, link}] (My.Track). journey,
 // since 3.3: what the character was worth over time, {class, level, points: [[t, gold, things, things if they all sold]]}.
 // corners, since 3.4: the suffixes it bought up for experiment E6, [{at, key, name, t: its first buy, hours, purse, over: when it
@@ -1911,7 +1917,10 @@ function bagsFromFile(text) {
     over: Number(c.over) || 0, asks: Object.values(c.asks || {}).map(Number), usual: c.usual, names: c.names || {}, search: Boolean(saved.suffixSearch),
     buys: Object.values(c.buys || {}).filter((b) => b && b.key).map((b) => ({ t: Number(b.t) || 0, key: b.key, each: Number(b.each) || 0, link: b.link || '' })) }));
   const buys = Object.values(saved.log || {}).filter((e) => e && e.kind === 'buy' && !e.corner)
-    .map((e) => ({ t: Number(e.t) || 0, qty: Number(e.qty) || 0, total: Number(e.total) || 0 }));
+    .map((e) => ({ t: Number(e.t) || 0, qty: Number(e.qty) || 0, total: Number(e.total) || 0, live: Boolean(e.live) }));
+  const looks = Object.values(saved.looks || {}).filter((l) => l && l.t > 0).map((l) => ({ t: Number(l.t), secs: Number(l.secs) || 0,
+    pages: Number(l.pages) || 0, things: Number(l.things) || 0, looks: Number(l.looks) || 0, found: Number(l.found) || 0, site: Number(l.site) || 0,
+    age: Number(l.age) || 0, spend: Number(l.spend) || 0, why: typeof l.why === 'string' ? l.why : '', again: Boolean(l.again) }));
   const out = {};
   for (const [who, entry] of Object.entries(chars)) {
     const ledger = ledgers && ledgers[who];
@@ -1921,7 +1930,7 @@ function bagsFromFile(text) {
       gold: Object.values((saved.gold && saved.gold[who]) || {}).filter((p) => p && p.t > 0 && p.c >= 0)
         .map((p) => ({ t: Number(p.t), c: Number(p.c) })).sort((x, y) => x.t - y.t),
       journey: journeys[who] || null, corners: corners.filter((c) => c.who === who),
-      buys, held: !unsold ? null : heldFrom(unsold[who]), up: upFrom(saved.up && saved.up[who]), bank: bankFrom(saved, who),
+      buys, looks, held: !unsold ? null : heldFrom(unsold[who]), up: upFrom(saved.up && saved.up[who]), bank: bankFrom(saved, who),
       leave: Object.entries((unsold && unsold[who] && unsold[who].items) || {}).filter(([, e]) => e && e.leave).map(([key]) => key) };
   }
   return out;
@@ -2111,6 +2120,104 @@ function trialPanel(r) {
       The addon notes everything down. <a href="#/lab?tab=playbook&amp;at=E5">The plan and what we expect</a>.</p>
     ${r.posted ? `<div class="addon-get"><button type="button" class="primary" id="trial-copy">Copy results</button>
       <span class="sub" id="trial-said">Paste them in our chat after about 4 days, and after a week.</span></div>` : ''}</section>`;
+}
+
+// ---- experiment E7 in the playbook, the live search: since addon 3.9 Itemdex looks through the auction house itself while the Buy tab is
+// open. Does it find more than the website's list still has, and does that sell as well? `left`: how much of a list is still there so many minutes
+// after the prices it's from, by 1,845 bargains among the Alliance greens of 19 to 23 December, followed hour by hour. As much as that comes up new
+// in the meantime, so with the live search there should be a full list at any time. Written down on 25 December 2026, before the first
+// look. How its finds sell says something once `enough` of them had their time.
+const LIVE = { left: [[0, 1], [20, 0.86], [40, 0.72], [60, 0.58], [90, 0.49], [120, 0.39], [180, 0.29], [240, 0.21]], enough: 30 };
+// How many times as many things to buy we expect with it, when the list is so many minutes old. (Older than four hours: no more than then.)
+function liveTimes(age) {
+  const n = LIVE.left.findIndex(([m]) => m >= age);
+  if (n < 0) return 1 / LIVE.left[LIVE.left.length - 1][1];
+  if (n === 0) return 1;
+  const [[m0, a], [m1, b]] = [LIVE.left[n - 1], LIVE.left[n]];
+  return 1 / (a + ((b - a) * (age - m0)) / (m1 - m0));
+}
+
+// visits: the first look after you opened the auction house, with `site` things to buy on the list and `found` more; later: what came in while
+// the tab stayed open, in `again` more looks; failed: looks without an answer. live and list, since the first look: what was bought, and what became
+// of the gear among it (what stacks sells better, and is never found live).
+function liveResults(chars) {
+  const all = Object.values(chars);
+  const { looks = [], buys = [] } = all[0] || {};
+  const sum = (list, what) => list.reduce((n, x) => n + x[what], 0);
+  const first = looks.filter((l) => !l.again && !l.why);
+  const again = looks.filter((l) => l.again && !l.why);
+  const r = { looks, visits: first.length, site: sum(first, 'site'), found: sum(first, 'found'), again: again.length, later: sum(again, 'found'),
+    failed: looks.filter((l) => l.why).length, from: looks.length ? Math.min(...looks.map((l) => l.t - l.secs)) : 0 };
+  r.age = first.length ? sum(first, 'age') / first.length : 0;
+  r.aim = r.site ? first.reduce((n, l) => n + l.site * liveTimes(l.age), 0) / r.site : 0;
+  const since = buys.filter((b) => looks.length && b.t >= r.from);
+  const sold = all.flatMap(settled).filter((a) => looks.length && a.paid && !a.corner && !a.stack && a.t >= r.from && a.counts);
+  for (const live of [true, false]) {
+    const bought = since.filter((b) => b.live === live);
+    const x = { n: bought.length, cost: sum(bought, 'total'), over: 0, sold: 0, got: 0, paid: 0 };
+    for (const a of sold.filter((y) => Boolean(y.live) === live)) {
+      x.over += 1;
+      x.sold += a.share;
+      x.got += (Number(a.got) || 0) - (Number(a.deposit) || 0) * (1 - a.share);
+      x.paid += a.paid * (Number(a.sold) || 0);
+    }
+    r[live ? 'live' : 'list'] = x;
+  }
+  return r;
+}
+
+const timesText = (r) => ((r.site + r.found) / r.site).toFixed(1);
+
+function liveFinding(r) {
+  if (!r.visits) {
+    return r.failed ? [`The auction house gave no answer, ${r.failed === 1 ? 'the one time' : `all ${fmtInt(r.failed)} times`} it looked.`, 'Click <i>Copy results</i> and paste them in our chat: then we can see why.']
+      : ['Nothing to say yet.', 'Stay on the Buy tab for a minute or two.'];
+  }
+  const when = r.visits === 1 ? 'When you opened the auction house' : `The ${fmtInt(r.visits)} times you opened the auction house`;
+  if (!r.site) return [r.found ? `It found ${fmtInt(r.found)} to buy when the website's list had nothing.` : 'Nothing cheap so far, on the list or live.', ''];
+  const said = `${when}, the website's list still had ${fmtInt(r.site)} to buy, and it found ${fmtInt(r.found)} more. We expected ${r.aim.toFixed(1)} times as much, as ${
+    r.visits === 1 ? 'that list was' : 'those lists were'} ${spanText(r.age * 60)} old${r.visits === 1 ? '' : ' on average'}.`;
+  return [r.found ? `With it there's ${timesText(r)} times as much to buy.` : "It found nothing the list didn't have.", said];
+}
+
+// Do its finds sell as well as what's on the list? Luck alone moves the difference by twice `luck`.
+function liveSells(r) {
+  const { live, list } = r;
+  if (live.over < LIVE.enough || list.over < LIVE.enough) return '';
+  const [a, b] = [live.sold / live.over, list.sold / list.over];
+  const p = (live.sold + list.sold) / (live.over + list.over);
+  const luck = 2 * Math.sqrt(p * (1 - p) * (1 / live.over + 1 / list.over));
+  return a < b - luck ? 'They sell worse than what the list has: then it should be pickier.' : a > b + luck ? 'They even sell better than what the list has.'
+    : 'They sell as well as what the list has, as far as luck lets us tell.';
+}
+
+function liveText(r) {
+  if (!r.looks.length) return '';
+  const side = (name, x) => `${name}: ${x.n} bought for ${moneyText(x.cost)}. Gear that had its time: ${partOf(x.sold, x.over)} of ${x.over} sold, ${moneyText(x.got - x.paid)} profit on ${moneyText(x.paid)}`;
+  return [
+    `Itemdex experiment E7, the live search, began ${new Date(r.from * 1000).toISOString().slice(0, 16)}Z`,
+    `${r.visits} visits: ${r.site} to buy on the website's list, ${r.found} more found live${r.site ? `, ${((r.site + r.found) / r.site).toFixed(2)} times as many (expected ${r.aim.toFixed(2)}, with lists ${Math.round(r.age)} min old on average)` : ''}. In ${r.again} more looks ${r.later} came in. Without an answer: ${r.failed}`,
+    side('Found live', r.live), side('From the list', r.list),
+    '', "hours in | seconds | pages | things | looked at closely | found | on the list | list's age in min | gold to spend | which look | how it ended",
+    ...r.looks.slice(-40).map((l) => [((l.t - r.from) / 3600).toFixed(1), l.secs, l.pages, l.things, l.looks, l.found, l.site, l.age, l.spend, l.again ? 'again' : 'first', l.why || 'fine'].join(' | ')),
+  ].join('\n');
+}
+
+function livePanel(r) {
+  if (!r.looks.length) return '';
+  const [answer, more] = liveFinding(r);
+  const bought = r.live.n + r.list.n;
+  const sells = liveSells(r);
+  return `<section class="panel lab-body trial"><h2 class="lab-h">The live search: does it find more?</h2>
+    <p class="hist-finding"><b>${answer}</b> ${more}</p>
+    <div class="tiles">
+      ${tile('Found live', fmtInt(r.found + r.later), r.later ? `${fmtInt(r.found)} when you came, ${fmtInt(r.later)} while the tab stayed open` : 'on top of what the list had')}
+      ${tile('You bought', fmtInt(r.live.n), `found live, for ${money(r.live.cost)} · ${fmtInt(r.list.n)} from the list`)}
+      ${tile('Sold, of those found live', partOf(r.live.sold, r.live.over), r.live.over ? `of ${fmtInt(r.live.over)} that had their time · gear from the list: ${partOf(r.list.sold, r.list.over)} of ${fmtInt(r.list.over)}`
+    : bought ? 'none had its time yet' : 'none bought yet')}</div>
+    ${sells ? `<p>${sells}</p>` : ''}
+    <p class="sub">While the Buy tab is open, Itemdex looks through all weapons and armor at the auction house, again every 5 minutes, and puts what's cheap
+      on your list. <a href="#/lab?tab=playbook&amp;at=E7">What we expect, and how we'll judge it</a>.${r.failed && r.visits ? ` ${fmtInt(r.failed)} ${r.failed === 1 ? 'look' : 'looks'} got no answer.` : ''}</p></section>`;
 }
 
 // A stretch of time: "35 min", "5 h", "3 d".
@@ -2540,6 +2647,7 @@ async function drawBags() {
   }
   const when = char.t ? ago(char.t) : 'unknown';
   const trial = trialResults(bags.chars);
+  const finds = liveResults(bags.chars);
   body.innerHTML = `
     <form class="filters" id="bags-form" autocomplete="off">
       ${names.length > 1 ? selectField('who', 'Character', names.map((x) => [x, x]), bags.who) : ''}
@@ -2547,7 +2655,7 @@ async function drawBags() {
     </form>
     ${char.faction ? '' : '<p class="sub">This file is from addon 2.4, which didn\'t note your faction: pick your own auction house. Addon 2.5 notes it, and then only your faction\'s house and Blackwater are offered.</p>'}
     ${worthPanel(bags.chars, char)}
-    ${char.auctions ? trialPanel(trial) : ''}
+    ${char.auctions ? trialPanel(trial) + livePanel(finds) : ''}
     ${heldPanel(char.held, heldAt, bags.prices, house)}
     ${bankPanel(char.bank, bankAt, bags.prices, house, !char.faction || (status.sources.find((s) => s.id === house.id) || {}).faction === char.faction)}
     <div class="panel">
@@ -2558,7 +2666,7 @@ async function drawBags() {
     <p class="sub">What you have up for sale, who undercuts you, and what sold: that's on <a href="#/auctions">Your auctions</a>.</p>`;
   if ($('#bags-worth')) drawJourney($('#bags-worth'), bags.journey);
   wireShowAll(body);
-  if ($('#trial-copy')) $('#trial-copy').addEventListener('click', () => copyResults(trialText(trial)));
+  if ($('#trial-copy')) $('#trial-copy').addEventListener('click', () => copyResults([trialText(trial), liveText(finds)].filter(Boolean).join('\n\n')));
   const form = $('#bags-form');
   form.addEventListener('change', async () => {
     if (form.who && form.who.value !== bags.who) { bags.who = form.who.value; bags.prices = null; }

@@ -16,7 +16,7 @@ THE EASY WAY: ITEMDEX SYNC
 Itemdex Sync is a small program for the Windows PC you play on (from the website's Addon page). It
 installs and updates this addon and itself, and every hour it puts the newest prices, and what's worth
 buying, in the game's folder. There's nothing to choose in it, and its window always says what's next. One
-thing is yours: when the Itemdex window in the game shows a "Refresh" button, click it (or type /reload), as
+thing is yours: once or twice a day, click "Refresh" in the Itemdex window in the game (or type /reload), as
 the game reads new files only then.
 With Itemdex Sync running, skip sections 1 and 2.
 
@@ -62,8 +62,9 @@ With Itemdex Sync running, skip sections 1 and 2.
 3. AT THE AUCTION HOUSE
 -----------------------
 Open the auction house. The Itemdex window opens next to it and checks prices by itself: everything in your
-bags at once, in a second or two, then what's worth buying, one by one. While it searches, the auction house
-window's own list may change; that's Itemdex. Drag the window anywhere: it remembers. Escape closes it, and the
+bags at once, in a second or two, then what's worth buying, one by one. On the Buy tab it then looks through all
+weapons and armor for more (see BUYING). While it searches, the auction house window's own list may change; that's
+Itemdex. Drag the window anywhere: it remembers. Escape closes it, and the
 "Itemdex" button under the auction house window opens it again.
 Off to the mailbox? It remembers the prices, too: come back, and they're still there. What you took out of the
 mail is on top of the Sell list then, marked "new", so you can put it up right away. What's older than ten minutes
@@ -80,7 +81,8 @@ hover over it. Once it's posted, the light goes on to the next line, and the car
 
 ABOUT TWICE A DAY, AT ANY TIME
 - Empty the mailbox: your gold is in it, what you bought, and what came back.
-- Press the big button until it says "All done".
+- Press the big button until it says "All done". It says "Looking..."? Then it's searching the auction house for more to
+  buy: give it a minute or two.
 - Going past a vendor? Open them: Itemdex says in chat what to sell there. Those are things the auction
   house would leave you less for, after its fees and the wait. The Sell list marks them "to a vendor".
 
@@ -289,6 +291,21 @@ BUYING (Buy tab)
 - What you buy arrives in your mailbox.
 - Your own list, picked on the website: a button under the list on the Buy tab switches between the lists.
 
+IT FINDS MORE BY ITSELF (the live search)
+- The website's list is up to an hour old, and half of what's cheap is gone within the hour. So while the Buy tab is open,
+  Itemdex looks for itself, too. It goes through all weapons and armor at the auction house, in a minute or two. Over the
+  list you see how far it is: "looking for more: 40%".
+- What's cheap by the rule of that list goes on the list right away, marked "found live" in green. You buy it like the rest.
+- You needn't wait for it: buy and skip as you like meanwhile. Your clicks always go first.
+- Leave the tab open, and it looks again every 5 minutes. When something comes in you hear a sound, the game's button on
+  the taskbar lights up, and chat says what it is.
+- So you needn't click Refresh every hour any more. Once or twice a day is fine: what things are worth changes slowly. With
+  prices more than 2 days old it stops looking.
+- Weapons and armor only, as nearly all bargains are greens. Cloth, ore, potions and the like come with the website's list.
+- It uses the auction house's own search. When you search for something there yourself, it waits for 3 minutes, so that what
+  you found stays where it is.
+- It goes with the list called "Fast money". /itemdex live says how the last look went. /itemdex live off: no more of it.
+
 
 CORNER A SUFFIX (Corner tab, an experiment)
 - Buy every cheap green of one suffix, one armor type and ten levels, then put them all up for double. It's off, and
@@ -310,7 +327,8 @@ CORNER A SUFFIX (Corner tab, an experiment)
 
 THE WINDOW'S OTHER BUTTONS
   Scan bags / Scan list /   Looks everything up again, now. You seldom need it: Itemdex remembers what it looked
-  Look again                up, and checks what's older than ten minutes by itself. It never buys or posts.
+  Look again                up, and checks what's older than ten minutes by itself. On the Buy tab the live search
+                            starts over, too. It never buys or posts.
   Save / Refresh            Same as /reload: the game saves what Itemdex noted (your bags, auctions and
                             gold) and loads the newest prices. "Refresh" shows when newer ones are in.
   Sort                      Under the Sell list: which lines are on top. A click on a column's name sorts by that.
@@ -329,6 +347,8 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex undercut 1      how many copper under the cheapest [1]
   /itemdex gear on         tick your own weapons and armor to sell, too [off]
   /itemdex autoscan off    don't search by itself when the auction house opens [on]
+  /itemdex live off        don't look through the auction house for more bargains on the Buy tab [on]. /itemdex live
+                           says how the last look went
   /itemdex sort alone      order the Sell list: ready, waits (X's first), alone (what nobody else sells first),
                            price, average, sells (fastest first), old (longest first), level, suffix, name or
                            bag [ready]
@@ -362,6 +382,11 @@ MESSAGES
   "Scan done: 5 to buy"                       Click Buy: the big button, or the one on a line.
   "5 to buy. Prices from your last look, 25 min ago: Itemdex checks them again while you go on"
         What it looked up at your last visit is still there. Just go on.
+  "Looked through 23,900 weapons and armor: 9 more to buy."
+        The live search is through, and what it found is on your list. It looks again in 5 minutes.
+  "New: Gypsy Tunic of the Eagle for 1g 5s."  It came in while you had the Buy tab open.
+  "... isn't worth it any more: somebody else asks 1g 10s by now."
+        Yours would have to go up for less than that, and that wouldn't leave you enough. On to the next one.
   "One moment: is ... still there? Click again to buy it."
         It was up a while ago, so it's looked up once more first. That takes half a second.
   "... is gone: somebody was faster."         On to the next one, or the next cheapest, if there's another.

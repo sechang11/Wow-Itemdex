@@ -1,5 +1,7 @@
 """Buying to resell (buying.py): sell chance from similar items, fees, the margin, and the order."""
 import json
+import math
+import random
 import sys
 import tempfile
 import threading
@@ -235,6 +237,90 @@ class BuyingTests(unittest.TestCase):
                         self.assertLess(r["max"], pays)  # bought only when that still pays
                     else:
                         self.assertNotEqual(r["net"], pays)  # what the auction house should bring, tries that fail and all
+        finally:
+            self.conn.rollback()
+
+    @staticmethod
+    def found(live, item, suffix, low, rival):
+        """What the addon makes of the cheapest one of a thing, going by buying.live (live.Worth in Itemdex.lua): (resale, profit), or None."""
+        t = live["items"].get(item, {}).get(suffix)
+        if t is None or rival is not None and rival < t[3]:
+            return None
+        net, usual, chance, _ = t
+        sells = usual if rival is None else min(usual, rival - 1)
+        net -= 0.95 * (1 - (1 - chance) ** live["tries"]) * (usual - sells)
+        return (sells, net - low) if low <= math.floor(min(net / (1 + live["back"]), net - live["gain"])) else None
+
+    def test_what_a_live_look_goes_by(self):
+        live = buying.live(self.conn, self.source)
+        self.assertEqual((live["back"], live["gain"], live["tries"]), (buying.MIN_RETURN, buying.MIN_GAIN, buying.TRIES))
+        net, usual, chance, wait = live["items"][TUNIC][EAGLE]
+        quick = {r["name"]: r for r in buying.quick(self.conn, self.source)["rows"]}
+        tunic = quick["Gypsy Tunic of the Eagle"]
+        self.assertEqual((usual, wait), (tunic["resale"], 15_000))  # usually listed at 2g: what's under 1.5g is in the way
+        self.assertAlmostEqual(chance, tunic["chance"], 3)
+        self.assertAlmostEqual(net, tunic["net"], delta=1)
+        self.assertNotIn(TIGER, live["items"][TUNIC])        # 1 of 20 sold
+        self.assertEqual(list(live["items"][BLADE]), [0])    # no suffix
+        self.assertNotIn(SILK, live["items"])                # only weapons and armor
+        self.assertEqual(live["items"][HUNTER][EAGLE][1], quick["Hunting Tunic of the Eagle"]["resale"])  # not the 9g of its one sale
+        # the levels to look through, the highest first, and how far: up to the most that anything there is worth paying for
+        self.assertEqual([(p["low"], p["high"]) for p in live["parts"]], [(45, 49), (40, 44), (15, 19), (10, 14)])
+        self.assertEqual([p["most"] for p in live["parts"] if p["low"] == 45], [quick["Blade of Hanna"]["max"]])
+        self.assertEqual([p["up"] for p in live["parts"] if p["low"] == 15], [4])  # two tunics at 1g, a robe at 50s and the Hunting Tunic
+        try:  # from level 60 on it's one part, without an end
+            self.conn.execute("UPDATE items SET required_level = 61 WHERE id IN (?, ?, ?)", (BLADE, SABRE, EDGE))
+            self.assertEqual({k: buying.live(self.conn, self.source)["parts"][0][k] for k in ("low", "high")}, {"low": 60, "high": None})
+        finally:
+            self.conn.rollback()
+        self.assertEqual(buying.live(self.conn, self.horde)["items"], {})
+
+    def test_a_live_look_finds_what_the_next_list_has(self):
+        """Prices change after the snapshot: what the addon finds by the last one's numbers is what the list would be made of now."""
+        live, rnd, hits = buying.live(self.conn, self.source), random.Random(39), 0
+        things = {"tunic eagle": (TUNIC, EAGLE), "tunic tiger": (TUNIC, TIGER), "robe eagle": (ROBE, EAGLE), "cape": (CAPE, EAGLE), "blade": (BLADE, 0),
+                  "sabre": (SABRE, 0), "edge": (EDGE, 0), "jerkin": (JERKIN, EAGLE), "hunter": (HUNTER, EAGLE)}
+        for _ in range(60):
+            up = {}
+            try:
+                for name, (item, suffix) in things.items():
+                    usual = live["items"].get(item, {}).get(suffix, (0, 20_000))[1]
+                    low = round(usual * rnd.uniform(0.2, 0.9))
+                    rival = rnd.choice([None, None, low, round(usual * rnd.uniform(0.6, 1.4)), round(usual * rnd.choice([0.75, 0.9, 1])) + rnd.choice([-1, 0, 1])])
+                    if rival is not None and rival < low:
+                        low, rival = rival, low
+                    up[item, suffix] = low, rival
+                    n = 1 if rival is None else 2
+                    self.conn.execute("DELETE FROM ladder WHERE source_id = ? AND variant_id = ?", (self.source, self.v[name]))
+                    self.conn.executemany("INSERT INTO ladder VALUES (?, ?, ?, ?, ?)", [(self.source, self.v[name], low, 2, 2)] if rival == low else [
+                        (self.source, self.v[name], p, 1, 1) for p in (low, rival) if p is not None])
+                    self.conn.execute("UPDATE current SET min_price = ?, quantity = ?, auctions = ? WHERE source_id = ? AND variant_id = ?",
+                                      (low, n, n, self.source, self.v[name]))
+                quick = {r["variant_id"]: r for r in buying.quick(self.conn, self.source)["rows"] if r["gear"]}
+                for name, key in things.items():
+                    got, listed = self.found(live, *key, *up[key]), quick.get(self.v[name])
+                    self.assertEqual(got is not None, listed is not None, (name, up[key], got, listed and (listed["max"], listed["resale"])))
+                    if got:
+                        hits += 1
+                        self.assertEqual(got[0], listed["resale"], (name, up[key]))
+                        self.assertAlmostEqual(got[1], listed["profit"], delta=2)
+            finally:
+                self.conn.rollback()
+        self.assertGreater(hits, 100)
+
+    def test_a_live_look_knows_what_is_sold_out(self):
+        """Nobody has it up at the snapshot, but it sold this week: should one come in, the addon knows what it's worth."""
+        try:
+            self.conn.execute("UPDATE current SET sold7 = 5, sold_day = 0.7, sale_price = 58000 WHERE variant_id = ?", (self.v["blade"],))
+            whole = buying.live(self.conn, self.source)
+            self.assertEqual((whole["items"][BLADE][0][1], whole["items"][BLADE][0][3]), (58_000, 55_100))
+            self.conn.execute("DELETE FROM current WHERE variant_id IN (?, ?)", (self.v["blade"], self.v["robe eagle"]))
+            self.assertNotIn(BLADE, buying.live(self.conn, self.source)["items"])
+            self.conn.executemany("INSERT INTO sold_week (source_id, variant_id, item_id, taken_at, sold7, sold_day, sale_price, normal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+                (self.source, self.v["blade"], BLADE, T, 5, 0.7, 58_000, 60_000), (self.source, self.v["robe eagle"], ROBE, T, 3, 0.43, 19_000, 20_000)])
+            live = buying.live(self.conn, self.source)
+            self.assertEqual(live["items"][BLADE], whole["items"][BLADE])
+            self.assertEqual(live["items"][ROBE][EAGLE][:3], whole["items"][ROBE][EAGLE][:3])  # (the levels around the robes aren't worked out for what's listed here)
         finally:
             self.conn.rollback()
 
@@ -489,6 +575,20 @@ class BuyingTests(unittest.TestCase):
                 self.assertIn(line, text)
             self.assertNotIn("daily", text)
             self.assertNotIn('key = "best"', text)
+            # what a live look goes by, for addon 3.9 on
+            net, usual, chance, wait = buying.live(self.conn, self.source)["items"][TUNIC][EAGLE]
+            self.assertIn(f"   [{TUNIC}] = {{ [{EAGLE}] = {{ {net}, {usual}, {chance:g}, {wait} }} }},", text)
+            self.assertRegex(text, r" live = \{ back = 0\.3, gain = 2500, tries = 3,\n  parts = \{ \{ low = 45, high = 49, most = \d+, up = 1 \}, ")
+            with urllib.request.urlopen(f"{ask}&basket=best", timeout=10) as r:  # (you can switch to the automatic list in the game)
+                self.assertTrue(" live = {" in r.read().decode("utf-8"))
+            self.assertEqual(list(api.looks), [self.source])  # worked out once a snapshot
+            kept = api.looks[self.source]
+            with urllib.request.urlopen(f"{base}addon/sync?source={self.source}&basket=auto", timeout=10):
+                self.assertIs(api.looks[self.source], kept)
+            with self.conn:
+                self.conn.execute("UPDATE current SET taken_at = taken_at + 3600 WHERE source_id = ?", (self.source,))
+            with urllib.request.urlopen(f"{base}addon/sync?source={self.source}&basket=auto", timeout=10):
+                self.assertIsNot(api.looks[self.source], kept)
             # Itemdex Sync 1.0 as it came asks for the old default: it gets the automatic list; 1.1 says so (v)
             untouched = f"{base}addon/sync?source={self.source}&basket=best&budget=10&slots=20"
             for ask_, pick in ((untouched, "auto"), (untouched + "&v=2", "best"), (untouched.replace("=20", "=30"), "best")):

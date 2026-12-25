@@ -19,6 +19,7 @@ The AI does the thinking: what to buy, at what price, and where to sell it. You 
 2. **In game:** open the auction house and press the big button, or [your key for it](#/addon), one press per thing.
    - **It sells first.** What's ticked goes up, 1 copper under the cheapest; what would go for less than its average waits (an X). The box over the list ticks every line, a bag's button under it shows that bag only, and clicking a line starts there.
    - **Then it buys** down the list. The line over the button says what the next press does, like "Next: buy Gypsy Tunic of the Eagle for 1g 5s". Rather this one than that? Every line on the Buy tab has its own **Buy** button. A stack takes one press too, unless its final price is higher than the button said: then the button asks again, with the new price. **Skip** leaves one out.
+   - **It finds more by itself** (since 3.9). Stay on the Buy tab for a minute or two: it looks through all weapons and armor at the auction house, and what's cheap by now goes on the list, marked *found live*. Leave the tab open and it looks again every 5 minutes. You'll hear it when something comes in.
    - **It keeps 3g back** for deposits, and stops buying once you have 40 things to sell. Both are buttons on the Buy tab.
    - No addon can do a whole list in one press: the game takes one buy or post per click or key press.
    - Click **Save** when you're done. It's a `/reload`, which is when the game saves what the addon noted.
@@ -45,7 +46,7 @@ Your bags are the cheapest test of all: nothing is bought, so the only gold at r
 
 **Steps**
 1. Have Itemdex Sync running. It knows your auction house by your characters' side. (By hand: on the [Addon page](#/addon), open *Rather do it by hand*, click **Download Data.lua for selling** just before you play, and save it as `Data.lua` in the Itemdex folder.)
-2. In game, click **Refresh** in the Itemdex window if it shows (or type `/reload`). Your own gear starts unticked: tick what you want to sell, or type `/itemdex gear on` once.
+2. In game, once or twice a day, click **Refresh** in the Itemdex window (or type `/reload`). Your own gear starts unticked: tick what you want to sell, or type `/itemdex gear on` once.
 3. Open the auction house. On the Sell tab each line has a check mark (it goes up) or an X (it waits), and three prices: **List today** (what it goes up at), **Lowest now** (the cheapest anyone else asks) and **Average** (what it sells for). Next to those, **Sold a day**: 0.5 is one every two days, a grey 0 none all week. Under its name: the item level. At its end: how long you've had it. The card under the list shows what's next, so you needn't hover over it. **Hover a line** to see why it has its price.
 4. Press the button once per line. **Click any line**, X or not, to start there: after each post the light goes on to the next line below, and the page stays with you. **Skip** what you'd rather keep. No need to wait between posts: press on.
    - **Back from the mailbox?** What you took out is on top of the list, marked *new*. Point at any line, and it lights up in your bags; click a thing in your bags, and the list goes to its line.
@@ -70,6 +71,8 @@ Your bags are the cheapest test of all: nothing is bought, so the only gold at r
 ## Buying to resell
 
 **The game gets a list by itself: Fast money.** Every hour, up to 40 things that sell at least 4 times in 10 and pay at least 30% after all fees, a little of each: one of a piece of gear, and of cloth or ore no more than sells in half a day, or fits in 4 bag slots. The addon buys the most profit for your gold first, with all of it but the 3g it keeps, until you have 40 things to sell. The [Addon page](#/addon) shows what's on it now.
+
+**And it looks for itself.** That list is up to an hour old, and half of what's cheap is gone within the hour. So since 3.9 the addon goes through all weapons and armor at the auction house while its Buy tab is open, by the same rule, and adds what it finds. With that you needn't click **Refresh** every hour: once or twice a day is fine, as what things are worth changes slowly. Is it any good? That's [experiment E7](#/lab?tab=playbook&at=E7). `/itemdex live` in the game says how its last look went.
 
 **To pick yourself,** the same page has a shopping list, folded under *Rather pick what to buy yourself?* It applies one rule to everything listed under its usual price on the house. It's the AI's rule; the [playbook](#/lab?tab=playbook) has the reasoning.
 

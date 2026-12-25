@@ -365,13 +365,22 @@ class DataFileTests(unittest.TestCase):
             self.assertIn(line, text)
         self.assertIn("max = 30000, units = 1, hold = 4 },", text)
         self.assertIn("Itemdex Sync put this file here", text)
+        # what a live look goes by, since 3.9: nothing without it, and only for Itemdex Sync
+        self.assertNotIn(" live = {", text)
+        live = {"back": 0.3, "gain": 2500, "tries": 3, "items": {61: {0: (900, 1200, 0.5, 1140)}, 60: {12727: (16813, 20000, 0.528, 15000), 0: (1, 2, 1.0, 3)}},
+                "parts": [{"low": 60, "high": None, "most": 5000, "up": 12}, {"low": 55, "high": 59, "most": 700, "up": 0}]}
+        text = addon.data_file(self.conn, self.source, [cloak], 0, now=NOW, sync={"due": NOW, "live": live})
+        self.assertEqual(lua_balance(text), [])
+        self.assertIn("\n live = { back = 0.3, gain = 2500, tries = 3,\n"
+                      "  parts = { { low = 60, most = 5000, up = 12 }, { low = 55, high = 59, most = 700, up = 0 } },\n  items = {\n"
+                      "   [60] = { [0] = { 1, 2, 1, 3 }, [12727] = { 16813, 20000, 0.528, 15000 } },\n   [61] = { [0] = { 900, 1200, 0.5, 1140 } },\n  } },\n", text)
         self.assertNotIn(" list = ", text)
         mine = addon.data_file(self.conn, self.source, [cloak], 100_000, now=NOW, sync={"due": None, "list": NOW - 60})
         self.assertIn(f" list = {NOW - 60},", mine)
         for gone in ("daily", "basket", " due = ", "hold = "):  # your own list: your count, your budget
             self.assertNotIn(gone, mine)
         plain = addon.data_file(self.conn, self.source, [cloak], 100_000, now=NOW)  # by hand: as it always was
-        for gone in ("sync = ", "daily", "hold = ", "Itemdex Sync"):
+        for gone in ("sync = ", "daily", "hold = ", "Itemdex Sync", " live = "):
             self.assertNotIn(gone, plain)
         with self.assertRaises(ValueError):
             addon.data_file(self.conn, self.source, [{**cloak, "hold": "lots"}], 0)

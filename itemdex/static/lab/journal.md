@@ -14,7 +14,19 @@ What we did, what we saw and what comes next, newest first. Times are UTC (Easte
 
 **What we expect,** before the first one goes up: 47% of those that used to be an X for a vendor sell within their day. [Your bags](#/bags) counts them apart, so we'll see whether your rule holds in the game, too.
 
-**Next:** the same two visits a day. Got X's in your bags from before? Open the auction house, and some have a check mark now. The bank buttons are still waiting for a first try. And around the 26th, send us *Copy results* from Your bags.
+**Why is there only a handful to buy? (addon 3.9.)** You asked, and wondered whether the market is that small. It isn't: about a million gold changes hands at the Alliance auction house every day. Bargains are what's rare. About 20 new ones come up in an hour, nearly all of them greens with a suffix, and half of those are gone an hour later. And your list was a photo, up to an hour old.
+
+**So now Itemdex looks for itself.** While the Buy tab is open, it goes through all weapons and armor at the auction house, some 24,000 things, in a minute or two. What's cheap by now goes on your list right away, marked *found live*. You buy it like the rest, one click each. Leave the tab open and it looks again every 5 minutes: a sound tells you when something came in. So you needn't click *Refresh* every hour any more. Once or twice a day is fine.
+
+**Does it buy worse things, to have more?** No. It goes by the very same rule as the list: a thing sells at least 4 times in 10, it leaves at least 30% after all fees, and it isn't one that would be an X. We tried it on a copy of the whole auction house, in our stand-in for the game. It found all 106 things the website's rule finds in there, at the same prices, and nothing else.
+
+**And two of you?** Right after one of you has been there, next to nothing is left. An hour later 4 in 10 are back, after three hours 7 in 10, after six 9 in 10. So play a few hours apart, and together you buy 1.6 to 1.8 times as much as one alone. The live search shows each of you what came in since. It can't make more bargains, though.
+
+**What we expect,** before the first look: that you find a full list whenever you come, some 30 things. Without it, a list that's an hour old has lost 4 in 10 of them, and after two hours 6 in 10. And that what it finds sells as well as the rest. It's experiment E7 in the [playbook](#/lab?tab=playbook&at=E7), and [Your bags](#/bags) keeps score.
+
+**What we haven't seen yet:** how the real game answers when an addon looks through all of it. If nothing turns up, or it never gets to the end, type `/itemdex live` and send us what it says.
+
+**Next:** the same two visits a day, and stay on the Buy tab for a minute or two each time. Got X's in your bags from before? Open the auction house, and some have a check mark now. The bank buttons are still waiting for a first try. And around the 26th, send us *Copy results* from Your bags.
 
 ## Day 7: Thursday 2026-12-24
 

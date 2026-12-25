@@ -206,7 +206,7 @@ What the addon does with one button, since the bags of its only player filled up
 
    Asking more brings in less per listing, before counting the deposit lost each time. Trade goods show the same shape (64% to 16%); for consumables the price matters less. But dear auctions often sit behind cheaper ones. With nobody cheaper, and at least 2 buyers a day for each one listed, 1.5× does better.
 2. **24-hour auctions** (8 hours before 3.1). They cost three times the deposit, 8.6% of the resale price of the gear on the buy list against 2.9%, but they stay up while you're away: 6 in 10 sell instead of 4 in 10. Coming by twice a day is enough. At Blackwater, where deposits are five times as big, pick 8.
-3. **Buy small and quick.** Sell chance 40% or more, one of a piece of gear, and at most half a day's sales or 4 bag slots of anything that stacks. That keeps 42 of the 49 lots on the list, and most of the profit.
+3. **Buy small and quick.** Sell chance 40% or more, one of a piece of gear, and at most half a day's sales or 4 bag slots of anything that stacks. That keeps 42 of the 49 lots on the list, and most of the profit. Since 3.9 (25 December) the addon looks through the auction house itself, too, and adds what came up since the last hourly prices, by the same rule: that's E7 below.
 4. **Stop at 40 things to sell.** With more than that, clicks go into relisting. In a simple simulation a higher limit made more gold, so raise it if you have the patience.
 5. **Keep 3g** for deposits: about 10 pieces of gear for 24 hours. It sells before it buys, so most deposits are paid from all your gold. If that still isn't enough, the addon lists for 8 or 2 hours instead.
 6. **To a vendor** goes what they pay 60% or more of the price it would go up for (since 3.8). When it would wait, or nobody else sells one, it's 60% of its worth (70% when enough sold last week to be sure, 50% when others sell one and under one sells a day), and for what stacks always 80% of that. Before 3.6 it was 30% for gear that sells less than once a day, and that was far too low when nobody else has one up. The addon marks it, and names it in chat when you open a vendor. Nothing goes there just because it came back.
@@ -254,7 +254,7 @@ The Addon page's shopping list applies this to every item listed under its usual
 
 ## 3. The experiment program
 
-Run E1 to E3 on **one bank character that holds only experiment gold.** Start it with exactly 250g. E4 is on paper. E5 and E6 run on the character you play: the addon keeps E6's gold and things apart by itself.
+Run E1 to E3 on **one bank character that holds only experiment gold.** Start it with exactly 250g. E4 is on paper. E5, E6 and E7 run on the character you play: the addon keeps E6's gold and things apart by itself.
 
 ### E1. Gap flip (150g, 7 days)
 - **Hypothesis:** cheap units under a wall can be relisted just under the wall and sell within 24 hours, for 10% or more net.
@@ -352,6 +352,33 @@ Run E1 to E3 on **one bank character that holds only experiment gold.** Start it
 - **What could go wrong:** somebody else goes 1 copper under your double; sellers see the high prices and bring more; and it's only five days of prices. One corner is mostly luck, so don't judge by the first.
 - **Send back:** **Copy results** on the [Corner](#/lab?tab=corner) page, when one is over.
 
+### E7. The live search (from 25 December)
+- **Question:** the website's list is up to an hour old. Does the addon find more to buy when it looks through the auction house itself, and does that sell as well?
+- **Why:** about 20 new bargains come up in an hour at the Alliance auction house, and about half are gone an hour later. So a list loses things from the minute it's made, and what came up since isn't on it.
+- **How it works:** while the Buy tab is open, and once the list is looked up, it goes through all weapons and armor that are up, a page at a time, the cheapest first and the levels with the most to gain before the others. What may be worth it gets a closer look at its auctions, and what is goes on the list, marked *found live*. That takes a minute or two, and it starts again 5 minutes later.
+- **The same rule as the list's:** it sells at least 4 times in 10, leaves at least 30% and 25 silver after all fees, and it isn't one that would be an X. Only for what has a price we trust and buyers enough, about 1 in 3 of the weapons and armor that are up. Cloth, ore, potions and the like come with the list: bargains among those are rare.
+- **Your part:** nearly nothing. When you're done selling, stay on the Buy tab for a minute or two. Got a moment? Leave the tab open: you'll hear it when something comes in.
+- **What we expect,** written down before the first look:
+  - **A full list whenever you come,** about 30 things. How much of that it has to find depends on how old your list is:
+
+    | The list is from | Still there of it | With the live search |
+    |---|---|---|
+    | 20 minutes ago | 86% | 1.2 times as much to buy |
+    | 40 minutes ago | 72% | 1.4 times |
+    | an hour ago | 58% | 1.7 times |
+    | 2 hours ago | 39% | 2.6 times |
+    | 4 hours ago | 21% | 4.8 times |
+  - They **sell as often** as the gear from the list, and leave as much.
+  - While you stay, 1 or 2 more every 5 minutes, and more in the evening: from 8 pm to 2 am Eastern nearly twice as many come up as from 6 am to 2 pm.
+- **Where that's from:** 1,845 bargains among the Alliance greens of 19 to 23 December, followed hour by hour. (The few real lists we followed lost things a bit faster than that.) And we let it loose on a copy of the whole auction house, with 23,925 kinds of weapons and armor, in our stand-in for the game. It found all 106 bargains that the website's rule finds in there, and nothing else, with 56 pages and 154 closer looks in about three minutes. (In that copy everything sells 1 time in 2, so there's more to look at than in the real one.)
+- **How we'll judge it,** once 30 of its finds have had their day, or on 4 January:
+  - **At least half of the extra we expected, and it sells as well:** it stays as it is.
+  - **They sell worse, by more than luck explains:** then what comes up cheap is cheap for a reason we don't see, and it has to get pickier.
+  - **Less than half of that extra:** then it isn't worth the searching, and it only looks when you ask it to.
+- **What could go wrong:** nobody has tried this in the real game yet. It may answer slower than we think, or show only part of what's up. Then the list works as before, and `/itemdex live` says how far it got. And others can look live, too: the very best may be gone within minutes.
+- **It can't lose more than the list does:** same rule, same 3g kept back, same stop at 40 things to sell.
+- **Send back:** **Copy results** on [Your bags](#/bags). E7 is in there, under E5.
+
 ### What to log
 One row per lot: experiment, item, house, buy time, units, total cost, post time, post price, duration, deposit, relists, end time, units sold, revenue after the cut, deposits lost, units unsold.
 - **Profit** = revenue after cut − cost − lost deposits.
@@ -365,7 +392,7 @@ Since 3.3 (22 December) the addon does the first of these by itself, for all of 
 ## 4. What the tools must do
 
 ### The addon
-Since 3.0 (22 December) most of this list is done: one button and one key run the whole routine, the addon knows what each thing cost, checks live prices, sells from every bag, logs by itself and says how old its data is. Since 3.2 its *Unsold* tab says where everything unsold is and since when, since 3.3 its *Wealth* tab what it all comes to, and since 3.6 its *Auctions* tab who went under you (number 6; one click takes one down, but see [why you mostly shouldn't](#/lab?tab=playbook&at=Undercut)). The list, as it was first written:
+Since 3.0 (22 December) most of this list is done: one button and one key run the whole routine, the addon knows what each thing cost, checks live prices, sells from every bag, logs by itself and says how old its data is. Since 3.2 its *Unsold* tab says where everything unsold is and since when, since 3.3 its *Wealth* tab what it all comes to, and since 3.6 its *Auctions* tab who went under you (number 6; one click takes one down, but see [why you mostly shouldn't](#/lab?tab=playbook&at=Undercut)). Since 3.9 it doesn't only check the live ladder (number 3) but looks for bargains of its own (E7). The list, as it was first written:
 
 1. **Post targets from the plan.** Each `Data.lua` entry carries `exp` ("E1"), `price` (post target), `floor` (never post below) and `note`. The addon posts at min(`price`, cheapest other − 1c), and not under `floor`.
 2. **Know our cost.** Remember what each unit cost. Default `floor` = cost ÷ (1 − cut).

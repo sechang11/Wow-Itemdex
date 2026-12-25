@@ -344,6 +344,20 @@ of the list, never while you press buttons or search for something yourself. An 
 nothing is posted at a price over ten minutes old. **Scan** looks everything up anew. Searches step aside when your mouse gets to a
 button that sells or buys (`My.PressDue`), as the auction house takes one request at a time.
 
+**The live search** (since 3.9, `buy.live`; experiment E7 of the playbook): the automatic list is as old as the last snapshot, and half of
+what's cheap is gone within the hour. So on the Buy tab, once the list is looked up, the addon goes through all weapons and armor itself:
+`SendBrowseQuery` without a name, by class and required level, the cheapest first, and `RequestMoreBrowseResults` for the next page. What
+each thing is worth comes in `Data.lua` (`buying.live`, written by `addon.py`): `live = {back, gain, tries, parts, items}`, with
+`items[item ID][suffix's bonus ID, or 0] = {what it brings back after all fees, usual price, sell chance, the least the next one may cost}`
+for every weapon and armor with a price to trust, up or sold out, and `parts`, the levels to go through, the most to gain first, each with the
+most any of its things is worth. A line of results at or under what the thing is worth gets a look at its auctions (`live.Look`), and from the
+cheapest and the next one up the addon works out what buying it leaves (`live.Worth`): that's `buying.quick`'s rule, held against it line by
+line in the tests. Finds stand on the list as *found live* until they're gone, for an hour at most. A look is over after 120 pages or 200
+closer looks, and the next one, 5 minutes later, goes on from there. It steps aside for every click and for the player's own search (3
+minutes), it needs prices under 48 hours old, and it only searches: a buy stays one click. `/itemdex live` says how the last look went,
+`/itemdex live off` ends it. How each one went is kept in `ItemdexSettings.looks` (the last 100), and what came from it has `live` in the
+`log` and in the auctions.
+
 **Every price at once** (since 3.6, `sell.Look`): when the auction house opens, one question asks for the cheapest of up to 50 things
 in your bags (`C_AuctionHouse.SearchForItemKeys`, the way the game looks up your favorites; more than 100 at a time gets you
 disconnected), where a search for each took a minute in which nothing could be posted. What isn't in the answer nobody sells. The answer
@@ -599,6 +613,10 @@ sooner than what doesn't. Prices you set yourself (`mine`, `anyway`) and auction
 under 24 hours are counted apart. The sentence on top calls
 a difference real only beyond two standard errors, from 30 auctions on. **Copy results** copies it all as text,
 with a line for each auction and no character names. It's worked out in the browser; nothing is sent.
+Under it, since 3.9, stands the live search (E7): how many more things to buy it found than the list had when you came, how many while the
+tab stayed open, and whether the gear it found sells as well as the gear from the list (`liveResults`). `LIVE` in `app.js`, written down on
+25 December 2026, has what we expect by the age of the list, which each look notes down (`age`, in minutes): how much of a list is still there
+after so long. **Copy results** has that, too.
 
 ### Buying to resell
 
@@ -984,7 +1002,8 @@ itemdex/levels.py    three ways to see that it's cheap: its usual price, the sam
 itemdex/sales.py     estimated sales: what changed between two snapshots, and how auctions ended
 itemdex/lab.py       the Lab's market statistics: best sellers, hours, sell-through by price
 itemdex/buying.py    buying to resell: sell chance (pooled with similar gear), fees, the margin,
-                     the buying order; the numbers of the map under Greens by suffix
+                     the buying order; what the addon's live search goes by; the numbers of the map
+                     under Greens by suffix
 itemdex/corner.py    cornering a suffix (E6): which shelf, what its greens usually sell for, a corner played on paper
 itemdex/static/lab/  the Lab's documents: playbook, journal, guide (Markdown)
 itemdex/retention.py the 30-day limit from Blizzard's API terms

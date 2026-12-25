@@ -124,6 +124,7 @@ class Api:
         self.sends, self.joins = Pace(40, 600), Pace(10, 86400)
         self.rich, self.rich_new, self.rich_lock = (None, 0.0, 0.0), False, threading.Lock()  # see get_journeys
         self.ranking, self.corner_lock = {}, threading.Lock()  # house -> the thread that looks for a shelf: see _corners
+        self.looks: dict = {}  # house -> what a live look in the game goes by: see _live
 
     def handle(self, route: str, q: dict):
         name = route.replace("/", "_")
@@ -812,6 +813,8 @@ class Api:
         from: what older addons read, and where the game starts. `shelf`: what _corner gave."""
         picked = next((b for b in lists if b["key"] == pick), None)
         sync = {"due": collect.next_due(conn), "pick": pick, "baskets": lists}
+        if any(b.get("auto") for b in lists):  # it finds more for that one, so only with it
+            sync["live"] = self._live(conn, source)
         if picked:
             sync.update(basket=picked["name"], daily=picked.get("daily"), list=picked.get("list"))
         items, budget = (picked["items"], picked["budget"]) if picked else ([], 0)
@@ -832,6 +835,14 @@ class Api:
         return {"house": house["name"], "taken": house["last_taken_at"], "due": collect.next_due(conn), "basket": basket,
                 "lots": len(items), "budget": budget, "cost": sum(e["cost"] for e in items) if known else None,
                 "profit": sum(e["profit"] for e in items) if known else None}
+
+    def _live(self, conn, source: int) -> dict:
+        """What a live look in the game goes by (buying.live), worked out once a snapshot: it takes a second."""
+        row = conn.execute("SELECT taken_at FROM current WHERE source_id = ? LIMIT 1", (source,)).fetchone()
+        known = self.looks.get(source)
+        if known is None or known[0] != (row and row[0]):
+            known = self.looks[source] = (row and row[0], buying.live(conn, source))
+        return known[1]
 
     # --- cornering a suffix (experiment E6), see corner.py ------------------------------------
 

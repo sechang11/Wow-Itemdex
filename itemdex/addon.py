@@ -49,6 +49,13 @@ and for addon 3.4 on, for who corners a suffix (corner.py, the Lab's experiment 
             was given: its prices are that time's), purse (the experiment's own gold), hours (how long it buys), asks (times
             the usual price at each try), and items, every green known on it: item, suffix (its bonus ID), name (without
             the suffix), level, usual (what it usually sells for)
+and for addon 3.9 on:
+  live      what a live look goes by (buying.live): the addon looks through all weapons and armor at the auction house
+            itself, and adds what would make the automatic list by now: back and gain (that list's cut-offs), tries (how often it
+            lists a thing), parts (the levels to look through, in that order: low, high, most: the most anything in it is
+            worth paying, up: about how many are listed for that or less), and items: {item ID: {the suffix's bonus ID, or 0:
+            {net, usual, chance, wait}}}, what one brings back, what it sells for, how often it does, and under which
+            price of the next cheapest one it isn't worth having
 and for addon 3.1 on, in every file:
   worth     what a thing is usually listed at (worth), for everything whose price in `prices` is what the
             middle one of the week's sales went for: bargains sell first, so that one sits lower
@@ -198,11 +205,16 @@ ASK = {"gear": 0.75, "plain": 0.9, "stacks": 0.9, "near": 0.95, "scarce": 1.5, "
 YOUNG = 40
 
 
-def would_wait(low: float, average: float, from_sales: bool, suffix: bool, stacks: bool) -> bool:
-    """Would the addon hold a thing back while the cheapest of the others asks `low`? `average`: what it sold for over the week
-    when `from_sales`, else what it's worth (value, or what it's usually listed at)."""
+def waits_under(average: float, from_sales: bool, suffix: bool, stacks: bool) -> float:
+    """The addon holds a thing back while the cheapest of the others asks less than this. `average`: what it sold for over the
+    week when `from_sales`, else what it's worth (value, or what it's usually listed at)."""
     share = 1.0 if from_sales else ASK["gear"] if suffix else ASK["plain"]
-    return low < average * share * (ASK["stacks"] if stacks else ASK["near"] if from_sales else 1.0)
+    return average * share * (ASK["stacks"] if stacks else ASK["near"] if from_sales else 1.0)
+
+
+def would_wait(low: float, average: float, from_sales: bool, suffix: bool, stacks: bool) -> bool:
+    """Would the addon hold a thing back while the cheapest of the others asks `low`? The rest as for waits_under."""
+    return low < waits_under(average, from_sales, suffix, stacks)
 
 
 def market_table(conn, source_id: int) -> dict[str, tuple[int | None, float]]:
@@ -517,6 +529,16 @@ def _corner_lines(shelf: dict) -> list[str]:
               f"usual = {i['usual']} }}," for i in shelf["items"] if i["bonus"]), " } },"]
 
 
+def _live_lines(live: dict) -> list[str]:
+    """What a live look goes by (buying.live), as Lua."""
+    head = ", ".join(f"{k} = {live[k]}" for k in ("back", "gain", "tries"))
+    parts = ", ".join("{ " + ", ".join(f"{k} = {p[k]}" for k in ("low", "high", "most", "up") if p[k] is not None) + " }" for p in live["parts"])
+    return [f" live = {{ {head},", f"  parts = {{ {parts} }},", "  items = {",
+            *(f"   [{item}] = {{ " + ", ".join(f"[{suffix}] = {{ {net}, {usual}, {chance:g}, {wait} }}"
+                                             for suffix, (net, usual, chance, wait) in sorted(keys.items())) + " },"
+              for item, keys in sorted(live["items"].items())), "  } },"]
+
+
 def target_table(conn, targets: list | None) -> dict[str, dict]:
     """The sell plan: {key: {"price": copper each, "floor": copper each or None, "note": why}} from
     [{"variant_id", "price", "floor" (optional), "note"}], validated like the shopping list. Several
@@ -553,7 +575,7 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
     """Data.lua for one auction house: its prices, plus a shopping list and a sell plan (either
     may be empty). `sync`, for the files Itemdex Sync fetches: {"due": when the next snapshot should
     be out, "daily": is the budget a day's, "basket": the ready-made list's name or None, "list":
-    your own list's id or None, "corner": corner.shelf's with "at", or None}."""
+    your own list's id or None, "corner": corner.shelf's with "at", or None, "live": buying.live's, or None}."""
     src = conn.execute("SELECT name, faction, last_taken_at FROM sources WHERE id = ?", (source_id,)).fetchone()
     if src is None:
         raise LookupError("unknown auction house")
@@ -597,6 +619,8 @@ def data_file(conn, source_id: int, items: list, budget: int, *, now: int | None
                 lines += [f"   {_entry(e)}," for e in shopping_list(conn, b["items"])]
                 lines.append("  } },")
             lines.append(" },")
+        if sync.get("live"):
+            lines += _live_lines(sync["live"])
         if sync.get("corner"):
             lines += _corner_lines(sync["corner"])
     lines.append(" suffixes = {")

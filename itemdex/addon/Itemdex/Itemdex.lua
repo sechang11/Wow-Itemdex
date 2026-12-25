@@ -34,6 +34,8 @@
 -- The Buy tab: every line has a Buy button of its own (buy.Now), a click on a line makes it the next one (buy.Clicked), and a double
 -- click looks for it in the auction house's own window (ui.LookFor). What was looked up is remembered until a /reload, for an hour at
 -- most (search.Remember): it shows at once when you come back, and what's over ten minutes old is checked again quietly (search.Ahead).
+-- The website's list is up to an hour old, and what's cheap goes fast. So while that tab is open, Itemdex also looks through all weapons
+-- and armor by itself (`live`), again every five minutes: what's cheap by the website's rule goes on the list as well, marked "found live".
 -- The Auctions tab lists what you have up, and whether somebody asks less for it (`auctions`): those on top, in red. Its Cancel button takes one
 -- down, with a second click, as each of those is a click of yours, too.
 -- The Unsold tab lists what hasn't sold yet, and how long you've had it (My.Track), the longest first.
@@ -78,7 +80,7 @@ local ROW_H, ROW_TOP = 30, -104
 local CARD = 62                   -- the next thing's card, as high as this
 local BOTTOM = 166 + CARD         -- under the list: the page and bag buttons, that card, its price, what's next, Buy/Post, the message
 local DEFAULTS = { high = 150, band = 10, undercut = 1, duration = 3, autoscan = true, gear = false, sort = "ready",
-                   patient = false, keep = 30000, limit = 40 }  -- keep: copper; limit: things to sell at once; duration 3: 24 h
+                   patient = false, keep = 30000, limit = 40, live = true }  -- keep: copper; limit: things to sell at once; duration 3: 24 h
 local LIMITS = { high = { 101, 500 }, band = { 0, 100 }, undercut = { 1, 10000 }, keep = { 0, 10 ^ 9 }, limit = { 1, 500 } }
 local FAST = { scarce = 1.5,         -- nobody else sells one: ask this much of what it's worth. Never more, whoever is up
                rare = 2, young = 40, -- a green with a suffix up to this level: that much of it
@@ -105,7 +107,7 @@ local FAST = { scarce = 1.5,         -- nobody else sells one: ask this much of 
                                      -- And the seconds it has to answer that
                keeps = { 0, 1, 3, 5, 10, 20, 50, 100 },           -- the Keep button's choices, in gold
                limits = { 10, 20, 30, 40, 60, 80, 100, 150 } }    -- the Limit button's
-local My = { version = "3.8.0", judged = {} }  -- what you have: gold to spend, things to sell already (helpers). (The version: as in the .toc)
+local My = { version = "3.9.0", judged = {} }  -- what you have: gold to spend, things to sell already (helpers). (The version: as in the .toc)
 local WAIT = 10                   -- seconds to wait for the auction house to answer
 local STALE = 600                 -- a sell price older than this is checked again before posting
 local MORE_PAGES = 3              -- extra pages of results to ask for when an item is busy
@@ -545,7 +547,7 @@ end
 function Wanted(entry)
   local units = math.floor(tonumber(entry.units) or 0)
   if units <= 0 then return 0 end
-  units = units - (settings.got[GotKey(entry)] or 0)
+  if not entry.live then units = units - (settings.got[GotKey(entry)] or 0) end  -- (those come and go: it's whether you have one)
   local hold = tonumber(entry.hold) or 0
   if hold > 0 then units = math.min(units, hold - Unsold(entry)) end
   return math.max(0, units)
@@ -1415,6 +1417,14 @@ end
 -- price, what it's worth and its average, how many others were up and the cheapest of them, how many sell a day, how often it had
 -- come back (row.note), what Itemdex paid for it, since when you had it, and the corner it's from, with which try it is. And the number
 -- the auction house gave it. Returns that line.
+function My.FoundLive(key)  -- (the last one of these that Itemdex bought: did it find that itself, not the website?)
+  for i = #settings.log, 1, -1 do
+    local e = settings.log[i]
+    if e.kind == "buy" and e.key == key then return e.live end
+  end
+  return nil
+end
+
 function RecordPost(p)
   local d, row = Data(), p.row
   local n, list, paid, from = row.note or {}, Ledger().list, My.Paid(row.key), row.corner or corner.Of(row.key)
@@ -1425,7 +1435,7 @@ function RecordPost(p)
               usual = n.usual or My.Worth(row.itemID, row.suffix), worth = n.worth, up = n.up, low = n.low, pace = n.pace,
               back = n.back, stack = row.commodity or nil, paid = paid and math.floor(paid + 0.5) or nil,
               key = row.key, avg = n.avg or My.Avg(row.itemID, row.suffix) or nil, had = My.Since(row.key),
-              corner = from and from.at or nil, try = n.try }
+              corner = from and from.at or nil, try = n.try, live = My.FoundLive(row.key) }
   list[#list + 1] = a
   wipe(corner.books)
   return a
@@ -1585,7 +1595,7 @@ local search, Next, Finish, Retry, Browse, Search, CommodityArrived, ItemArrived
 local BrowseArrived
 do  -- searches
 
-search = { queue = {}, job = nil, sending = false, retry = false, keys = {}, names = {}, keep = 3600 }
+search = { queue = {}, job = nil, sending = false, retry = false, keys = {}, names = {}, keep = 3600, browses = 0 }
 
 -- What it looked up stays in mind: whoever goes to the mailbox and comes back finds the same prices at once, and nothing is
 -- searched twice in ten minutes (STALE; the game allows 100 searches a minute). What's older shows, too, up to search.keep
@@ -1660,7 +1670,7 @@ function search.Suffix(k, base)
   if type(name) == "string" and type(base) == "string" and #name > #base + 1 and name:sub(1, #base) == base then
     return name:sub(#base + 2)
   end
-  return nil, info == nil
+  return nil, info == nil or type(base) ~= "string"
 end
 
 -- The cheapest of each of these keys (FAST.keys at most) in one question, the way the game asks about your favorites: done(lines, at), a line
@@ -1965,8 +1975,12 @@ end
 function BrowseArrived(added)
   local job = search.job
   if not (job and job.kind == "browse") then return end
-  if job.clobbered then return Retry(job) end
+  if job.clobbered then  -- a page of the live look isn't asked for again: your own search stays where it is
+    if job.live then return Finish(job, nil) end
+    return Retry(job)
+  end
   job.got = true
+  job.whole = not added
   if added then
     for _, r in ipairs(added) do job.results[#job.results + 1] = r end
   else
@@ -1983,6 +1997,7 @@ end
 
 -- A browse started elsewhere (the game's own window, another addon) replaces ours: send ours again.
 local function ForeignBrowse()
+  search.browses = search.browses + 1  -- the list of results is another one from here on: "more" of it would be more of that (buy.live)
   if search.sending then return end
   local job = search.job
   search.foreign = GetTime()
@@ -2186,6 +2201,7 @@ end
 local function Plan(entry, offers, st, key, at)
   local out = {}
   if not offers then return out end
+  if entry.live then buy.live.Price(entry, offers) end
   local want, id = Wanted(entry) - st.units, search.ID(key)
   if offers[1] and offers[1].commodity then
     local levels, qty, total = {}, 0, 0
@@ -2229,8 +2245,9 @@ end
 
 -- What there is of an entry that can't be bought, in words, and its line in the list (no text: it has none).
 local function NoneText(entry, st)
-  if st.missing then return st.missing end
   if st.skipped then return "skipped: click to bring it back" end
+  if entry.live then return nil end  -- (what it found itself just goes)
+  if st.missing then return st.missing end
   if not st.cheapest then return "none for sale now" end
   return ("none at or under %s (cheapest %s)"):format(Money(entry.max), Money(st.cheapest))
 end
@@ -2244,9 +2261,8 @@ end
 
 -- One of an entry's offers went: was it the last one, its line stays and says why.
 function buy.Went(entry, why)
-  for _, o in ipairs(buy.offers) do
-    if o.entry == entry then return end
-  end
+  if buy.live.Cheapest(entry) then return end
+  buy.live.Forget(entry)
   if Wanted(entry) > 0 then buy.Note(entry, why) end
 end
 
@@ -2313,7 +2329,8 @@ local function Found(entry)
 end
 
 -- Looks an entry up: under which keys the auction house has it (`names`: asks that again, too), then the auctions of each
--- (`again`: anew), and what of those to buy: done(st, offers) once all of it is in. st.at: since when it's known.
+-- (`again`: anew), and what of those to buy: done(st, offers) once all of it is in. st.at: since when it's known. What the live look
+-- found has its key.
 local function LookUp(entry, token, names, again, done)
   local st, out = { pending = 1, planned = 0, units = 0 }, {}
   local function Part(answer, at)
@@ -2322,8 +2339,7 @@ local function LookUp(entry, token, names, again, done)
     st.pending = st.pending - 1
     if st.pending == 0 then done(st, out) end
   end
-  local name = C_Item.GetItemNameByID(entry.item) or ((entry.base or "") ~= "" and entry.base) or entry.name
-  Browse(name, entry.item, token, function(results, since)
+  local function Keys(results, since)
     local seen = {}
     for _, r in ipairs(results or {}) do
       local k = r.itemKey
@@ -2340,7 +2356,9 @@ local function LookUp(entry, token, names, again, done)
       end
     end
     Part(results, next(seen) and math.huge or since)  -- (its auctions tell how old it is; with none, the list of keys does)
-  end, names)
+  end
+  if entry.where then return Keys({ { itemKey = entry.where } }, GetTime()) end
+  Browse(C_Item.GetItemNameByID(entry.item) or ((entry.base or "") ~= "" and entry.base) or entry.name, entry.item, token, Keys, names)
 end
 
 local function ScanEntry(entry, token, again)
@@ -2349,6 +2367,7 @@ local function ScanEntry(entry, token, again)
     buy.Order()
     buy.todo[entry], buy.looked[entry] = nil, st.at
     buy.Note(entry, st.planned == 0 and NoneText(entry, st) or nil)
+    if st.planned == 0 then buy.live.Forget(entry) end
     buy.from = math.min(buy.from or st.at, st.at)  -- how old what it remembers is, at the most
     buy.done = buy.done + 1
     if buy.want == entry then Found(entry) end
@@ -2384,7 +2403,8 @@ function buy.Put(entry, id, look)
   if chosen then
     buy.chosen, buy.on = still, not still and buy.offers[place] or nil
     if not still then
-      Say(OfferName(chosen) .. " is gone: somebody was faster." .. (new[1] and (" There's another one, for " .. Money(new[1].total) .. ".") or ""), true)
+      Say(entry.rival and chosen.auctionID == entry.first and (OfferName(chosen) .. " isn't worth it any more: somebody else asks " .. Money(entry.rival) .. " by now.") or OfferName(chosen)
+        .. " is gone: somebody was faster." .. (new[1] and (" There's another one, for " .. Money(new[1].total) .. ".") or ""), true)
       ui.follow = true
     end
   elseif on then
@@ -2392,6 +2412,7 @@ function buy.Put(entry, id, look)
   end
   if not place and new[1] then buy.Order() end  -- there was none: it takes its place in the list
   buy.Note(entry, st.units == 0 and NoneText(entry, st) or nil)
+  if st.units == 0 then buy.live.Forget(entry) end
   local now, _, costs = NextOffer()
   if ui.tab == "buy" and (was or now) and (not (was and now) or costs ~= cost or (now.auctionID or now.entry) ~= (was.auctionID or was.entry)) then
     ui.Rest("Look: it changed")
@@ -2473,6 +2494,365 @@ function buy.Due()
   return nil
 end
 
+-- The live look. The website's list is as old as its last snapshot, an hour at most, and half of what's cheap is gone within the hour. So on
+-- the Buy tab Itemdex looks for itself, too: through all weapons and armor that are up, one page of results at a time. What each is worth
+-- paying for comes with the prices (Data.lua's live), by the same rule as that list. The levels with the most to gain go first, and of those the
+-- cheapest things first, until they cost more than any of them is worth: about 50 pages, a minute or two. What may be worth it gets a look at its
+-- auctions right away, and what is goes on the list like the rest. As long as the tab is open it starts over every five minutes.
+-- (It only looks. What's bought, you click.)
+local live = { found = {}, seen = {}, from = 1, rounds = 0,  -- found: key -> its line's entry; seen: what was looked at, and wasn't worth it
+               every = 300,               -- seconds from the end of one look to the next one
+               pause = 0.8, pages = 120,  -- seconds from an answer to the next page (the game allows 100 searches a minute); pages in one look, at most
+               looks = 200, keep = 1800,  -- so many things' auctions in one look, at most; seconds until it looks at the same ones again
+               old = 48 * 3600 }          -- it needs prices no older than that
+buy.live = live
+
+-- What it goes by, if it looks at all: only for the automatic list, as it goes by that one's rule.
+function live.On()
+  local d = Data()
+  local x = settings.live and d and d.live
+  if type(x) ~= "table" or type(x.items) ~= "table" or type(x.parts) ~= "table" or type(d.suffixes) ~= "table" then return nil end
+  return Picked(d).auto and time() - (tonumber(d.listed) or d.generated) < live.old and x or nil
+end
+
+function live.Spend()
+  return math.min(My.Spare(), Left())
+end
+
+-- What one is worth paying for while the next cheapest one is up for `rival` (nil: nobody else has one), what it sells for then, and what that
+-- leaves of it (buying.live has the rule). nil: it isn't worth having at any price. t: what the website says of it.
+function live.Worth(t, rival)
+  local x, net, usual, chance = Data().live, t[1], t[2], t[3]
+  if rival and rival < t[4] then return nil end
+  local sells = rival and math.min(usual, rival - 1) or usual
+  net = net - (1 - My.Cut(Data())) * (1 - (1 - chance) ^ x.tries) * (usual - sells)
+  local most = math.floor(math.min(net / (1 + x.back), net - x.gain))
+  return most > 0 and most or nil, sells, net
+end
+
+-- The same for one of its lines, by what's up now: its most to pay, 0 when it isn't worth it. Gives the cheapest one back when it is.
+function live.Price(entry, offers)
+  local d, first, rival = Data(), nil, nil
+  local t = d and type(d.live) == "table" and d.live.items[entry.item]
+  t = t and t[entry.suffix or 0]
+  entry.max, entry.first, entry.rival = 0, nil, nil
+  for _, o in ipairs(t and offers or {}) do
+    if o.others > 0 and o.suffix == entry.suffix then
+      if first then rival = o.price break end
+      first = o
+    end
+  end
+  if not first then return nil end
+  local most, sells, net = live.Worth(t, rival)
+  entry.usual, entry.sells, entry.chance, entry.first, entry.rival = t[2], sells or t[2], t[3], first.auctionID, rival
+  if not most or first.price > most then return nil end
+  entry.max, entry.gain = most, math.floor(net - first.price)
+  return first
+end
+
+-- The cheapest one of an entry that's on the list to buy (nil: none is).
+function live.Cheapest(entry)
+  local low
+  for _, o in ipairs(buy.offers) do
+    if o.entry == entry and (not low or o.price < low) then low = o.price end
+  end
+  return low
+end
+
+function live.Forget(entry)
+  if entry.live and live.found[entry.key] == entry and not live.Cheapest(entry) then live.found[entry.key] = nil end
+end
+
+-- Would it be news, at that price? Not when it's on the list for that already, when you have one unsold, or when Itemdex is to leave it alone.
+function live.News(key, entry, item, suffix, price)
+  if settings.leave[key] or corner.Has(key) then return false end
+  if entry then
+    local low = live.Cheapest(entry)
+    return Wanted(entry) > 0 and not (low and low <= price)
+  end
+  local base = C_Item.GetItemNameByID(item)
+  return Unsold({ item = item, suffix = suffix, name = base and (suffix and base .. " " .. Data().suffixes[suffix] or base) or false }) < 1
+end
+
+-- What a line of results said when its auctions were looked at: while it says the same, there's nothing new.
+function live.What(r)
+  return tostring(r.minPrice) .. ":" .. tostring(r.totalQuantity)
+end
+
+-- Is a line of results worth a look at its auctions? The second result: its suffix isn't known, so only they can tell.
+function live.Judge(look, r)
+  local k, price = r.itemKey, tonumber(r.minPrice) or 0
+  local t, seen = look.items[tonumber(k.itemID)], live.seen[search.ID(k)]
+  if not t or price <= 0 or price > look.spend then return false end
+  if seen and seen.what == live.What(r) and GetTime() - seen.at < live.keep then return false end
+  local name = not t[0] and search.Suffix(k) or nil
+  if name and not look.names[name] then name = nil end  -- (the game speaks another language than the website)
+  for suffix, one in pairs(t) do
+    if suffix == 0 or not name or Data().suffixes[suffix] == name then
+      suffix = suffix ~= 0 and suffix or nil
+      local key = Key(k.itemID, suffix)
+      local entry = look.list[key] or live.found[key]
+      if price <= (entry and not entry.live and entry.max or live.Worth(one) or 0) and live.News(key, entry, k.itemID, suffix, price) then
+        return true, not (t[0] or name)
+      end
+    end
+  end
+  return false
+end
+
+-- The next one to look at. The game has a number for each suffix: one whose number isn't known yet is looked at for all of that number, and
+-- the others wait for what its auctions say.
+function live.Pick(look)
+  local i = 1
+  while look.lines[i] do
+    local r = look.lines[i]
+    local yes, unsure = live.Judge(look, r)
+    local number = unsure and tonumber(r.itemKey.itemSuffix) or 0
+    if yes and AH.GetItemKeyInfo and not AH.GetItemKeyInfo(r.itemKey) and (r.tries or 0) < 4 then  -- the game is looking it up: a moment
+      r.tries, i = (r.tries or 0) + 1, i + 1
+    else
+      table.remove(look.lines, i)
+      if yes and (look.asked[number] or 0) < 3 then
+        if number ~= 0 then look.asked[number] = (look.asked[number] or 0) + 1 end
+        return r
+      end
+    end
+  end
+  return nil
+end
+
+-- What the auctions of one say: is the cheapest worth buying? Then it takes its place in the list.
+function live.Take(look, k, suffix, offers, at)
+  local key, id = Key(k.itemID, suffix), search.ID(k)
+  local entry = look.list[key] or live.found[key]
+  if settings.leave[key] or corner.Has(key) then return end
+  local had = entry and live.Cheapest(entry)
+  if not entry then
+    live.count = (live.count or 0) + 1
+    entry = { live = true, key = key, item = k.itemID, suffix = suffix, units = 1, hold = 1, index = 1000 + live.count, where = k }
+  end
+  if entry.live then
+    local first = live.Price(entry, offers)
+    if not (first or had) then return end
+    if first and not entry.name then
+      local j = suffix and My.Judge({ itemID = k.itemID, suffix = suffix }) or {}
+      entry.name, entry.base = tostring(first.link):match("%[(.-)%]") or ItemName(k.itemID), C_Item.GetItemNameByID(k.itemID)
+      entry.near = { j.down and j.down.level, j.down and j.down.price, j.up and j.up.level, j.up and j.up.price }
+    end
+  end
+  if Wanted(entry) <= 0 then return end
+  if entry.live then live.found[key], entry.at = entry, at end
+  for i = #buy.notes, 1, -1 do  -- one of these went before: its line goes, now that there's another
+    local n = buy.notes[i].entry
+    if n.live and n ~= entry and n.key == key then table.remove(buy.notes, i) end
+  end
+  buy.looked[entry] = at
+  buy.Put(entry, id, function(st) return Plan(entry, offers, st, k, at), st end)
+  local low = live.Cheapest(entry)
+  if not low or had and had <= low then return end
+  look.found = look.found + 1
+  if live.rounds > 0 then  -- it came in while you had the tab open
+    for _, o in ipairs(buy.offers) do
+      if o.entry == entry then Say(("New: %s for %s."):format(OfferName(o), Money(o.total)), look.rung) break end
+    end
+    if not look.rung and My.Stock() < settings.limit then buy.Ring() end
+    look.rung = true
+  end
+end
+
+function live.Look(look, r)
+  local k, most = r.itemKey, 0
+  local t = look.items[tonumber(k.itemID)]
+  for _, one in pairs(t) do most = math.max(most, one[2]) end
+  look.looks = look.looks + 1
+  Search(k, live.token, { commodity = false, again = true, enough = function(offers)
+    return #offers > 0 and offers[#offers].price >= most  -- (what costs more than it usually sells for doesn't matter)
+  end }, function(offers, at)
+    if not offers then return live.Failed(look) end
+    look.fails, live.seen[search.ID(k)] = 0, { what = live.What(r), at = at }
+    local done = {}
+    for _, o in ipairs(offers) do  -- (without a number for suffixes, one line stands for all of them)
+      local suffix = o.suffix or 0
+      if t[suffix] and not done[suffix] then
+        done[suffix] = true
+        live.Take(look, k, o.suffix, offers, at)
+      end
+    end
+  end)
+end
+
+-- A page of results: which of them may be worth it.
+function live.Read(look, results)
+  for _, r in ipairs(results) do
+    local price = tonumber(r.minPrice) or 0
+    look.read = look.read + 1
+    if price > 0 and type(r.itemKey) == "table" then
+      if price < look.last then look.mixed = true end  -- (not the cheapest first after all)
+      look.last = price
+      if live.Judge(look, r) then look.lines[#look.lines + 1] = r end
+    end
+  end
+end
+
+-- On to the next levels.
+function live.Next(look)
+  look.past, look.things = look.past + look.parts[look.at].up, look.things + look.read
+  look.at, look.mine, look.starts, look.read = look.at + 1, nil, 0, 0
+end
+
+-- The next page of the levels it's at. Did somebody else's search take the place of its results meanwhile? Then those levels start over.
+function live.Page(look)
+  local part, more = look.parts[look.at], false
+  local job = { kind = "browse", token = live.token, results = {}, most = 0, quiet = true, live = true }
+  job.send = function()
+    job.results, more = {}, look.mine == search.browses
+    if more then return AH.RequestMoreBrowseResults() end
+    look.read, look.last, look.mixed, look.starts, look.spend = 0, 0, false, look.starts + 1, live.Spend()
+    AH.SendBrowseQuery({ searchString = "", sorts = BROWSE_SORTS, minLevel = part.low > 0 and part.low or nil, maxLevel = part.high,
+                         filters = QUALITIES, itemClassFilters = { { classID = 2 }, { classID = 4 } } })
+    look.mine = search.browses
+  end
+  job.read = function() return job.results end
+  job.found = function() return false end
+  job.done = function(results)
+    look.pages = look.pages + 1
+    if not results then
+      look.mine = nil
+      if not job.clobbered then live.Failed(look) end
+      return
+    end
+    look.fails = 0
+    if more and (job.whole or #results == 0 and not job.full) then  -- all there is so far, not just what's new
+      local all = AH.GetBrowseResults() or {}
+      results = {}
+      for i = look.read + 1, #all do results[#results + 1] = all[i] end
+    end
+    live.Read(look, results)
+    if job.full or #results == 0 or look.last > math.min(part.most, look.spend) and not look.mixed then live.Next(look) end
+  end
+  search.Enqueue(job)
+end
+
+-- No answer, twice in a row: that's it for now. The website's list goes on working.
+function live.Failed(look)
+  look.fails = look.fails + 1
+  if look.fails >= 2 then live.Done(look, "no answer") end
+end
+
+-- A look is over. How it went is noted down (settings.looks): the experiment goes by that (E7), and it says what to fix should it not work.
+function live.Done(look, why)
+  local n, now = #look.parts, GetTime()
+  -- too many pages: the next one goes on from there (or behind it, should it have been at those levels all the time)
+  live.from = look.at <= n and (live.from + math.max(look.looks < live.looks and 2 or 1, look.at) - 2) % n + 1 or 1
+  live.look, live.endedAt, live.done, live.asked = nil, now, true, nil
+  live.last = { t = time(), secs = math.floor(now - look.began + 0.5), pages = look.pages, things = look.things + look.read, looks = look.looks,
+                found = look.found, site = look.site, age = look.age, spend = look.spend, why = why, again = live.rounds > 0 or nil }
+  settings.looks[#settings.looks + 1] = live.last
+  while #settings.looks > 100 do table.remove(settings.looks, 1) end
+  live.rounds = live.rounds + 1
+  if live.rounds == 1 and live.last.things > 0 and not why then
+    Say(("Looked through %s weapons and armor: %s."):format(My.Thousands(live.last.things),
+      look.found > 0 and ("%d more to buy"):format(look.found) or "nothing more that's cheap right now"), look.found == 0)
+  end
+end
+
+function live.Start(x)
+  local d = Data()
+  local look = { items = x.items, parts = {}, list = {}, names = {}, lines = {}, asked = {}, began = GetTime(), spend = live.Spend(), site = 0,
+                 at = 1, pages = 0, things = 0, read = 0, last = 0, starts = 0, looks = 0, found = 0, fails = 0, past = 0, up = 0,
+                 age = math.floor((time() - (tonumber(d.listed) or d.generated)) / 60 + 0.5) }  -- minutes since the website's list was made
+  for i = 1, #x.parts do
+    local p = x.parts[(live.from + i - 2) % #x.parts + 1]
+    look.parts[i], look.up = p, look.up + p.up
+  end
+  for _, e in ipairs(Picked(d).shopping) do
+    if type(e) == "table" and e.item then look.list[Key(e.item, e.suffix)] = e end
+  end
+  for _, name in pairs(d.suffixes) do look.names[name] = true end
+  for _, o in ipairs(buy.offers) do
+    if not o.entry.live and Fit(o) > 0 then look.site = look.site + 1 end
+  end
+  live.look = look
+  return look
+end
+
+-- How far it is, from 0 to 1: by how many were up at the last snapshot in the levels it's through.
+function live.Progress()
+  local look = live.look
+  local part = look.parts[look.at]
+  return math.min(0.99, (look.past + (part and math.min(look.read, part.up) or 0)) / math.max(1, look.up))
+end
+
+-- You searched for something in the auction house's own window: what it found stays there for three minutes, or until you go on buying here.
+function live.Held()
+  local at = search.foreign or -math.huge
+  return at > (visit.at or 0) + 3 and GetTime() - at < 180 and (ui.pressed or -math.huge) < at
+end
+
+-- Is the first look of this visit still to come, or on its way?
+function live.Due()
+  return ahOpen and settings.autoscan and not live.done and buy.scanned and live.On() ~= nil and live.Spend() > 0
+end
+
+-- One step, when nothing else is going on: a look at what may be worth it, else the next page.
+function live.Tick()
+  local now, look = GetTime(), live.look
+  if ui.tab ~= "buy" or not ahOpen or buy.state or sell.state or sell.tidy or search.job or search.queue[1] then return end
+  if not buy.scanned or buy.done < buy.total or now - (visit.at or 0) < 4 or live.Held() then return end
+  local x = live.On()
+  if not x then
+    live.look = nil
+    return
+  end
+  if not look then
+    if not (settings.autoscan or live.asked) or live.endedAt and now - live.endedAt < live.every or live.Spend() <= 0 then return end
+    look = live.Start(x)
+  end
+  if now - (search.idle or 0) < (look.lines[1] and 0.3 or live.pause) or My.PressDue() then return end
+  look.touched = now
+  if look.looks >= live.looks and look.lines[1] then  -- plenty for once: the next look goes on from here (it needn't look at the same ones again)
+    live.Done(look)
+    return Refresh()
+  end
+  local r = live.Pick(look)
+  if r then return live.Look(look, r) end
+  if look.at <= #look.parts and look.starts >= 3 and look.mine ~= search.browses then live.Next(look) end  -- (always somebody else's: leave it)
+  if look.at <= #look.parts and look.pages < live.pages then return live.Page(look) end
+  if not look.lines[1] then
+    live.Done(look)
+    Refresh()
+  end
+end
+
+-- The Scan button: everything anew.
+function live.Again()
+  wipe(live.seen)
+  live.look, live.endedAt, live.done, live.asked, live.rounds, live.from = nil, nil, nil, true, 0, 1
+end
+
+-- You're at the auction house, or leave it. What it found stays in mind for an hour like all that was looked up, and a look you broke off goes on.
+function live.Visit(here)
+  local now = GetTime()
+  live.token = NewToken(live.token)
+  if live.look then live.look.mine = nil end
+  if not here then return end
+  for id, s in pairs(live.seen) do
+    if now - s.at > live.keep then live.seen[id] = nil end
+  end
+  if live.look and now - (live.look.touched or live.look.began) > 600 then live.look = nil end
+  live.rounds, live.asked, live.done = 0, nil, live.endedAt ~= nil and now - live.endedAt < live.every
+end
+
+-- What it found before and is still wanted, for the list (ScanList), in the order it was found.
+function live.Entries()
+  local out = {}
+  for key, e in pairs(live.found) do
+    if live.On() and GetTime() - e.at <= search.keep and buy.Kind(e) == "want" then out[#out + 1] = e else live.found[key] = nil end
+  end
+  table.sort(out, function(a, b) return a.index < b.index end)
+  return out
+end
+
 -- The list starts over: nothing looked up, no line clicked.
 function buy.Clear()
   for _, t in ipairs({ buy.offers, buy.notes, buy.todo, buy.looked, buy.skipped, buy.unsold }) do wipe(t) end
@@ -2524,6 +2904,7 @@ function ScanList(auto, again)
   buy.token = NewToken(buy.token)
   buy.scanned = true
   buy.Clear()
+  if again then live.Again() end
   local picked = Picked(d)
   if picked == NOTHING then
     buy.scanned = false
@@ -2547,6 +2928,9 @@ function ScanList(auto, again)
       stocked = stocked + 1
       buy.Note(entry, ("you have %d unsold: sell first"):format(Unsold(entry)))
     end
+  end
+  for _, entry in ipairs(live.Entries()) do
+    entries[#entries + 1], buy.todo[entry] = entry, true
   end
   buy.total, buy.stocked = #entries, stocked
   ui.page, ui.follow = 1, true
@@ -2629,6 +3013,12 @@ function buy.Now(o)
   BuyClick()
 end
 
+-- Something came in: a sound, and the game's button on the taskbar, for when you're in another window.
+function buy.Ring()
+  if PlaySound and SOUNDKIT then pcall(PlaySound, SOUNDKIT.AUCTION_WINDOW_OPEN, "Master") end
+  if FlashClientIcon then pcall(FlashClientIcon) end
+end
+
 -- The purchase in progress is over (bought, refused or given up): remember it for a while, in
 -- case the auction house's answer comes late.
 function ClearPurchase(p)
@@ -2673,6 +3063,7 @@ function Bought(p, cost, note)
   wipe(buy.unsold)
   visit.spent, visit.bought = visit.spent + cost, visit.bought + p.qty
   Log("buy", p.name, p.key, p.qty, cost / p.qty, cost, p.corner and p.corner.at or nil)
+  settings.log[#settings.log].live = p.entry.live
   if buy.pending == p then ClearPurchase(p) end
   local o = p.offer
   search.Gone(o)
@@ -2896,8 +3287,7 @@ function corner.Take(found, again)
   if ui.tab == "corner" then ui.follow = true end
   if again and new > 0 then
     Say(("Corner: %d came in, %s%s."):format(new, Money(cost), new > 1 and " for all" or ""))
-    if PlaySound and SOUNDKIT then pcall(PlaySound, SOUNDKIT.AUCTION_WINDOW_OPEN, "Master") end
-    if FlashClientIcon then pcall(FlashClientIcon) end  -- the game's button on the taskbar, when you're in another window
+    buy.Ring()
   elseif not again and #found > 0 then
     Say(("Corner: %d up under what they usually sell for, %s for all."):format(#found, Money(all)), true)
   end
@@ -2978,6 +3368,7 @@ function QuoteTick(_, elapsed)
   if ui.aheadAt >= 0.25 then
     ui.aheadAt = 0
     search.Ahead()
+    live.Tick()
     if (buy.mixed or auctions.mixed) and not ui.over then  -- your mouse left the list: what came in meanwhile takes its place
       if buy.mixed then buy.Order() end
       Refresh()
@@ -5352,7 +5743,7 @@ local function BuyLines(d)
     if o.level == nil then o.level = My.ItemLevel(o.link, e.item) end
     out[#out + 1] = { icon = Icon(e.item), name = Count(n) .. OfferName(o), level = o.level,
                       detail = ui.Level(o.level, n > 1 and (GREY .. "at|r " .. Money(cost / n)) or nil), cols = { Money(cost), sells, makes, pace },
-                      side = why and (GREY .. why .. "|r") or not buy.Here(o) and (GREY .. My.Ago(o.at) .. "|r") or nil,
+                      side = why and (GREY .. why .. "|r") or not buy.Here(o) and (GREY .. My.Ago(o.at) .. "|r") or e.live and (GREEN .. "found live|r") or nil,
                       link = o.link, itemID = e.item, isNext = o == nextOffer, dim = qty == 0, offer = o }
     seen[e] = true
   end
@@ -5374,6 +5765,29 @@ local function BuyLines(d)
   return out
 end
 
+-- What the live look does, in words: line by line, for the tooltip over the list and for /itemdex live.
+function ui.LiveLines()
+  local live, d, out = buy.live, Data(), {}
+  local x, last, now = live.On(), live.last, GetTime()
+  out[1] = "Itemdex looks for bargains itself, too: with this tab open it goes through all weapons and armor at the auction house, in a minute or two. "
+    .. "What's worth buying by the rule of the website's list, but isn't on it, goes on the list as \"found live\"."
+  if live.look then
+    out[2] = ("Looking right now: %d%%."):format(live.Progress() * 100)
+  elseif not x then
+    out[2] = not settings.live and "It's switched off: /itemdex live on." or not d and "It needs prices first."
+      or type(d.live) ~= "table" and "Your prices are from before it could do that: click Refresh for new ones."
+      or not Picked(d).auto and "It only does that for the list called Fast money." or "Your prices are too old for it: click Refresh for new ones."
+  elseif live.endedAt then
+    out[2] = ("The next look: in %d min, if you stay on this tab. You'll hear it when something comes in."):format(
+      math.ceil(math.max(0, live.endedAt + live.every - now) / 60))
+  end
+  if last then
+    out[#out + 1] = ("The last one, at %s: %s things on %d pages in %d seconds, %d looked at closely, %d found%s."):format(date("%H:%M", last.t),
+      My.Thousands(last.things), last.pages, last.secs, last.looks, last.found, last.why and " (then the auction house gave no answer)" or "")
+  end
+  return out
+end
+
 -- Over that list, at its left: how many there are to buy, or how far it is.
 function ui.BuyCount(d, lines)
   local n, list = 0, #Lists(d) < 2 and type(d.basket) == "string" and (GREY .. " · list: " .. d.basket .. "|r") or ""
@@ -5381,7 +5795,8 @@ function ui.BuyCount(d, lines)
     if Fit(o) > 0 then n = n + 1 end
   end
   if buy.done < buy.total then return ("Looking up %d of %d..."):format(buy.done + 1, buy.total) .. list end
-  return (buy.scanned and "%d to buy" or "%d on your list"):format(buy.scanned and n or #lines) .. list
+  return (buy.scanned and "%d to buy" or "%d on your list"):format(buy.scanned and n or #lines)
+    .. (buy.live.look and (GREY .. " · looking for more: %d%%|r"):format(buy.live.Progress() * 100) or "") .. list
 end
 
 -- The same as a text, for the column (nil: no telling).
@@ -5672,6 +6087,7 @@ function ui.BuyTooltip(o, e)
   GameTooltip:AddLine(" ")
   GameTooltip:AddLine(sells and "Why buy it" or "On your list", 0.4, 0.8, 1)
   if o then TipLine((buy.Here(o) and "Costs now: " or ("Cost %s: "):format(My.Ago(o.at))), Money(o.total / math.max(1, o.qty)) .. " each") end
+  if e.live then TipLine("Found live: ", "by Itemdex itself, " .. My.Ago(o and o.at or e.at) .. ". It wasn't on the website's list") end
   TipLine("Worth buying up to: ", Money(e.max) .. " each")
   if sells then TipLine("Should sell for about: ", Money(sells) .. " each") end
   local each = buy.Makes(e, 1, o and o.total / math.max(1, o.qty) or e.max)
@@ -6084,7 +6500,15 @@ local function AllDone(d)
     .. (waits > 0 and (" %d with an X wait%s for a better price."):format(waits, waits == 1 and "s" or "") or "")
     .. (forVendor > 0 and (" %d thing%s to sell to a vendor."):format(forVendor, forVendor == 1 and "" or "s") or "")
   local due = d and d.sync and (tonumber(d.due) or 0) + SYNC_LAG or 0
-  if Newer(d) then return "New prices are in: click Refresh, then open the auction house again." end
+  local looks = buy.live.On() and settings.autoscan and buy.live.Spend() > 0  -- it finds what's new itself: newer prices needn't come every hour then
+  if Newer(d) and not (looks and time() - (tonumber(d.listed) or 0) < 6 * 3600) then
+    return "New prices are in: click Refresh, then open the auction house again."
+  end
+  if looks and ui.tab == "buy" then
+    return "All done for now. Leave this open: it looks again every 5 minutes, and you'll hear it when one comes in." .. also
+  elseif looks then
+    return "All done for now." .. also
+  end
   if due > time() then return "All done for now. New prices come at " .. date("%H:%M", due) .. "." .. also end
   return "All done for now." .. also
 end
@@ -6126,6 +6550,10 @@ local function BuyPreview(d)
   if not ahOpen then return "Open the auction house to start.", "Buy", false end
   if buy.done < buy.total then return "Scanning your list...", "Buy", false end
   if not buy.scanned and My.Stock() < settings.limit then return "Click Scan list to look for your shopping list.", "Buy", false end
+  if buy.live.look or buy.live.Due() then  -- (what it finds takes the button from here)
+    return (#buy.offers == 0 and My.Stock() < settings.limit and "Nothing cheap on the website's list right now." or NothingToBuy()) .. "\n" .. GREY
+      .. ("Itemdex looks through all weapons and armor for more: %d%%."):format(buy.live.look and buy.live.Progress() * 100 or 0) .. "|r", "Looking...", false
+  end
   return NothingToBuy() .. "\n" .. GREY .. AllDone(d) .. "|r", "Buy", false
 end
 
@@ -6242,7 +6670,7 @@ end
 local function Advance()
   if not (ui.auto and ahOpen) or buy.state or sell.state then return end
   local todo = { sell = sell.Chosen() ~= nil, corner = corner.Busy(),
-                 buy = NextOffer() ~= nil or buy.done < buy.total and My.Stock() < settings.limit }
+                 buy = NextOffer() ~= nil or My.Stock() < settings.limit and (buy.done < buy.total or buy.live.Due()) }
   for _, row in ipairs(sell.rows) do
     if row.checked and row.state == "searching" and InView(row) then todo.sell = true end
   end
@@ -7309,6 +7737,17 @@ function ui.MakeHeaders()
     { "You'd make", "What's left for you once it's sold: what it sells for, less the auction house's share and what it costs." },
     { "Sold a day", pace },
   })
+  local words = CreateFrame("Frame", nil, w.buyHeader)
+  words:SetAllPoints(w.buyHeader.count)
+  words:EnableMouse(true)
+  words:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Your list, and what Itemdex finds itself", 1, 1, 1)
+    for _, text in ipairs(ui.LiveLines()) do GameTooltip:AddLine(text, 1, 0.82, 0, true) end
+    GameTooltip:Show()
+  end)
+  words:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  w.buyHeader.words = words
   local h = ui.MakeHeader("mine", {
     { "Your price", "What you ask for it. For a stack: for one of it." },
     { "Cheapest other", "The least anyone else asks for one right now. \"none\": nobody else has one up." },
@@ -8025,9 +8464,10 @@ handlers.ADDON_LOADED = function(name)
   if look < 37 and type(settings.size) == "table" and tonumber(settings.size[2]) then  -- 3.7: and the row for its price
     settings.size[2] = settings.size[2] + 6
   end
-  settings.look = 37
+  if look < 39 and rules > 7 and not settings.news then settings.news = 39 end  -- 3.9: once, what's new
+  settings.look = 39
   for _, t in ipairs({ "spent", "got", "sell", "log", "auctions", "mine", "vendor", "gold", "mailed", "bank", "who", "journeys",
-                       "corners", "suffixIDs", "sums", "up", "leave", "kinds" }) do
+                       "corners", "suffixIDs", "sums", "up", "leave", "kinds", "looks" }) do
     if type(settings[t]) ~= "table" then settings[t] = {} end
   end
   -- forget spending on lists too old to use
@@ -8055,6 +8495,7 @@ handlers.AUCTION_HOUSE_SHOW = function()
   wipe(search.queue)
   search.job, search.hold, ui.over, ui.clicked, ui.aimed, search.calm = nil, nil, nil, nil, nil, GetTime() + 4
   search.Tidy()
+  buy.live.Visit(true)
   corner.Reset()
   My.bank.Reset()
   auctions.Load()
@@ -8066,8 +8507,13 @@ handlers.AUCTION_HOUSE_SHOW = function()
   ui.tab, ui.page, ui.auto, ui.rest, My.auctions = "sell", 1, true, 0, nil  -- sell first: that makes room, and gold
   PlaceWindow()
   frame:Show()
-  if settings.news == 38 then  -- once, after 3.8 came
+  if settings.news == 39 then  -- once, after 3.9 came
     settings.news = nil
+    Print("New: Itemdex looks for bargains itself. When the list on the Buy tab is up, it goes through all weapons and armor at the auction house, in a minute or two, "
+      .. "and what's cheap by now goes on your list as \"found live\". Leave the Buy tab open and it looks again every 5 minutes: you'll hear it when something comes in. "
+      .. "So you needn't click Refresh every hour any more: once or twice a day is fine.")
+  elseif settings.news == 38 then  -- once, after 3.8 came (and 3.9's the next time)
+    settings.news = 39
     Print(("New: your rule for the X's. First Itemdex looks at the cheapest one for sale. Does it cost the average or more? Then yours goes up, 1 copper "
       .. "under it. It's only for a vendor when they pay %d%% of that price, or more."):format(FAST.vendor * 100 + 0.5))
   elseif settings.news == 37 then  -- once, after 3.7 came (and 3.8's the next time)
@@ -8135,6 +8581,7 @@ handlers.AUCTION_HOUSE_CLOSED = function()
   wipe(search.queue)
   search.job = nil
   buy.token, sell.token = NewToken(buy.token), NewToken(sell.token)
+  buy.live.Visit(false)
   buy.Clear()
   buy.scanned = false
   wipe(sell.rows)  -- bag contents change while you're away: another look next time (what it looked up stays: search.keys)
@@ -8168,7 +8615,14 @@ handlers.AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED = function()
 end
 
 handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED = function() BrowseArrived(nil) end
-handlers.AUCTION_HOUSE_BROWSE_RESULTS_ADDED = function(added) BrowseArrived(type(added) == "table" and added or {}) end
+handlers.AUCTION_HOUSE_BROWSE_RESULTS_ADDED = function(added)
+  local look = buy.live.look
+  added = type(added) == "table" and added or {}
+  if look and look.mine == search.browses and not (search.job and search.job.kind == "browse") then  -- (you scrolled the game's own list down)
+    return buy.live.Read(look, added)
+  end
+  BrowseArrived(added)
+end
 handlers.AUCTION_HOUSE_BROWSE_FAILURE = function()
   local job = search.job
   if job and job.kind == "browse" then Finish(job, nil) end
@@ -8487,6 +8941,7 @@ Help = function()
   Print(("  /itemdex duration %s - auction length in hours: %s [%s] (the button on the Sell tab)"):format(
     tostring(DurationHours(settings.duration) or settings.duration), table.concat(hours, ", "), hours[DEFAULTS.duration] or "?"))
   Print(("  /itemdex autoscan %s - scan by itself when the auction house opens [on]"):format(settings.autoscan and "on" or "off"))
+  Print(("  /itemdex live %s - look through the auction house for more bargains while the Buy tab is open [on]"):format(settings.live and "on" or "off"))
   Print(("  /itemdex gear %s - tick weapons and armor to sell, like trade goods [off]"):format(settings.gear and "on" or "off"))
   Print(("  /itemdex sort %s - order the Sell list: ready (check marks first, then X's), waits (X's first), alone (what nobody else "
     .. "sells first), price or average (the highest first), sells (what sells fastest first), old (what you've had the longest first), "
@@ -8582,6 +9037,14 @@ SlashCmdList.ITEMDEX = function(msg)
   elseif cmd == "autoscan" and (value == "on" or value == "off") then
     settings.autoscan = value == "on"
     Print("Scanning by itself when the auction house opens: " .. value .. ".")
+  elseif cmd == "live" then
+    if value == "on" or value == "off" then
+      settings.live = value == "on"
+      buy.live.look, buy.live.endedAt, buy.live.done = nil, nil, nil
+      Print("Looking through the auction house for more bargains: " .. value .. ".")
+    else
+      for _, text in ipairs(ui.LiveLines()) do Print(text) end
+    end
   elseif cmd == "sort" and SORTS[value] then
     ui.SortBy(value)
     Print("The Sell list " .. ({ bag = "follows your bags.", ready = "shows what's ready to post first.", waits = "shows the X's first.",
