@@ -19,11 +19,11 @@
 -- down the list, with all your gold but what you keep back for deposits (`keep`), until you have
 -- `limit` things to sell.
 --
--- What it asks (FastPrice): 1c under the cheapest other seller of the very same thing. When that's less than it
+-- What it asks (FastPrice): 1c under the cheapest other seller of the very same thing. When that one asks less than it
 -- sells for on average, Itemdex holds it back (an X) until it's worth selling. Nobody else sells one? Then it's
 -- scarce, and goes up for double what it's worth (My.Judge), or half more over level 40 and for what has no suffix; for what
--- it's worth once it came back unsold. Never under what a vendor pays. What a vendor pays nearly as much for goes to a vendor
--- (it says so, there too). The row under the card is for your own price (My.Own): a box to type it, and buttons for 1c under the
+-- it's worth once it came back unsold. Never under what a vendor pays. What a vendor pays nearly as much for as it would go up
+-- for goes to a vendor (it says so, there too). The row under the card is for your own price (My.Own): a box to type it, and buttons for 1c under the
 -- lowest, its average, 10% less and 10% more. Every auction is noted down with what its price was based on (RecordPost): the
 -- website's Your bags page works out from that whether this works.
 -- The Don't touch list is what you carry for yourself (My.Leaves): food, oils and reagents from the start, and whatever you right-click
@@ -88,6 +88,7 @@ local FAST = { scarce = 1.5,         -- nobody else sells one: ask this much of 
                                      -- (gear with a suffix, everything else)
                stacks = 0.9,         -- the cheapest of what stacks is a hair under its average most of the time: an X
                                      -- only when it's under this much of it
+               near = 0.95,          -- the same for gear that sold often enough last week to know its average
                tries = 3, days = 3,  -- less than you paid is an X too, until it came back this often, or you've had it
                                      -- for this many days
                grace = 3 * 86400,    -- what left your bags unexplained is forgotten after so many seconds (My.Track)
@@ -95,7 +96,8 @@ local FAST = { scarce = 1.5,         -- nobody else sells one: ask this much of 
                                      -- more, or for so many seconds (My.bank)
                vendor = 0.6, slow = 0.5, sure = 0.7, stack = 0.8,  -- a vendor who pays this much of what it's worth is the better
                                      -- deal: for gear, for gear that sells less than once a day while others have one up, for a
-                                     -- green that sold often enough last week to know what for, for what stacks
+                                     -- green that sold often enough last week to know what for, for what stacks. But while the
+                                     -- cheapest is at its average or over it, only from `vendor` of the price gear goes up for on
                most = 10, goods = 50,  -- with too few sold to know a price, a thing counts for so many times what a vendor
                                      -- pays at most, in what you're worth: gear, everything else (My.Value)
                pause = 1.5,          -- seconds the button rests when it goes from selling to buying, or back
@@ -103,7 +105,7 @@ local FAST = { scarce = 1.5,         -- nobody else sells one: ask this much of 
                                      -- And the seconds it has to answer that
                keeps = { 0, 1, 3, 5, 10, 20, 50, 100 },           -- the Keep button's choices, in gold
                limits = { 10, 20, 30, 40, 60, 80, 100, 150 } }    -- the Limit button's
-local My = { version = "3.7.0", judged = {} }  -- what you have: gold to spend, things to sell already (helpers). (The version: as in the .toc)
+local My = { version = "3.8.0", judged = {} }  -- what you have: gold to spend, things to sell already (helpers). (The version: as in the .toc)
 local WAIT = 10                   -- seconds to wait for the auction house to answer
 local STALE = 600                 -- a sell price older than this is checked again before posting
 local MORE_PAGES = 3              -- extra pages of results to ask for when an item is busy
@@ -3215,7 +3217,7 @@ function CheapestOther(row, offers)
   return cheapest
 end
 
--- The price rule, the player's own (22 December 2026): 1c under the cheapest other seller, and an X when that's less
+-- The price rule, the player's own (22 December 2026): 1c under the cheapest other seller, and an X when that one asks less
 -- than it sells for on average. Nobody else sells one? It's scarce, so more than it's worth. Replayed on five days of real
 -- hourly prices of 629 greens on the live Alliance house, knowing only what was known before each listing and counting
 -- fees, real deposits, the wait and two visits a day:
@@ -3235,20 +3237,25 @@ end
 --    price where he pays 50% to 60%, and 0.9 to 1.1 times where he pays 60% to 70%, after its fees, lost deposits and the wait. With
 --    enough sales to know what it's worth that's FAST.sure, and with somebody else up and less than one sold a day FAST.slow.
 --    And never for less than a vendor pays.
+-- And from 25 December 2026, the player's again: first of all, does the cheapest one cost the average or more? Then it's time to
+-- sell. Until 3.7 half of the greens like that were an X, as a vendor pays nearly the average, though they'd have gone up for more
+-- than the average. Of 66,000 looks at real greens others had up, 17 to 23 December, three days on:
+--  * what a vendor pays counts against the price it goes up for. Where that's 40% to 50% of it, the auction house left 1.4 times as
+--    much as he pays, at 50% to 60% 1.1 times, at 60% to 70% 0.9 times. So he gets it from FAST.vendor of it on. What was an X and goes
+--    up now left 14% more than he pays. (Not for what stacks: a day over its average, and 4 in 10 sell);
+--  * it takes no margin over the average: with 5% or 10% on top it made less. A hair under it is fine, too: from FAST.near on, 1c under
+--    the cheapest brought as much as waiting for a better day, or more, in 24 hours instead of 55. Below that waiting paid. It also
+--    did where the average is an estimate, which is careful as it is.
 -- Less than Itemdex paid is an X too, but not forever: from FAST.tries returns or FAST.days days on, the gold in it is
 -- worth more than the wait.
 local function FastPrice(row, offers)
   local j = My.Judge(row)
   local worth = j.value
   if not worth then return nil, "no price to go by yet, for it or anything like it" end
-  local avg = My.Middle(row) or worth
+  local avg, about = My.Middle(row)
+  avg, about = avg or worth, about or not avg or not Data().sales  -- (files from before 3.2 don't say which ones are from sales)
   local low, up, back = CheapestOther(row, offers), 0, My.CameBack(row.key)
-  local pace, pays = My.Pace(row.itemID, row.suffix), My.VendorPays(row.itemID)
-  local slow = low and pace < 1 and type(Data().pace) == "table"  -- (files from before 3.1 don't say)
-  if pays >= worth * (row.commodity and FAST.stack or slow and FAST.slow or j.sold and FAST.sure or FAST.vendor) then
-    row.vendor = pays
-    return nil, ("sell it to a vendor, who pays %s: after fees and waiting, the auction house leaves you less"):format(Money(pays))
-  end
+  local good = low and low >= avg * (row.commodity and FAST.stacks or about and 1 or FAST.near)  -- the first thing to know: is it time to sell?
   for _, o in ipairs(offers) do
     if o.others > 0 and (o.commodity or o.suffix == row.suffix) then up = up + o.others end
   end
@@ -3267,12 +3274,24 @@ local function FastPrice(row, offers)
   else
     how, price, reason = times == FAST.rare and "rare" or "alone", most, "nobody else sells one: " .. more
   end
+  local pace, pays = My.Pace(row.itemID, row.suffix), My.VendorPays(row.itemID)
+  local slow = low and pace < 1 and type(Data().pace) == "table"  -- (files from before 3.1 don't say)
+  if pays >= worth * (row.commodity and FAST.stack or slow and FAST.slow or j.sold and FAST.sure or FAST.vendor) then
+    if not good or row.commodity or pays >= price * FAST.vendor then
+      row.vendor = pays
+      return nil, ("sell it to a vendor, who pays %s: %safter fees and waiting, the auction house leaves you less"):format(Money(pays),
+        good and "it would go up for " .. Money(price) .. ", and " or "")
+    end
+    how, reason = "beats", reason .. ". Better than a vendor's " .. Money(pays)
+  end
   row.note = { how = how, usual = math.floor((j.own or worth) + 0.5), worth = math.floor(worth + 0.5), avg = math.floor(avg + 0.5), up = up,
                low = low, back = back, pace = pace > 0 and pace or nil }
-  if low and price < avg * (row.commodity and FAST.stacks or 1) then
+  if low and not good then
     return nil, "the cheapest asks " .. Money(low) .. ", and it sells for more than that on average: wait for a better day"
   end
-  if low and price < avg then reason = reason .. ". A bit under its average, as usual for what stacks" end
+  if low and price < avg then
+    reason = reason .. (row.commodity and ". A bit under its average, as usual for what stacks" or ". That's about its average")
+  end
   local floor, cost = VendorFloor(row.itemID), CostFloor(row.key)
   if price < floor then
     if low then return nil, "a vendor pays more than that, after the auction house's cut" end
@@ -5687,11 +5706,11 @@ local function LegendTooltip(owner)
     settings.patient and ("Rules: nobody else lists it: %d%% of the average, or 1c under a similar item listed above it "
       .. "· others list it within %d%% of the average or under: wait · else 1c under the cheapest (by %s). /itemdex help "
       .. "lists the commands."):format(settings.high, settings.band, Money(settings.undercut))
-      or ("How it sets List today: %s under the cheapest other seller. Is that less than the average? Then it waits (for what "
-      .. "stacks: less than %d%% of it). Nobody else sells one? Then it's scarce: double what it's worth, or half more over level %d and "
+      or ("How it sets List today: %s under the cheapest other seller. Does that one ask less than the average? Then it waits. (A hair "
+      .. "less is fine: %d%%, or %d%% for what stacks.) Nobody else sells one? Then it's scarce: double what it's worth, or half more over level %d and "
       .. "for things without a suffix. It came back unsold and there's still nobody? Then what it's worth.\nWhat a green is worth: what it "
       .. "sold for last week. Too few sold? Then what it's usually listed at and what the same suffix goes for a level down and a level up, "
-      .. "the cheaper one counting for more."):format(Money(settings.undercut), FAST.stacks * 100 + 0.5, FAST.young),
+      .. "the cheaper one counting for more."):format(Money(settings.undercut), (1 - FAST.near) * 100 + 0.5, (1 - FAST.stacks) * 100 + 0.5, FAST.young),
     ("Lowest now: the cheapest anyone else asks for this very item. Average: what the middle one of last week's sales went "
       .. "for (~: an estimate, as too few sold to know; ?: a rough guess from gear with the same suffix up to %d levels lower, "
       .. "which only a grey Post anyway price leans on)."):format(SIMILAR_LEVELS),
@@ -5701,7 +5720,8 @@ local function LegendTooltip(owner)
     "At the end of each line: how long you've had it. Click a column's name to sort by it.",
     "Know better? Type your own price for the one that's next in the box, or use +10% and -10%. When nobody else sells it, Itemdex remembers "
       .. "that for the item.",
-    not settings.patient and "To a vendor: one pays so much that the auction house would leave you less, after its fees and the wait." or nil,
+    not settings.patient and ("To a vendor: one pays %d%% or more of the price it would go up for, so the auction house would leave you less, after its "
+      .. "fees and the wait."):format(FAST.vendor * 100 + 0.5) or nil,
   }) do
     GameTooltip:AddLine(text, 1, 0.82, 0, true)
   end
@@ -7986,14 +8006,14 @@ handlers.ADDON_LOADED = function(name)
     if rules < 4 then settings.duration = DEFAULTS.duration end
     settings.news, settings.mine = rules < 3 and 3 or rules < 5 and 5 or 36, {}
   end
+  if rules > 5 and rules < 8 and not settings.news then settings.news = 31 + rules end  -- (from 3.6: first what 3.7 brought)
   if rules < 7 then  -- food, oils and reagents are on the Don't touch list now: a tick from before doesn't put them up for sale
-    if rules == 6 and settings.news ~= 36 then settings.news = 37 end
     for key, ticked in pairs(type(settings.sell) == "table" and settings.sell or {}) do
       local id = tonumber((strsplit(":", tostring(key))))
       if ticked and id and C_Item.GetItemInfoInstant(id) and My.Kind(id) then settings.sell[key] = nil end
     end
   end
-  settings.rules = 7
+  settings.rules = 8
   if settings.duration ~= 1 and settings.duration ~= 2 and settings.duration ~= 3 then settings.duration = DEFAULTS.duration end
   if not SORTS[settings.sort] then settings.sort = DEFAULTS.sort end
   if type(settings.bag) ~= "number" or settings.bag < 0 or settings.bag > BAGS then settings.bag = nil end
@@ -8046,8 +8066,12 @@ handlers.AUCTION_HOUSE_SHOW = function()
   ui.tab, ui.page, ui.auto, ui.rest, My.auctions = "sell", 1, true, 0, nil  -- sell first: that makes room, and gold
   PlaceWindow()
   frame:Show()
-  if settings.news == 37 then  -- once, after 3.7 came
+  if settings.news == 38 then  -- once, after 3.8 came
     settings.news = nil
+    Print(("New: your rule for the X's. First Itemdex looks at the cheapest one for sale. Does it cost the average or more? Then yours goes up, 1 copper "
+      .. "under it. It's only for a vendor when they pay %d%% of that price, or more."):format(FAST.vendor * 100 + 0.5))
+  elseif settings.news == 37 then  -- once, after 3.7 came (and 3.8's the next time)
+    settings.news = 38
     Print("New: two more buttons for the price of the one that's next: 1c under the lowest, and its average. Right-click a line and Itemdex leaves that thing "
       .. "alone from now on: food, oils and reagents are on that Don't touch list already. And Itemdex opens at your bank, too: one click puts away what you "
       .. "don't sell now, so there's room for your mail, and it tells you what in there sells.")

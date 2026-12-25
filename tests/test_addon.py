@@ -307,10 +307,10 @@ class DataFileTests(unittest.TestCase):
             self.assertEqual('["70:12727"]' in text.split(" worth = {")[1].split(" sales = true,")[0], there, sold)
 
     def test_what_waits_for_a_better_price(self):
-        # (price it could go up at, average, from sales, a suffix, stacks): right on its share it goes up, a copper under it waits
-        for average, from_sales, suffix, stacks, share in ((1_000, True, True, False, 1_000), (1_000, False, True, False, 750),
-                                                           (1_000, False, False, False, 900), (1_000, True, False, True, 900),
-                                                           (1_000, False, False, True, 810)):
+        # (what the cheapest one asks, average, from sales, a suffix, stacks): right on its share it goes up, a copper less and it waits
+        for average, from_sales, suffix, stacks, share in ((1_000, True, True, False, 950), (1_000, True, False, False, 950),
+                                                           (1_000, False, True, False, 750), (1_000, False, False, False, 900),
+                                                           (1_000, True, False, True, 900), (1_000, False, False, True, 810)):
             self.assertEqual([addon.would_wait(share + n, average, from_sales, suffix, stacks) for n in (-1, 0)], [True, False], share)
         # the addon and the site's hints go by the same numbers
         lua = (addon.ADDON_DIR / "Itemdex.lua").read_text(encoding="utf-8")
@@ -343,6 +343,11 @@ class DataFileTests(unittest.TestCase):
             self.assertEqual([addon.to_vendor(share + n, 1_000, day, stacks, alone=alone, sure=sure) for n in (-1, 0)], [False, True],
                              (day, stacks, alone, sure))
         self.assertEqual((addon.to_vendor(0, 0, 5, False), addon.to_vendor(None, 100, 5, False), addon.to_vendor(50, None, 5, False)), (False,) * 3)
+        # others ask its average or more: a vendor has to pay 60% of what it goes up for, too, but not for what stacks
+        for price, day, stacks, sure, share in ((1_500, 1, False, False, 900), (1_500, 0.9, False, False, 900), (1_500, 5, False, True, 900),
+                                                (1_000, 5, False, True, 700), (700, 0.9, False, False, 500), (2_000, 50, True, False, 800)):
+            self.assertEqual([addon.to_vendor(share + n, 1_000, day, stacks, sure=sure, price=price) for n in (-1, 0)], [False, True],
+                             (price, day, stacks, sure))
         # the addon and the site's hints go by the same numbers
         lua = (addon.ADDON_DIR / "Itemdex.lua").read_text(encoding="utf-8")
         fast = lua[lua.index("local FAST = {"):].split("\n}")[0]

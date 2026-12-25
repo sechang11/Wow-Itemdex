@@ -1,7 +1,7 @@
 ## Interface: 16001, 16002
 ## Title: Itemdex
 ## Notes: One button for the auction house: it sells what's in your bags, then buys what sells fast. One press per auction. /itemdex
-## Version: 3.7.0
+## Version: 3.8.0
 ## SavedVariables: ItemdexSettings
 
 Data.lua

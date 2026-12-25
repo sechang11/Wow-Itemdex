@@ -22,7 +22,8 @@ the clicks? Then, when the list is longer than the budget or the bags allow, wha
                 without any price to trust, which this list used to skip, gets a careful one from them.
   expected net  what one unit brings back: its resale price after the cut if it sells within TRIES
                 listings, each unsold listing losing its deposit, else what a vendor pays for it. What
-                the addon sends straight to a vendor (addon.to_vendor) is worth what one pays.
+                the addon sends straight to a vendor (addon.to_vendor) is worth what one pays. (While others ask
+                more than usual it may go up for that, but this list doesn't count on it.)
   the cut-offs  buy at most where the expected net beats the price by MIN_RETURN (a share: prices
                 move and estimates miss), and only lots that make MIN_GAIN or more in all (an
                 amount: each lot is about four clicks and a trip to the mailbox). The page can ask
@@ -439,7 +440,7 @@ def _lots(market: dict, min_return: float, min_gain: int, *, small: bool = False
         # would the addon hold it back once it's yours? What it goes by: the sales' average, else a share of what it's worth
         average = there["sale_price"] if basis == "sales" else value if demand["kind"] == "suffix" else there["normal"]
         waits = not to_vendor and (not average or rival is not None and addon.would_wait(
-            rival - 1, average, basis == "sales", demand["kind"] == "suffix", stackable))
+            rival, average, basis == "sales", demand["kind"] == "suffix", stackable))
         if demand["p"] < MIN_SELL:
             verdict = "doesn't sell"
         elif unproven:

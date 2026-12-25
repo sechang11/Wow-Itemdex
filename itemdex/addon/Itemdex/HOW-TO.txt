@@ -111,8 +111,9 @@ SELLING (Sell tab)
   like. Your own gear and other things start unticked: tick what you want to sell (it remembers). The
   box over the list ticks every line.
 - What it asks:
-    someone else sells one             1 copper under the cheapest of them. Is that less than it sells for on
-                                       average? Then it waits: an X
+    someone else sells one             first it looks at the cheapest of them. Does that one cost the average or more?
+                                       Then yours goes up, 1 copper under it. Less than the average? Yours waits: an X.
+                                       (Up to 5% less is fine, when enough sold last week to know the average)
     nobody else sells one              it's scarce: double what it's worth for a green with a suffix up to level 40,
                                        half more for everything else. (That's also the most it asks when the
                                        cheapest wants something silly)
@@ -120,10 +121,11 @@ SELLING (Sell tab)
     it stacks (cloth, ore, potions)    the same, but it only waits when it would bring under 90% of the average:
                                        the cheapest sits a hair under it most of the time, and still sells
     less than you paid for it          it waits: 3 days at most, or until it came back 3 times
-    a vendor pays well for it          "to a vendor": it stays in your bags for one. That's from 60% of what it's
-                                       worth (70% when enough sold last week to be sure, 80% when it stacks, 50%
-                                       when others sell one and under one sells a day): fees, waiting and tries
-                                       that fail eat the rest
+    a vendor pays well for it          "to a vendor": it stays in your bags for one. That's when they pay 60% or more of
+                                       the price it would go up for: fees, waiting and tries that fail eat the rest.
+                                       (Would it wait, or does nobody else sell one? Then it's 60% of what it's worth:
+                                       50% when others sell one and under one sells a day, 70% when enough sold last
+                                       week to be sure. What stacks: always 80% of what it's worth)
   The average is what the middle one of last week's sales went for. Too few sold to say? Then it's an estimate,
   with "~" in front: 75% of what a green with a suffix is worth, 90% for anything else. That's where sales end up,
   as the cheap ones sell first.
@@ -131,8 +133,9 @@ SELLING (Sell tab)
   same suffix a few levels down and up. Never sold, never listed? Then those levels around it say it.
   Is it any good? Until version 3.6 most greens that nobody else had up got an X, because a vendor pays well for them
   or because it knew no price. On a week of real prices of the Alliance auction house those would have brought about
-  twice what a vendor pays, so now they go up. How it goes in the game is our experiment: the website's Your bags page
-  shows it.
+  twice what a vendor pays, so now they go up. And until 3.8 half of the greens whose cheapest one cost the average or
+  more got an X, because a vendor pays nearly the average. But they go up for more than the average, and that left 14%
+  more than the vendor. How it goes in the game is our experiment: the website's Your bags page shows it.
 - You want another price? Don't keep it in your bags: the row under the list has the price of the one that's next.
       the box        type your own (2g 50s, or 2.5 for the same) and press Enter. Empty it for Itemdex's own again
       1c under       1 copper under the lowest anyone else asks now

@@ -172,31 +172,37 @@ def value(own: float | None, below: float | None, above: float | None, sold: flo
 # what it sold for, 1.1 to 1.5 times at 50% to 65% and 0.8 to 1.4 at 65% to 80%. (Until 3.5 slow gear went to a vendor from
 # 30% on, by a replay that took it for as hard to sell as what's dear: that was half of all greens nobody else had up,
 # and wrong.) What stacks left 70% to 85%.
+# While the cheapest of the others is at its average or over it, gear goes up for more than it's worth, so there a vendor has to pay
+# `gear` of that price as well (`price`: since 3.8, by the player's own rule). In 66,000 looks at greens others had up the auction house
+# left 1.4 times what a vendor pays where that was 40% to 50% of the price, 1.1 times at 50% to 60% and 0.9 times at 60% to 70%.
 VENDOR_SHARE = {"gear": 0.6, "slow": 0.5, "sure": 0.7, "stack": 0.8}
 
 
-def to_vendor(vendor: int | None, worth: float | None, sold_day: float | None, stacks: bool, alone: bool = False, sure: bool = False) -> bool:
-    """Would the addon rather sell it to a vendor? `alone`: nobody else has one up. `sure`: `worth` is what a green sold for."""
+def to_vendor(vendor: int | None, worth: float | None, sold_day: float | None, stacks: bool, alone: bool = False, sure: bool = False,
+              price: float | None = None) -> bool:
+    """Would the addon rather sell it to a vendor? `alone`: nobody else has one up. `sure`: `worth` is what a green sold for.
+    `price`: what it would go up for now, when the cheapest of the others is at its average or over it (would_wait says no)."""
     share = VENDOR_SHARE["stack" if stacks else "slow" if not alone and (sold_day or 0) < 1 else "sure" if sure else "gear"]
-    return bool(vendor and worth and vendor >= worth * share)
+    return bool(vendor and worth and vendor >= worth * share and (stacks or not price or vendor >= price * VENDOR_SHARE["gear"]))
 
 
 # What the addon asks (FAST in Itemdex.lua, ASK in app.js): 1c under the cheapest other seller, and that's an X, held
-# back, when it's under the average: what the middle one of the week's sales went for. With too few sold to say, that's
+# back, when that one asks less than the average: what the middle one of the week's sales went for. With too few sold to say, that's
 # about this share of what the thing is worth: `gear` with a random suffix, `plain` for the rest. (Measured on
 # the live Alliance house, 22 December 2026: the middle one of 779 such greens sold at 73%, of 646 without a suffix at
-# 91%.) What stacks only waits when it would bring under `stacks` of its average. Nobody else sells one: `rare` times
+# 91%.) What stacks only waits when the cheapest is under `stacks` of its average, and gear whose sales say the average when it's
+# under `near` of it: there 1c under it brought as much as a better day, or more, in half the time. Nobody else sells one: `rare` times
 # what it's worth for a green with a suffix up to level YOUNG, `scarce` times for everything else. (Replayed on those
 # lone greens, with the vendors' shares above: 27% more gold than the rule until 3.5, half more than its own usual price.)
-ASK = {"gear": 0.75, "plain": 0.9, "stacks": 0.9, "scarce": 1.5, "rare": 2}
+ASK = {"gear": 0.75, "plain": 0.9, "stacks": 0.9, "near": 0.95, "scarce": 1.5, "rare": 2}
 YOUNG = 40
 
 
-def would_wait(price: float, average: float, from_sales: bool, suffix: bool, stacks: bool) -> bool:
-    """Would the addon hold a thing back that it could post at `price`? `average`: what it sold for over the week when
-    `from_sales`, else what it's worth (value, or what it's usually listed at)."""
+def would_wait(low: float, average: float, from_sales: bool, suffix: bool, stacks: bool) -> bool:
+    """Would the addon hold a thing back while the cheapest of the others asks `low`? `average`: what it sold for over the week
+    when `from_sales`, else what it's worth (value, or what it's usually listed at)."""
     share = 1.0 if from_sales else ASK["gear"] if suffix else ASK["plain"]
-    return price < average * share * (ASK["stacks"] if stacks else 1.0)
+    return low < average * share * (ASK["stacks"] if stacks else ASK["near"] if from_sales else 1.0)
 
 
 def market_table(conn, source_id: int) -> dict[str, tuple[int | None, float]]:

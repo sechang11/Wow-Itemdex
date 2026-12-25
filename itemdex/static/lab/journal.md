@@ -2,6 +2,20 @@
 
 What we did, what we saw and what comes next, newest first. Times are UTC (Eastern is 5 hours behind).
 
+## Day 8: Friday 2026-12-25
+
+**You were right about the X's, again (addon 3.8).** You said: first compare the lowest price with the average. Is it higher? Then we should be able to sell it. Itemdex did it the other way around, and asked a vendor first. Say a green sells for 1g on average, a vendor pays 70s, and the cheapest one is up for 1g 50s. Itemdex said *to a vendor*, because 70s is close to 1g. But it wouldn't have gone up for 1g. It would have gone up for 1g 49s 99c. Now it does.
+
+**How many were wrong?** We went through 66,000 real cases on the Alliance auction house, hour by hour, from the 17th to the 23rd. Of the greens whose cheapest one cost the average or more, half were an X. Now it's 1 in 4. The ones that go up now left 14% more gold than the vendor would have paid, lost deposits and all.
+
+**How much higher does it have to be? You left that to us: not at all.** Waiting for 5% or 10% over the average made less. Even a hair under it is fine, up to 5%: that brought as much gold as waiting for a better day, in 24 hours instead of 55. (Before, an X came up even when the cheapest one cost exactly the average, as 1 copper under it is less.)
+
+**When is it still for a vendor?** When they pay 60% or more of the price it would go up for. There the fees and the tries that fail eat the difference. Hover the line, and it says both prices.
+
+**What we expect,** before the first one goes up: 47% of those that used to be an X for a vendor sell within their day. [Your bags](#/bags) counts them apart, so we'll see whether your rule holds in the game, too.
+
+**Next:** the same two visits a day. Got X's in your bags from before? Open the auction house, and some have a check mark now. The bank buttons are still waiting for a first try. And around the 26th, send us *Copy results* from Your bags.
+
 ## Day 7: Thursday 2026-12-24
 
 **Has somebody undercut you? (addon 3.6, live since today.)** You asked for your auctions on the website, with a color when somebody went under you, and whether the addon should have a tab for it. Yes: the auction house's own Auctions tab lists what you have up, but not whether somebody asks less. So the new **Auctions** tab says it for each one. Red: undercut, and by how much. Green: yours is the cheapest. Gold: nobody else has one up. A red number on the tab says how many are undercut without opening it. And [Your auctions](#/auctions) here shows the same while you're not playing: it looks again with every new hour of prices.

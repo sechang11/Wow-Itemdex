@@ -1227,8 +1227,8 @@ async function renderAddon(params, seq) {
           <li><b>What it sells:</b> what's ticked. That's everything it bought, and cloth, ore, herbs and the like. Your own gear starts
             unticked. The box over the list ticks it all.</li>
           <li><b>When:</b> any time will do, about twice a day: auctions last 24 hours. Only potions, elixirs, flasks and food are worth keeping for the evening: <a href="#/when">see why</a>.</li>
-          <li><b>Its price:</b> 1 copper under the cheapest. Is that less than it sells for on average? Then it waits: an X. Nobody else sells one?
-            Then it's scarce, and goes up for double what it's worth, or half more over level 40.</li>
+          <li><b>Its price:</b> 1 copper under the cheapest one, when that costs the average or more. Less than the average? Then it waits: an X.
+            Nobody else sells one? Then it's scarce, and goes up for double what it's worth, or half more over level 40.</li>
           <li><b>Start where you like:</b> click any line, then just press on. After each post the light goes on to the line below, and the
             card under the list shows what's next: no need to hover over it.</li>
           <li><b>Does it sell?</b> Each line says how many of these sell a day. <i>0.5</i> is one every two days; a grey <i>0</i>, none all week.</li>
@@ -1303,16 +1303,18 @@ async function renderAddon(params, seq) {
         somebody hopes to get, so their own price alone is a poor guide. Then it's what it's usually listed at together with what the same
         suffix goes for a level down and a level up, and the cheaper one counts for more.</p>
       <table class="grid compact"><thead><tr><th>On the auction house now</th><th>The addon</th></tr></thead><tbody>
-        <tr><td>Somebody else sells one</td><td>lists yours 1 copper under the cheapest</td></tr>
-        <tr><td>That would be less than the average</td><td>holds it back: an X, until a better day</td></tr>
+        <tr><td>The cheapest one costs the average or more</td><td>lists yours 1 copper under it. (Up to 5% less than the average is fine,
+          too, when enough sold last week to know it)</td></tr>
+        <tr><td>The cheapest one costs less than the average</td><td>holds yours back: an X, until a better day</td></tr>
         <tr><td>Nobody else sells one</td><td>it's scarce: asks double what it's worth, or half more over level 40 and for things without a
           suffix. (That's also the most it asks when the cheapest wants something silly.)</td></tr>
         <tr><td>Nobody else does, but yours came back unsold</td><td>asks what it's worth</td></tr>
         <tr><td>It stacks: cloth, ore, potions</td><td>the same, but it's only an X under 90% of the average. Their cheapest sits a hair under the
           average most of the time, and sells all the same</td></tr>
         <tr><td>It would be less than you paid</td><td>an X for 3 days at most, or until yours came back 3 times: then gold now beats a full bag</td></tr>
-        <tr><td>A vendor pays 60% of what it's worth (50% when others sell it and under one sells a day, 70% when enough sold to be sure, 80%
-          when it stacks)</td><td>leaves it for a vendor: fees, waiting and tries that fail eat the rest</td></tr>
+        <tr><td>A vendor pays 60% or more of the price it would go up for</td><td>leaves it for a vendor: fees, waiting and tries that fail eat
+          the rest. (Would it wait, or does nobody else sell one? Then it's 60% of what it's worth: 50% when others sell it and under one
+          sells a day, 70% when enough sold to be sure. For what stacks it's always 80% of that)</td></tr>
         <tr><td>You type your own price in the box</td><td>your price it is. When nobody else sells one, it remembers that for the next time</td></tr>
         <tr><td>No price known yet</td><td>gear with a random suffix uses similar gear's price; anything else stays in your bags</td></tr>
         <tr><td>The file has a sell plan for it (an experiment's plan)</td><td>the plan's price, or 1 copper under the cheapest when that's
@@ -1323,12 +1325,15 @@ async function renderAddon(params, seq) {
         usually listed at. After two and a half days 86% are gone. (That was with half more for what nobody else sells, as it was until
         addon 3.5.) Whether it goes like that in the game is <a href="#/bags">our experiment</a>.</p>
       <p><b>What does waiting cost?</b> A little: on paper 1% to 6% less gold for each green than the older addon, which put its own price over a
-        cheap one and let that go first. In return, no gear of yours goes for less than it usually brings.</p>
+        cheap one and let that go first. In return, none of your gear goes for much less than it usually brings: 5% at most.</p>
       <p><b>Why double when nobody else sells one?</b> Until addon 3.5, half of all greens nobody else had up were an X: <i>a vendor pays nearly
         as much</i>. That was wrong. We went through 88,410 of them on the Alliance auction house, day by day, with only what was known by
         then: the auction house left about twice what the vendor paid. With double what it's worth up to level 40, and half more above
         that, they'd have made 27% more gold than with the old rule. About 1 in 3 sells within a day at that price. What comes back goes up
         for what it's worth, and then 6 in 10 sell. A bit more or less hardly matters: half more for all of them came out 2% to 3% lower.</p>
+      <p><b>What if a vendor pays nearly the average?</b> It goes up all the same, when the cheapest one costs enough. Until addon 3.8 it didn't:
+        half of the greens whose cheapest one cost the average or more were an X. But they go up for that higher price, not for the average. On
+        66,000 cases from the Alliance auction house the ones that go up now left 14% more than the vendor pays, lost deposits and all.</p>
       <p><b>It came back unsold: is it too dear?</b> Mostly not. Of what didn't sell within 8 hours, 86% had someone go under it, and what sat
         there as the cheapest sold as well afterwards as a fresh one: bad luck.</p>
       <p><b>Why 24 hours?</b> The deposit is three times that of 8 hours, but it stays up while you're away. 6 in 10 sell instead of 4 in 10,
@@ -1929,13 +1934,16 @@ function bagsFromFile(text) {
 // (its price rule, `rules` 5, is the player's own); all but `made` come from a replay of real prices. On 23 December addon
 // 3.6 (`rules` 6) changed what it asks when others don't set the price: those are kinds of their own (NEWER), their price
 // against what the thing is worth (`worth`, My.Judge), with a forecast from 88,410 greens nobody else had up, and 2,372 where
-// the others wanted more, written down before the first one went up. The other kinds go on as they were.
+// the others wanted more, written down before the first one went up. The other kinds go on as they were. On 25 December addon 3.8
+// (`rules` 8) began to put up what was an X because a vendor pays nearly its average (`beats`): the forecast is from 4,177 greens
+// like that, by a model and by a replay (44% to 54% and 43% to 46%).
 const TRIAL = { rules: 5, enough: 30, hours: 7, made: 0.3, kinds: {
   under: { name: '1 copper under the cheapest', sold: 0.65, price: 0.96 },
   rare: { name: 'Double: nobody else sells one', sold: 0.35, price: 2 },
   scarce: { name: 'Half more, over level 40: nobody else sells one', sold: 0.32, price: 1.5 },
   back: { name: 'What it\'s worth: nobody else, but it came back', sold: 0.6, price: 1 },
   top: { name: 'Double or half more: the others want even more', sold: 0.24, price: 1.75 },
+  beats: { name: 'Better than a vendor pays (an X before addon 3.8)', sold: 0.47, price: 1.07 },
   alone: { name: 'Half more: nobody else sells one (before addon 3.6)', sold: 0.45, price: 1.5 },
   again: { name: 'Usual price: nobody else, but it came back (before 3.6)', sold: 0.63, price: 1 },
   most: { name: 'Half more: the others want even more (before 3.6)', sold: 0.61, price: 1.5 },
@@ -2246,7 +2254,7 @@ function drawBagsSync() {
 // What a thing sells for on average, as the addon has it (My.Avg in Itemdex.lua): what the middle one of last week's
 // sales went for, or, `about`, a share of what it's worth when too few sold to say (`value`: for a green with a suffix the levels
 // around it count too, My.Judge). ASK, YOUNG and VENDOR_SHARE: as in addon.py.
-const ASK = { gear: 0.75, plain: 0.9, stacks: 0.9, scarce: 1.5, rare: 2 };
+const ASK = { gear: 0.75, plain: 0.9, stacks: 0.9, near: 0.95, scarce: 1.5, rare: 2 };
 const YOUNG = 40;
 const VENDOR_SHARE = { gear: 0.6, slow: 0.5, sure: 0.7, stack: 0.8 };
 const averageOf = (here, it) => {
@@ -2261,22 +2269,27 @@ const bagHint = (here, it, cut) => {
   const vendor = it.vendor || 0;
   if (!worth) return ['no price yet', 'Gear with a random suffix may still get one from similar gear in game.'];
   const suffix = it.key.includes(':');
-  const slow = here.listed && (here.sold_day || 0) < 1;
-  if (vendor >= worth * VENDOR_SHARE[it.stacks ? 'stack' : slow ? 'slow' : suffix && here.basis === 'sales' ? 'sure' : 'gear']) {
-    return ['to a vendor', `A vendor pays ${moneyText(vendor, false)}: after fees and waiting, the auction house leaves you less.`];
-  }
-  const average = averageOf(here, it).value;
+  const { value: average, about } = averageOf(here, it);
   const rare = suffix && (it.required_level || 0) <= YOUNG;
   const most = Math.floor(Math.max(worth * (rare ? ASK.rare : ASK.scarce), average));
   const what = `${rare ? 'double' : 'half more than'} what it's worth, ${moneyText(worth, false)}`;
+  const price = here.listed ? Math.min(here.cheapest - 1, most) : most;
+  // first of all: does the cheapest one cost the average or more? Then it's time to sell
+  const good = here.listed && here.cheapest >= average * (it.stacks ? ASK.stacks : about ? 1 : ASK.near);
+  const slow = here.listed && (here.sold_day || 0) < 1;
+  const pays = moneyText(vendor, false);
+  const tempting = vendor > 0 && vendor >= worth * VENDOR_SHARE[it.stacks ? 'stack' : slow ? 'slow' : suffix && here.basis === 'sales' ? 'sure' : 'gear'];
+  if (tempting && (!good || it.stacks || vendor >= price * VENDOR_SHARE.gear)) {
+    return ['to a vendor', `A vendor pays ${pays}: ${good ? `it would go up for ${moneyText(price, false)}, and ` : ''}after fees and waiting, the auction house leaves you less.`];
+  }
+  const better = tempting ? ` Better than a vendor's ${pays}.` : '';
   if (!here.listed) return [`sell at ${money(most)}`, `Nobody else sells one: ${what}. If it came back unsold: what it's worth.`, most];
-  const under = here.cheapest - 1;
-  if (under > most) return [`sell at ${money(most)}`, `The cheapest wants even more, so ${what}.`, most];
-  if (under < average * (it.stacks ? ASK.stacks : 1)) {
+  if (here.cheapest - 1 > most) return [`sell at ${money(most)}`, `The cheapest wants even more, so ${what}.${better}`, most];
+  if (!good) {
     return ['wait <span class="muted">(X)</span>', `The cheapest asks ${moneyText(here.cheapest, false)}, and it sells for more than that on average: wait for a better day.`];
   }
-  if (under * (1 - cut) < vendor) return ['wait <span class="muted">(X)</span>', 'A vendor pays more than that, after the cut.'];
-  return [`sell at ${money(under)}`, '1 copper under the cheapest.', under];
+  if (price * (1 - cut) < vendor) return ['wait <span class="muted">(X)</span>', 'A vendor pays more than that, after the cut.'];
+  return [`sell at ${money(price)}`, `1 copper under the cheapest.${better}`, price];
 };
 
 // ---- what hasn't sold yet, and since when you've had it (addon 3.2 keeps track: My.Track): the answer in a sentence, how

@@ -392,15 +392,16 @@ so its average is a floor to ask above; the addon never posts by it on its own. 
 price it by, it can only be skipped. The list is sorted once every price is in, check marks first
 (`/itemdex sort ready|waits|alone|price|average|old|level|suffix|name|bag`, the Sort button, or a click on a column's name).
 
-| On the auction house now | The addon (since 3.2: `FastPrice`; the scarce ones and the vendor's shares since 3.6) |
+| On the auction house now | The addon (since 3.2: `FastPrice`; the scarce ones since 3.6, the vendor's share of the price since 3.8) |
 |---|---|
-| Someone else sells one | posts 1 copper under the cheapest |
-| That's less than the average | holds it back: an X, until a better day |
+| The cheapest one costs the average or more (from 95% of it on when it's known from sales) | posts 1 copper under it |
+| The cheapest one costs less than the average | holds it back: an X, until a better day |
 | Nobody else sells one, or the cheapest wants more than this | posts at 2 times what it's worth for a green with a suffix up to level 40, at 1.5 times for the rest: it's scarce |
 | Nobody else does, but yours came back unsold | posts at what it's worth |
 | It stacks | the same, but holds it back only under 90% of the average |
 | It would be less than you paid (after the cut) | holds it back for 3 days at most, or until three auctions came back unsold |
-| A vendor pays 60% of what it's worth or more (70% when enough sold last week, 80% when it stacks, 50% when others sell one and under one sells a day) | doesn't post: marks it *to a vendor*, and names it in chat when you open one |
+| A vendor pays 60% or more of the price it would go up for | doesn't post: marks it *to a vendor*, and names it in chat when you open one |
+| It would wait, or nobody else sells one, and a vendor pays 60% or more of what it's worth (70% when enough sold last week, 50% when others sell one and under one sells a day; for what stacks always 80%) | the same: *to a vendor* |
 | No price yet | doesn't post (gear with a random suffix uses similar gear's price) |
 
 **What a thing is worth** (`My.Judge` since 3.6, `addon.value` on the website): what a green sold for last week when enough sold, else
@@ -415,8 +416,11 @@ The rule is the player's own. The line for an X and the leeway for what stacks c
 629 greens (the playbook's strategy 7), each rule knowing only the prices from before a listing: with two visits a day it gets 1% to 6%
 less gold per item than 3.1's, which put its own price over a cheap one and let that go first; in return no gear goes for less than it
 usually brings. What it asks when nobody else sells one, and when a vendor is the better deal, come from a second replay, on 88,410
-greens nobody else had up: 27% more gold than 3.5's numbers, which gave half of them an X. How it does in the game is experiment E5:
-see *Our experiment* below.
+greens nobody else had up: 27% more gold than 3.5's numbers, which gave half of them an X. Since 3.8 the cheapest one is held against
+the average first (the player's rule again), and only then a vendor against the price it would go up for. Until then he was held
+against its worth, which gave half of the greens with a price at the average or over it an X. In a third replay, hour by hour over
+three days for 66,000 greens others had up, what goes up now and didn't left 14% more than the vendor, and the leeway of 5% as much
+as waiting for a better day or more, in less than half the time. How it does in the game is experiment E5: see *Our experiment* below.
 
 `/itemdex patient on` goes by the rules before 3.0, which held out for more than the average. The sell
 plan's row counts either way:
@@ -561,7 +565,7 @@ character's bags in its saved file (`ItemdexSettings.bags["Name - Realm"] = {t, 
 by the game on `/reload` or logout. The page gets that file
 (`WTF\Account\<account>\SavedVariables\Itemdex.lua`) from Itemdex Sync by itself every time the game
 writes it, or you pick it. It reads it in the browser with a small Lua table reader,
-keeps what it read in the browser's local storage until **Forget my bags**, and sends only item IDs
+keeps what it read in the browser's local storage until **Forget it in this browser**, and sends only item IDs
 and the bonus IDs of their links to `POST /api/bags` (`{"items": [{"id", "bonus"}]}`), which answers
 with each item's usual price, average sale, cheapest listing, units listed and sales per day on every house (0 when none sold
 in the last 7 days). The
@@ -588,7 +592,8 @@ totals: how many sold and came back, the gold, and deposits lost.
 **Our experiment** (since 3.1, the playbook's E5), on top of the same page: of the auctions posted by 3.2's
 rule (`rules` 5 and up, on all your characters), how many sold and at what share of the usual price, for each
 kind of price (`how`), against what the replay led us to expect (`TRIAL` in `app.js`, fixed on 22 December 2026,
-before the first one; 3.6's scarce prices, `rules` 6, are kinds of their own with a forecast from 23 December, `NEWER`).
+before the first one; 3.6's scarce prices, `rules` 6, are kinds of their own with a forecast from 23 December, `NEWER`, and so
+is `beats` since 3.8, `rules` 8: what goes up though a vendor pays nearly its average, with a forecast from 25 December).
 An auction counts once its time is up and its mail is read, because what sells is known
 sooner than what doesn't. Prices you set yourself (`mine`, `anyway`) and auctions
 under 24 hours are counted apart. The sentence on top calls
