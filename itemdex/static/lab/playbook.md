@@ -206,7 +206,7 @@ What the addon does with one button, since the bags of its only player filled up
 
    Asking more brings in less per listing, before counting the deposit lost each time. Trade goods show the same shape (64% to 16%); for consumables the price matters less. But dear auctions often sit behind cheaper ones. With nobody cheaper, and at least 2 buyers a day for each one listed, 1.5× does better.
 2. **24-hour auctions** (8 hours before 3.1). They cost three times the deposit, 8.6% of the resale price of the gear on the buy list against 2.9%, but they stay up while you're away: 6 in 10 sell instead of 4 in 10. Coming by twice a day is enough. At Blackwater, where deposits are five times as big, pick 8.
-3. **Buy small and quick.** Sell chance 40% or more, one of a piece of gear, and at most half a day's sales or 4 bag slots of anything that stacks. That keeps 42 of the 49 lots on the list, and most of the profit. Since 3.9 (25 December) the addon looks through the auction house itself, too, and adds what came up since the last hourly prices, by the same rule: that's E7 below.
+3. **Buy small and quick.** Sell chance 40% or more, one of a piece of gear, and at most half a day's sales or 4 bag slots of anything that stacks. That keeps 42 of the 49 lots on the list, and most of the profit. Since 3.9 (25 December) the addon looks through the auction house itself, too, by the same rule, and since 4.0 it stays on watch and rings when something comes in: that's E7 below.
 4. **Stop at 40 things to sell.** With more than that, clicks go into relisting. In a simple simulation a higher limit made more gold, so raise it if you have the patience.
 5. **Keep 3g** for deposits: about 10 pieces of gear for 24 hours. It sells before it buys, so most deposits are paid from all your gold. If that still isn't enough, the addon lists for 8 or 2 hours instead.
 6. **To a vendor** goes what they pay 60% or more of the price it would go up for (since 3.8). When it would wait, or nobody else sells one, it's 60% of its worth (70% when enough sold last week to be sure, 50% when others sell one and under one sells a day), and for what stacks always 80% of that. Before 3.6 it was 30% for gear that sells less than once a day, and that was far too low when nobody else has one up. The addon marks it, and names it in chat when you open a vendor. Nothing goes there just because it came back.
@@ -352,31 +352,37 @@ Run E1 to E3 on **one bank character that holds only experiment gold.** Start it
 - **What could go wrong:** somebody else goes 1 copper under your double; sellers see the high prices and bring more; and it's only five days of prices. One corner is mostly luck, so don't judge by the first.
 - **Send back:** **Copy results** on the [Corner](#/lab?tab=corner) page, when one is over.
 
-### E7. The live search (from 25 December)
+### E7. The live search and its alarm (from 25 December)
 - **Question:** the website's list is up to an hour old. Does the addon find more to buy when it looks through the auction house itself, and does that sell as well?
-- **Why:** about 20 new bargains come up in an hour at the Alliance auction house, and about half are gone an hour later. So a list loses things from the minute it's made, and what came up since isn't on it.
-- **How it works:** while the Buy tab is open, and once the list is looked up, it goes through all weapons and armor that are up, a page at a time, the cheapest first and the levels with the most to gain before the others. What may be worth it gets a closer look at its auctions, and what is goes on the list, marked *found live*. That takes a minute or two, and it starts again 5 minutes later.
-- **The same rule as the list's:** it sells at least 4 times in 10, leaves at least 30% and 25 silver after all fees, and it isn't one that would be an X. Only for what has a price we trust and buyers enough, about 1 in 3 of the weapons and armor that are up. Cloth, ore, potions and the like come with the list: bargains among those are rare.
-- **Your part:** nearly nothing. When you're done selling, stay on the Buy tab for a minute or two. Got a moment? Leave the tab open: you'll hear it when something comes in.
-- **What we expect,** written down before the first look:
-  - **A full list whenever you come,** about 30 things. How much of that it has to find depends on how old your list is:
+- **Why:** bargains go fast. On the evening of 25 December 117 things worth buying were up at the two PvP houses, in three hours of prices. By how long each had been up, about 3 new ones come up every minute at each house, and 5 in 6 of them are gone five minutes later. A list loses things from the minute it's made, and what came up since isn't on it.
+- **How it works:** while the Buy tab is open, and once the list is looked up, it goes through all weapons and armor that are up, a page at a time, the cheapest first and the levels with the most to gain before the others. What may be worth it gets a closer look at its auctions, and what is goes on the list, marked *found live*. Since 4.0 (26 December) it then stays **on watch**: round after round, about one a minute. What comes in goes on top of the list, the alarm sounds, and your next press buys it. The rest of the list (cloth, recipes, pets) gets a look every three minutes, and rings, too.
+- **What it rings for:** with nothing to sell, what leaves you 25 silver or more. The more you have to sell already, the pickier it gets, up to 2 gold at your limit of 40.
+- **Does it overload the auction house? No.** The game lets each player ask it only so much a minute, and who asks more waits longer for answers. Players put that at about 100 searches a minute. The watch takes 60 at most, and fewer as soon as the answers get slow. Your clicks and your own searches go first.
+- **The same rule as the list's:** it sells at least 4 times in 10, leaves at least 30% and 25 silver after all fees, and it isn't one that would be an X. Only for what has a price we trust and buyers enough, about 1 in 7 of the weapons and armor that are up. Cloth, ore, potions and the like come with the list: bargains among those are rare.
+- **Your part:** when you're done selling, leave the Buy tab open for as long as you like. It sounds? Press.
+- **What we expect,** put right on 26 December, before the first results were in:
+  - **The list has only a part of what's up,** and the live search finds the rest. How much the list has depends on its age:
 
-    | The list is from | Still there of it | With the live search |
-    |---|---|---|
-    | 20 minutes ago | 86% | 1.2 times as much to buy |
-    | 40 minutes ago | 72% | 1.4 times |
-    | an hour ago | 58% | 1.7 times |
-    | 2 hours ago | 39% | 2.6 times |
-    | 4 hours ago | 21% | 4.8 times |
+    | The list is from | Still there of it |
+    |---|---|
+    | 5 minutes ago | 69% |
+    | 10 minutes ago | 61% |
+    | 20 minutes ago | 45% |
+    | 30 minutes ago | 29% |
+    | an hour ago | 10% |
+    | 2 hours ago | 2% |
   - They **sell as often** as the gear from the list, and leave as much.
-  - While you stay, 1 or 2 more every 5 minutes, and more in the evening: from 8 pm to 2 am Eastern nearly twice as many come up as from 6 am to 2 pm.
-- **Where that's from:** 1,845 bargains among the Alliance greens of 19 to 23 December, followed hour by hour. (The few real lists we followed lost things a bit faster than that.) And we let it loose on a copy of the whole auction house, with 23,925 kinds of weapons and armor, in our stand-in for the game. It found all 106 bargains that the website's rule finds in there, and nothing else, with 56 pages and 154 closer looks in about three minutes. (In that copy everything sells 1 time in 2, so there's more to look at than in the real one.)
+  - **An hour on watch in the evening:** the alarm rings about 20 times when you have nothing to sell, and about 5 times at your limit of 40. From 8 pm to 2 am Eastern nearly twice as much comes up as from 6 am to 2 pm.
+  - **It pays to be quick:** 2 in 3 are still there after 20 seconds, 1 in 3 after a minute.
+- **What was wrong before:** we wrote that 58% of a list is still there after an hour, and that about 20 new bargains come up in one. That was counted from hourly prices, which never show what comes and goes in between. Real lists lost far more: of the 64 things worth buying at 22:16 and 23:16 UTC on 25 December, 8 were still up an hour later.
+- **Where that's from:** the 117 bargains above, with how long each had been up. (That's three hours of one evening, so take it as roughly right.) Nonstop rounds find more than twice as many as the look every 5 minutes that 3.9 took. And we let it loose on a copy of the whole auction house, with 23,925 kinds of weapons and armor, in our stand-in for the game. It found all 106 bargains that the website's rule finds in there, and nothing else, with 56 pages and 154 closer looks in about three minutes. (In that copy everything sells 1 time in 2, so there's more to look at than in the real one. That took 49 pages and 39 closer looks to go through on 25 December, and all 26 things on the website's list were among them.)
 - **How we'll judge it,** once 30 of its finds have had their day, or on 4 January:
   - **At least half of the extra we expected, and it sells as well:** it stays as it is.
   - **They sell worse, by more than luck explains:** then what comes up cheap is cheap for a reason we don't see, and it has to get pickier.
   - **Less than half of that extra:** then it isn't worth the searching, and it only looks when you ask it to.
-- **What could go wrong:** nobody has tried this in the real game yet. It may answer slower than we think, or show only part of what's up. Then the list works as before, and `/itemdex live` says how far it got. And others can look live, too: the very best may be gone within minutes.
-- **It can't lose more than the list does:** same rule, same 3g kept back, same stop at 40 things to sell.
+  - **It rings, but you get fewer than 1 in 4:** then others are quicker, and it should ring only for the best.
+- **What could go wrong:** nobody has tried this in the real game yet. It may answer slower than we think, or show only part of what's up. Then the list works as before, and `/itemdex live` says how far it got, and how fast the auction house answers. And others can look live, too: the very best may be gone within seconds.
+- **It can't lose more than the list does:** same rule, same 3g kept back. At 40 things to sell the button buys only what leaves you 2 gold or more.
 - **Send back:** **Copy results** on [Your bags](#/bags). E7 is in there, under E5.
 
 ### What to log

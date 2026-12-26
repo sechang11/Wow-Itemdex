@@ -82,7 +82,9 @@ hover over it. Once it's posted, the light goes on to the next line, and the car
 ABOUT TWICE A DAY, AT ANY TIME
 - Empty the mailbox: your gold is in it, what you bought, and what came back.
 - Press the big button until it says "All done". It says "Looking..."? Then it's searching the auction house for more to
-  buy: give it a minute or two.
+  buy: give it a minute.
+- Got a moment? Leave the Buy tab open: Itemdex keeps watch. A battle horn sounds when something cheap comes in, and your
+  next press buys it.
 - Going past a vendor? Open them: Itemdex says in chat what to sell there. Those are things the auction
   house would leave you less for, after its fees and the wait. The Sell list marks them "to a vendor".
 
@@ -291,20 +293,32 @@ BUYING (Buy tab)
 - What you buy arrives in your mailbox.
 - Your own list, picked on the website: a button under the list on the Buy tab switches between the lists.
 
-IT FINDS MORE BY ITSELF (the live search)
-- The website's list is up to an hour old, and half of what's cheap is gone within the hour. So while the Buy tab is open,
-  Itemdex looks for itself, too. It goes through all weapons and armor at the auction house, in a minute or two. Over the
-  list you see how far it is: "looking for more: 40%".
-- What's cheap by the rule of that list goes on the list right away, marked "found live" in green. You buy it like the rest.
-- You needn't wait for it: buy and skip as you like meanwhile. Your clicks always go first.
-- Leave the tab open, and it looks again every 5 minutes. When something comes in you hear a sound, the game's button on
-  the taskbar lights up, and chat says what it is.
-- So you needn't click Refresh every hour any more. Once or twice a day is fine: what things are worth changes slowly. With
+IT KEEPS WATCH, WITH AN ALARM (the live search)
+- The website's list is up to an hour old, and most of what's cheap is gone within five minutes. So while the Buy tab is
+  open, Itemdex looks for itself, too: through all weapons and armor at the auction house, in about a minute. Over the
+  list you see how far it is: "looking for more: 40%". What's cheap goes on the list, marked "found live" in green.
+- Then it's on watch: it goes round and round, for as long as the tab is open. When something cheap comes in, the alarm
+  sounds. It's on top of the list then, marked "just in!", and your next press buys it. Be quick: after a minute only 1 in 3
+  is still there.
+- The alarm sounds up to three times, until you go for a button. The game's button on the taskbar lights up, too, and chat
+  says what came in.
+- The "Alarm" button on the Buy tab plays other sounds: a battle horn, a raid warning, a new level, legendary loot, a
+  finished quest, a murloc. They're the game's own. Pick one, or "No sound".
+- It's as loud as the game's Master Volume. While it's on watch you hear the game with another window in front, too: it
+  switches on the game's "Sound in Background" for that, and off again after, if you had it off.
+- The more you have to sell already, the pickier it gets. With nothing to sell it sounds for what leaves you 25 silver or
+  more, with 40 things (your limit) for 2 gold or more. The big button buys those even at your limit.
+- It doesn't overload the auction house. The game lets each player ask it only so much a minute (about 100 searches, players
+  say), and who asks more waits longer. The watch takes 60 at most, and fewer when the answers get slow. Your clicks always
+  go first.
+- It uses the auction house's own search, so the list in that window keeps changing. Search for something there yourself, and
+  it waits for 3 minutes.
+- It rings only while you're at the auction house with the Buy tab open. The game logs you out after a while without a click.
+- You needn't click Refresh every hour any more. Once or twice a day is fine: what things are worth changes slowly. With
   prices more than 2 days old it stops looking.
-- Weapons and armor only, as nearly all bargains are greens. Cloth, ore, potions and the like come with the website's list.
-- It uses the auction house's own search. When you search for something there yourself, it waits for 3 minutes, so that what
-  you found stays where it is.
-- It goes with the list called "Fast money". /itemdex live says how the last look went. /itemdex live off: no more of it.
+- All weapons and armor, as nearly all bargains are greens. The rest of your list (cloth, recipes, pets) gets a look every
+  few minutes, and rings, too.
+- It goes with the list called "Fast money". /itemdex live says how it's going. /itemdex live off: no more of it.
 
 
 CORNER A SUFFIX (Corner tab, an experiment)
@@ -332,6 +346,7 @@ THE WINDOW'S OTHER BUTTONS
   Save / Refresh            Same as /reload: the game saves what Itemdex noted (your bags, auctions and
                             gold) and loads the newest prices. "Refresh" shows when newer ones are in.
   Sort                      Under the Sell list: which lines are on top. A click on a column's name sorts by that.
+  Alarm                     On the Buy tab: what you hear when something cheap comes in. Click it to try the sounds.
   Tidy                      Puts what's ready to sell together in your bags, or sorts them by suffix, then type.
   Don't touch               What Itemdex leaves alone: click it for the list, or drop a thing from your bags on it.
   ?                         Prints the settings and commands in chat.
@@ -347,8 +362,8 @@ SLASH COMMANDS (defaults in brackets)
   /itemdex undercut 1      how many copper under the cheapest [1]
   /itemdex gear on         tick your own weapons and armor to sell, too [off]
   /itemdex autoscan off    don't search by itself when the auction house opens [on]
-  /itemdex live off        don't look through the auction house for more bargains on the Buy tab [on]. /itemdex live
-                           says how the last look went
+  /itemdex live off        don't keep watch for bargains on the Buy tab [on]. /itemdex live says how it's going
+  /itemdex alarm horn      what sounds when one comes in: horn, raid, level, loot, quest, murloc or off [horn]
   /itemdex sort alone      order the Sell list: ready, waits (X's first), alone (what nobody else sells first),
                            price, average, sells (fastest first), old (longest first), level, suffix, name or
                            bag [ready]
@@ -383,8 +398,13 @@ MESSAGES
   "5 to buy. Prices from your last look, 25 min ago: Itemdex checks them again while you go on"
         What it looked up at your last visit is still there. Just go on.
   "Looked through 23,900 weapons and armor: 9 more to buy."
-        The live search is through, and what it found is on your list. It looks again in 5 minutes.
-  "New: Gypsy Tunic of the Eagle for 1g 5s."  It came in while you had the Buy tab open.
+        The first look is through, and what it found is on your list. Now it's on watch: leave the tab open.
+  "New: Gypsy Tunic of the Eagle for 1g 5s, about 80s for you."
+        It just came in, and the alarm rang. It's on top of the list: press to buy it.
+  "It goes on looking, but you won't hear its alarm: ..."
+        The game's sound is off, or its Master Volume is very low (Escape, Options, Audio).
+  "Watching..." on the button                 Nothing cheap is up right now. Leave the tab open: the alarm tells you when.
+  "Go on selling" on the button               Nothing to buy right now, but something in your bags can go up. Click to go there.
   "... isn't worth it any more: somebody else asks 1g 10s by now."
         Yours would have to go up for less than that, and that wouldn't leave you enough. On to the next one.
   "One moment: is ... still there? Click again to buy it."
